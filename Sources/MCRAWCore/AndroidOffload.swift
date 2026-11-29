@@ -1,0 +1,577 @@
+import Foundation
+
+/// Pull `.mcraw` files off a USB-attached Android phone with `adb`.
+///
+/// The phone's camera app writes to `/sdcard/Documents/MotionCam`, which is public storage, so this needs
+/// no root and no MTP client. The contract is deliberately conservative:
+///
+/// - there are two modes. **Copy** leaves the phone untouched. **Offload** deletes the phone copy, one file
+///   at a time, and only after that file's local copy has matched the phone's size and md5 (see `decide`);
+/// - files are pulled to a hidden `.part` sibling and renamed into place once verified, so a file at its
+///   final name is always complete, and an interrupted batch resumes by simply running again;
+/// - every remote path is mirrored under the destination, so a phone-side folder structure survives;
+/// - every remote command goes to the phone as one quoted shell string: `adb shell` joins its arguments
+///   with spaces and the phone's `sh` re-parses them, so passing a path as its own argument breaks on the
+///   first space in a filename.
+public enum AndroidOffload {
+    public static let defaultSource = "/sdcard/Documents/MotionCam"
+
+    public struct Device: Sendable, Equatable {
+        public let serial: String
+        public let model: String?
+        public let state: String
+        public var isUsable: Bool { state == "device" }
+        public init(serial: String, model: String?, state: String) {
+            self.serial = serial; self.model = model; self.state = state
+        }
+    }
+
+    public struct RemoteFile: Sendable, Equatable, Hashable {
+        public let path: String
+        public let size: Int64
+        /// Modification time, seconds since the epoch, when the listing reported one.
+        public let mtime: Int64?
+        public var name: String { (path as NSString).lastPathComponent }
+        public init(path: String, size: Int64, mtime: Int64? = nil) {
+            self.path = path; self.size = size; self.mtime = mtime
+        }
+    }
+
+    public enum Mode: String, Codable, Sendable, CaseIterable {
+        /// Pull and verify; the phone is left untouched.
+        case copy
+        /// Pull, verify size and md5 on both sides, then delete the phone copy — file by file.
+        case offload
+    }
+
+    /// What happened to one file. This is also the per-clip entry of an offload receipt.
+    public struct FileResult: Sendable, Codable, Equatable {
+        public enum Outcome: String, Codable, Sendable { case copied, skipped, failed }
+        public var remotePath: String
+        public var localPath: String?
+        public var size: Int64
+        public var mtime: Int64?
+        public var md5: String?
+        public var outcome: Outcome
+        public var phoneDeleted: Bool
+        public var note: String?
+
+        public init(remotePath: String, localPath: String?, size: Int64, mtime: Int64? = nil, md5: String? = nil,
+                    outcome: Outcome, phoneDeleted: Bool = false, note: String? = nil) {
+            self.remotePath = remotePath; self.localPath = localPath; self.size = size; self.mtime = mtime
+            self.md5 = md5; self.outcome = outcome; self.phoneDeleted = phoneDeleted; self.note = note
+        }
+        public var name: String { (remotePath as NSString).lastPathComponent }
+    }
+
+    public struct Report: Sendable {
+        public var copied = 0
+        public var skipped = 0
+        public var failed = 0
+        public var bytes: Int64 = 0
+        public var deleted = 0
+        public var messages: [String] = []
+        public var destinations: [URL] = []
+        public var results: [FileResult] = []
+        /// Set when the caller asked to stop between files; the rest were not attempted.
+        public var stopped = false
+        public var receiptURL: URL?
+        public init() {}
+    }
+
+    public enum Failure: Error, CustomStringConvertible {
+        case noADB
+        case noDevice
+        case command(String, String)
+        case nothingFound(String)
+        case timedOut(String, TimeInterval)
+        case insufficientSpace(needed: Int64, available: Int64, volume: String)
+
+        public var description: String {
+            switch self {
+            case .noADB: return "adb not found — install it with `brew install android-platform-tools`"
+            case .noDevice: return "no Android device in 'device' state — connect by USB and accept the debugging prompt"
+            case .command(let cmd, let detail): return "`\(cmd)` failed: \(detail)"
+            case .nothingFound(let path): return "no .mcraw files under \(path)"
+            case .timedOut(let cmd, let t): return "`\(cmd)` did not answer within \(Int(t)) s — is the phone still connected and unlocked?"
+            case .insufficientSpace(let needed, let available, let volume):
+                let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+                return "not enough space on \(volume): the batch needs \(f(needed)), \(f(available)) free — \(f(needed - available)) short"
+            }
+        }
+    }
+
+    /// Resolve adb once. An explicit `MCVAULT_ADB` wins, which is what lets the offload path be tested
+    /// against a scripted stand-in without a phone attached. Then Homebrew, then PATH.
+    public static var adbPath: String? {
+        // getenv rather than ProcessInfo: Foundation snapshots the environment on first access, so a
+        // value set later in-process (as the test harness does) would otherwise be invisible.
+        if let raw = getenv("MCVAULT_ADB"), let override = String(validatingUTF8: raw),
+           FileManager.default.isExecutableFile(atPath: override) { return override }
+        for candidate in ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "/usr/bin/adb"]
+        where FileManager.default.isExecutableFile(atPath: candidate) {
+            return candidate
+        }
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        for dir in path.split(separator: ":") {
+            let candidate = "\(dir)/adb"
+            if FileManager.default.isExecutableFile(atPath: candidate) { return candidate }
+        }
+        return nil
+    }
+
+    // MARK: parsing (pure, so it can be tested without a phone)
+
+    /// One line per attached device: `<serial>\t<state>\t<model>` from `adb devices -l`.
+    public static func parseDevices(_ output: String) -> [Device] {
+        output.split(separator: "\n").compactMap { line -> Device? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, !trimmed.hasPrefix("List of devices"),
+                  !trimmed.hasPrefix("*") else { return nil }
+            let parts = trimmed.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            guard parts.count >= 2 else { return nil }
+            let serial = parts[0], state = parts[1]
+            let model = parts.first { $0.hasPrefix("model:") }?
+                .replacingOccurrences(of: "model:", with: "")
+                .replacingOccurrences(of: "_", with: " ")
+            return Device(serial: serial, model: model, state: state)
+        }
+    }
+
+    /// `find -printf '%s %p\n'` output → files. Sizes and paths are whitespace-separated, and a path may
+    /// contain spaces, so only the first token is a size.
+    public static func parseFind(_ output: String) -> [RemoteFile] {
+        output.split(separator: "\n").compactMap { line -> RemoteFile? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard let space = trimmed.firstIndex(of: " ") else { return nil }
+            guard let size = Int64(trimmed[trimmed.startIndex ..< space]) else { return nil }
+            let path = String(trimmed[trimmed.index(after: space)...])
+            guard path.lowercased().hasSuffix(".mcraw") else { return nil }
+            return RemoteFile(path: path, size: size)
+        }
+    }
+
+    /// Fallback for toolboxes without `find -printf`: `<size> <path>` produced by a shell loop.
+    public static func parseSized(_ output: String) -> [RemoteFile] { parseFind(output) }
+
+    /// `stat -c '%s %Y %n'` output → files with dates. Only the first two tokens are numbers; the rest of
+    /// the line is the path, spaces and all.
+    public static func parseStat(_ output: String) -> [RemoteFile] {
+        output.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line -> RemoteFile? in
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 3, let size = Int64(parts[0]), let mtime = Int64(parts[1]),
+                  !parts[2].isEmpty, parts[2].lowercased().hasSuffix(".mcraw") else { return nil }
+            return RemoteFile(path: String(parts[2]), size: size, mtime: mtime)
+        }
+    }
+
+    /// Quote a string for the phone's `sh`. Single quotes protect everything except a single quote, which
+    /// is closed, escaped, and reopened.
+    public static func shQuote(_ s: String) -> String {
+        "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func trimSlash(_ path: String) -> String {
+        path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
+    // MARK: running adb
+
+    /// Runs adb with `posix_spawn` rather than `Process`. `Process` passes every argument through
+    /// `fileSystemRepresentation`, which decomposes Unicode to NFD: harmless on APFS, which ignores the
+    /// difference, but a phone's filesystem compares bytes, so `Café/één.mcraw` as listed (NFC) would come
+    /// back as a different, missing name — and `rm -f` on a missing name still exits 0.
+    @discardableResult
+    static func run(_ args: [String], serial: String? = nil,
+                    timeout: TimeInterval? = nil) throws -> (status: Int32, out: String) {
+        guard let adb = adbPath else { throw Failure.noADB }
+        let argv = [adb] + (serial.map { ["-s", $0] } ?? []) + args
+        let label = args.joined(separator: " ")
+
+        var outPipe: [Int32] = [0, 0], errPipe: [Int32] = [0, 0]
+        guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else { throw Failure.command(label, "pipe failed") }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
+        posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        defer { posix_spawnattr_destroy(&attr) }
+        // Only stdin/out/err reach adb; nothing else this process has open leaks into it.
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
+        defer { cArgs.forEach { free($0) } }
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, adb, &actions, &attr, cArgs, environ)
+        close(outPipe[1]); close(errPipe[1])
+        let outHandle = FileHandle(fileDescriptor: outPipe[0], closeOnDealloc: true)
+        let errHandle = FileHandle(fileDescriptor: errPipe[0], closeOnDealloc: true)
+        guard spawned == 0 else { throw Failure.command(label, String(cString: strerror(spawned))) }
+
+        // A phone that stops answering must surface as an error, not a spinner that never ends.
+        let expired = Flag()
+        var watchdog: DispatchWorkItem?
+        if let timeout {
+            let item = DispatchWorkItem { expired.set(); kill(pid, SIGTERM) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: item)
+            watchdog = item
+        }
+        // stderr is drained concurrently so a chatty command cannot fill its pipe and stall stdout.
+        let errBox = DataBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global().async { errBox.data = errHandle.readDataToEndOfFile(); group.leave() }
+        let data = outHandle.readDataToEndOfFile()
+        group.wait()
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
+        watchdog?.cancel()
+        if expired.isSet, let timeout { throw Failure.timedOut(label, timeout) }
+
+        // WIFEXITED / WEXITSTATUS by hand: the macros do not import into Swift.
+        let exitCode: Int32 = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+        let text = String(decoding: data, as: UTF8.self)
+        if exitCode != 0 {
+            let detail = String(decoding: errBox.data, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failure.command(label, detail.isEmpty ? text.trimmingCharacters(in: .whitespacesAndNewlines) : detail)
+        }
+        return (exitCode, text)
+    }
+
+    /// Run one shell command line on the phone. The caller quotes paths with `shQuote`.
+    static func shell(_ script: String, serial: String?, timeout: TimeInterval? = nil) throws -> String {
+        try run(["shell", script], serial: serial, timeout: timeout).out
+    }
+
+    public static func devices() throws -> [Device] {
+        guard adbPath != nil else { throw Failure.noADB }
+        return parseDevices(try run(["devices", "-l"], timeout: 15).out)
+    }
+
+    /// Every `.mcraw` under `source`, recursively, with sizes and dates. One adb round trip: `find` hands
+    /// every match to a single batched `stat`. Older toyboxes fall back to `find -printf`, then a loop.
+    public static func list(source: String = defaultSource, serial: String? = nil,
+                            timeout: TimeInterval? = nil) throws -> [RemoteFile] {
+        let q = shQuote(trimSlash(source))
+        if let out = try? shell("find \(q) -type f -name '*.mcraw' -exec stat -c '%s %Y %n' {} +",
+                                serial: serial, timeout: timeout) {
+            let parsed = parseStat(out)
+            if !parsed.isEmpty { return parsed }
+        }
+        if let out = try? shell("find \(q) -type f -name '*.mcraw' -printf '%s %p\\n'",
+                                serial: serial, timeout: timeout) {
+            let parsed = parseFind(out)
+            if !parsed.isEmpty { return parsed }
+        }
+        let script = "find \(q) -type f -name '*.mcraw' | while read -r f; do echo \"$(stat -c %s \"$f\") $f\"; done"
+        let parsed = parseSized(try shell(script, serial: serial, timeout: timeout))
+        if parsed.isEmpty { throw Failure.nothingFound(trimSlash(source)) }
+        return parsed
+    }
+
+    // MARK: Copy vs Offload
+
+    /// How a file's md5 check came out.
+    public enum HashCheck: Equatable, Sendable {
+        case notChecked
+        case matched(String)
+        case mismatched(remote: String, local: String)
+        /// The phone or the Mac could not produce a hash (no `md5sum`, read error, garbled output).
+        case unavailable(String)
+    }
+
+    /// Everything known about one file at the moment of deciding whether its phone copy may go.
+    public struct Evidence: Equatable, Sendable {
+        public enum Pull: Equatable, Sendable {
+            /// A complete local copy already existed (Copy mode only); nothing was pulled.
+            case skippedExisting
+            case failed(String)
+            case pulled(localSize: Int64)
+        }
+        public var expectedSize: Int64
+        public var pull: Pull
+        public var hash: HashCheck = .notChecked
+        /// A different file already occupies the local name; neither copy is touched.
+        public var conflict = false
+        /// The verified copy is at its final local path.
+        public var stored = true
+
+        public init(expectedSize: Int64, pull: Pull, hash: HashCheck = .notChecked,
+                    conflict: Bool = false, stored: Bool = true) {
+            self.expectedSize = expectedSize; self.pull = pull; self.hash = hash
+            self.conflict = conflict; self.stored = stored
+        }
+    }
+
+    public struct Verdict: Equatable, Sendable {
+        public var outcome: FileResult.Outcome
+        public var deletePhoneCopy: Bool
+        public var note: String?
+    }
+
+    /// The Copy/Offload decision table. Every file in a batch goes through this, so the table the tests
+    /// check is the one that runs. The only path to `deletePhoneCopy == true` is: Offload mode, a real pull
+    /// (never a skip), size equal, md5 matched when required, no conflict, and the copy stored.
+    public static func decide(mode: Mode, requireHash: Bool, _ e: Evidence) -> Verdict {
+        func keep(_ outcome: FileResult.Outcome, _ note: String?) -> Verdict {
+            Verdict(outcome: outcome, deletePhoneCopy: false, note: note)
+        }
+        switch e.pull {
+        case .skippedExisting:
+            return keep(.skipped, mode == .offload
+                        ? "already on disk, not re-pulled — phone copy kept"
+                        : "already on disk")
+        case .failed(let why):
+            return keep(.failed, "pull failed: \(why)")
+        case .pulled(let localSize) where localSize != e.expectedSize:
+            return keep(.failed, "copied \(localSize) of \(e.expectedSize) bytes")
+        case .pulled:
+            break
+        }
+        switch e.hash {
+        case .mismatched(let r, let l):
+            return keep(.failed, "md5 mismatch (phone \(r.prefix(8)), local \(l.prefix(8)))")
+        case .unavailable(let why) where requireHash:
+            return keep(.failed, "md5 unavailable: \(why)")
+        case .notChecked where requireHash:
+            return keep(.failed, "md5 required but not checked")
+        default:
+            break
+        }
+        if e.conflict { return keep(.failed, "a different file with this name is already on disk") }
+        if !e.stored { return keep(.failed, "verified, but could not be moved into place") }
+        return Verdict(outcome: .copied, deletePhoneCopy: mode == .offload, note: nil)
+    }
+
+    /// Run a batch. `progress` is called with (completed, total, bytes so far); `shouldStop` is polled
+    /// between files, never mid-file. `receipt`, when given, is rewritten after every file so even an
+    /// interrupted batch leaves a record of what was deleted.
+    ///
+    /// `fileStarted` (index, the partial file being written) and `fileFinished` (index, result) only
+    /// observe: the app uses them to draw each row's state and the pull's progress. They change nothing.
+    public static func transfer(_ files: [RemoteFile], source: String = defaultSource,
+                                to destination: URL, serial: String? = nil,
+                                mode: Mode, verifyHash: Bool,
+                                organiseByDate: Bool = true,
+                                receipt: ReceiptWriter? = nil,
+                                progress: ((Int, Int, Int64) -> Void)? = nil,
+                                shouldStop: (() -> Bool)? = nil,
+                                fileStarted: ((Int, URL) -> Void)? = nil,
+                                fileFinished: ((Int, FileResult) -> Void)? = nil) -> Report {
+        var report = Report()
+        let base = trimSlash(source)
+        let fm = FileManager.default
+        // Where each day's clips go, decided once per batch: a libary organised by shooting day is
+        // the default, and a name with no usable date keeps the phone's own folder layout.
+        var organiser = DateFolderOrganiser(root: destination)
+        var done: Int64 = 0
+
+        for (index, file) in files.enumerated() {
+            if shouldStop?() == true {
+                report.stopped = true
+                report.messages.append("stopped by request; \(files.count - index) file(s) not attempted")
+                break
+            }
+            defer { progress?(index + 1, files.count, done) }
+
+            var relative = file.path
+            if relative.hasPrefix(base) { relative = String(relative.dropFirst(base.count)) }
+            relative = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            // Filed by shooting day: 260622_143012_VIDEO_23mm.mcraw → 20260622/. A name the rule
+            // cannot date keeps the phone's own path, so nothing is lost when it does not apply.
+            let name = (relative as NSString).lastPathComponent
+            if organiseByDate, let day = organiser.relativePath(forFileName: name) {
+                relative = (day as NSString).appendingPathComponent(name)
+            }
+            let target = destination.appendingPathComponent(relative)
+            let temp = target.deletingLastPathComponent()
+                .appendingPathComponent(".\(target.lastPathComponent).mcvault-part")
+            let existingSize = localSize(target)
+
+            var evidence = Evidence(expectedSize: file.size, pull: .skippedExisting)
+            var localHash: String?
+            var keepExisting = false
+
+            // Copy trusts a same-size local file and skips it. Offload never does: a phone copy is only
+            // deleted after a fresh pull of that very file has been verified.
+            if !(mode == .copy && existingSize == file.size) {
+                do {
+                    try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? fm.removeItem(at: temp)
+                    fileStarted?(index, temp)
+                    try run(["pull", file.path, temp.path], serial: serial)
+                    evidence.pull = .pulled(localSize: localSize(temp) ?? 0)
+                } catch {
+                    evidence.pull = .failed("\(error)")
+                }
+                if case .pulled(let got) = evidence.pull, got == file.size {
+                    if verifyHash {
+                        (evidence.hash, localHash) = checkHash(remote: file, local: temp, serial: serial)
+                    }
+                    if let existingSize, existingSize == file.size {
+                        // Same name, same size already on disk: identical bytes means the existing copy
+                        // stands; anything else is a conflict and nothing is touched.
+                        let a = localHash ?? md5(temp), b = md5(target)
+                        if let a, let b, a == b { keepExisting = true } else { evidence.conflict = true }
+                    }
+                }
+                // Store only what the table would accept, then ask it again with the real result.
+                if decide(mode: mode, requireHash: verifyHash, evidence).outcome == .copied, !keepExisting {
+                    do {
+                        if existingSize != nil { try fm.removeItem(at: target) }   // a stale partial
+                        try fm.moveItem(at: temp, to: target)
+                    } catch {
+                        evidence.stored = false
+                    }
+                }
+                try? fm.removeItem(at: temp)
+            }
+
+            let verdict = decide(mode: mode, requireHash: verifyHash, evidence)
+            var result = FileResult(remotePath: file.path, localPath: target.path, size: file.size,
+                                    mtime: file.mtime, md5: localHash, outcome: verdict.outcome,
+                                    note: keepExisting ? "already on disk; identical to the phone copy" : verdict.note)
+            if verdict.deletePhoneCopy {
+                // Only reachable after a verified pull (see `decide`).
+                do {
+                    _ = try shell("rm -f \(shQuote(file.path))", serial: serial, timeout: 30)
+                    result.phoneDeleted = true
+                } catch {
+                    result.note = "copied and verified, but the phone copy could not be removed: \(error)"
+                }
+            }
+
+            switch result.outcome {
+            case .copied:
+                report.copied += 1
+                report.bytes += file.size
+                done += file.size
+                report.destinations.append(target)
+            case .skipped:
+                report.skipped += 1
+                done += file.size
+                report.destinations.append(target)
+            case .failed:
+                report.failed += 1
+                report.messages.append("\(file.name): \(result.note ?? "failed")")
+            }
+            if result.phoneDeleted { report.deleted += 1 }
+            report.results.append(result)
+            receipt?.record(result)
+            fileFinished?(index, result)
+        }
+        report.receiptURL = receipt?.finish(stopped: report.stopped)
+        return report
+    }
+
+    static func checkHash(remote file: RemoteFile, local: URL, serial: String?) -> (HashCheck, String?) {
+        // md5 of a multi-GB clip takes the phone a few seconds; allow ~20 MB/s before calling it hung.
+        let timeout = max(60, Double(file.size) / 20_000_000)
+        let remoteOut: String
+        do { remoteOut = try shell("md5sum \(shQuote(file.path))", serial: serial, timeout: timeout) }
+        catch { return (.unavailable("phone: \(error)"), md5(local)) }
+        // `md5sum` prints "<hash>  <path>"; only a well-formed hash counts.
+        let r = remoteOut.split(whereSeparator: { $0 == " " || $0 == "\n" }).first.map(String.init)?.lowercased() ?? ""
+        guard isMD5(r) else { return (.unavailable("phone printed no md5"), md5(local)) }
+        guard let l = md5(local) else { return (.unavailable("could not hash the local copy"), nil) }
+        return (r == l ? .matched(l) : .mismatched(remote: r, local: l), l)
+    }
+
+    static func isMD5(_ s: String) -> Bool {
+        s.count == 32 && s.allSatisfy { $0.isHexDigit }
+    }
+
+    static func md5(_ url: URL) -> String? {
+        guard let h = try? shellAndCapture("/sbin/md5", ["-q", url.path]).lowercased(), isMD5(h) else { return nil }
+        return h
+    }
+
+    static func localSize(_ url: URL) -> Int64? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+    }
+
+    static func shellAndCapture(_ tool: String, _ args: [String]) throws -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: tool)
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: free space
+
+    /// Bytes free on the volume holding `url`, walking up to the nearest folder that exists (the
+    /// destination is usually created by the batch). `MCVAULT_FREE_BYTES` overrides it, for tests.
+    public static func availableBytes(at url: URL) -> Int64? {
+        if let raw = getenv("MCVAULT_FREE_BYTES"), let v = Int64(String(cString: raw)) { return v }
+        var probe = url.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: probe.path), probe.path != "/" {
+            probe = probe.deletingLastPathComponent()
+        }
+        let values = try? probe.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey,
+                                                         .volumeAvailableCapacityKey])
+        // "Important usage" counts purgeable space on APFS; some external formats report 0 for it.
+        if let important = values?.volumeAvailableCapacityForImportantUsage, important > 0 { return important }
+        return values?.volumeAvailableCapacity.map(Int64.init)
+    }
+
+    /// What the batch will actually write: files already present at full size cost nothing in Copy mode;
+    /// Offload re-pulls them, but only one `.part` exists at a time, so the largest of them is enough.
+    public static func bytesNeeded(_ files: [RemoteFile], source: String = defaultSource,
+                                   destination: URL, mode: Mode) -> Int64 {
+        let base = trimSlash(source)
+        var needed: Int64 = 0, largestPresent: Int64 = 0
+        for f in files {
+            var rel = f.path
+            if rel.hasPrefix(base) { rel = String(rel.dropFirst(base.count)) }
+            rel = rel.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            if localSize(destination.appendingPathComponent(rel)) == f.size {
+                largestPresent = max(largestPresent, f.size)
+            } else {
+                needed += f.size
+            }
+        }
+        return needed + (mode == .offload ? largestPresent : 0)
+    }
+
+    /// nil when the batch fits; otherwise how many bytes are missing.
+    public static func spaceShortfall(needed: Int64, available: Int64) -> Int64? {
+        needed > available ? needed - available : nil
+    }
+
+    /// Throws `insufficientSpace` rather than starting a batch that cannot finish.
+    public static func checkSpace(_ files: [RemoteFile], source: String = defaultSource,
+                                  destination: URL, mode: Mode) throws {
+        let needed = bytesNeeded(files, source: source, destination: destination, mode: mode)
+        guard let available = availableBytes(at: destination) else { return }
+        if spaceShortfall(needed: needed, available: available) != nil {
+            throw Failure.insufficientSpace(needed: needed, available: available, volume: volumeName(destination))
+        }
+    }
+
+    static func volumeName(_ url: URL) -> String {
+        var probe = url.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: probe.path), probe.path != "/" {
+            probe = probe.deletingLastPathComponent()
+        }
+        return (try? probe.resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? probe.path
+    }
+}
+
+private final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set() { lock.lock(); value = true; lock.unlock() }
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+private final class DataBox: @unchecked Sendable { var data = Data() }

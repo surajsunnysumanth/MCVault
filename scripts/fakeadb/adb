@@ -1,0 +1,75 @@
+#!/bin/bash
+# Scripted stand-in for adb, for the self-tests. It behaves like the real thing where it matters:
+#
+#  - `adb shell ARGS...` joins ARGS with spaces and hands the line to a shell on the "phone", exactly as
+#    adb does, so a path that is not quoted for the remote shell breaks here just as it would on a handset;
+#  - /sdcard is $FAKE_ADB_ROOT/sdcard; toybox-style `stat -c`, `md5sum` and `df` are emulated in bin/;
+#  - bin/rm refuses to delete anything outside $FAKE_ADB_ROOT.
+#
+# Env: FAKE_ADB_ROOT (required)   FAKE_ADB_LOG (every call is appended)
+#      FAKE_ADB_SERIAL, FAKE_ADB_MODEL
+#      FAKE_ADB_CORRUPT_MD5=substr   md5sum reports a wrong hash for matching paths
+#      FAKE_ADB_FAIL_PULL=substr     pull fails for matching paths
+#      FAKE_ADB_TRUNCATE_PULL=substr pull writes 5 bytes and claims success
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${FAKE_ADB_ROOT:?FAKE_ADB_ROOT not set}"
+SERIAL="${FAKE_ADB_SERIAL:-FAKESERIAL}"
+MODEL="${FAKE_ADB_MODEL:-SM_S938B}"
+export FAKE_ADB_ROOT
+log() { if [ -n "${FAKE_ADB_LOG:-}" ]; then printf '%s\n' "$*" >> "$FAKE_ADB_LOG"; fi; }
+
+# A phone's filesystem compares names byte for byte; APFS does not. Names here are stored NFC (as
+# MotionCam writes them), so a phone-side path that is not NFC would miss on a handset and is refused.
+# (The local side of `pull` is a Mac path, where either form works.)
+require_nfc() {
+  if ! /usr/bin/perl -MUnicode::Normalize -CSA -e 'exit(NFC($ARGV[0]) eq $ARGV[0] ? 0 : 1)' "$1"; then
+    log "REJECTED non-NFC phone path: $1"
+    echo "adb: error: '$1' does not exist (not NFC; a phone's filesystem is byte-exact)" >&2
+    exit 1
+  fi
+}
+
+if [ "${1:-}" = "-s" ]; then
+  if [ "${2:-}" != "$SERIAL" ]; then echo "adb: device '${2:-}' not found" >&2; exit 1; fi
+  shift 2
+fi
+
+case "${1:-}" in
+  devices)
+    log "devices"
+    echo "List of devices attached"
+    echo "$SERIAL           device usb:1-1 product:e3q model:$MODEL device:e3q transport_id:1"
+    ;;
+  shell)
+    shift
+    line="$*"
+    log "shell $line"
+    require_nfc "$line"
+    mapped="${line//\/sdcard/$ROOT/sdcard}"
+    out=$(mktemp); err=$(mktemp)
+    PATH="$HERE/bin:$PATH" /bin/sh -c "$mapped" >"$out" 2>"$err"
+    st=$?
+    sed "s#$ROOT##g" "$out"; sed "s#$ROOT##g" "$err" >&2
+    rm -f "$out" "$err"
+    exit $st
+    ;;
+  pull)
+    remote="$2"; dest="$3"
+    log "pull $remote"
+    require_nfc "$remote"
+    if [ -n "${FAKE_ADB_FAIL_PULL:-}" ] && [[ "$remote" == *"$FAKE_ADB_FAIL_PULL"* ]]; then
+      echo "adb: error: failed to copy '$remote': remote I/O error" >&2; exit 1
+    fi
+    src="$ROOT$remote"
+    [ -f "$src" ] || { echo "adb: error: remote object '$remote' does not exist" >&2; exit 1; }
+    if [ -n "${FAKE_ADB_TRUNCATE_PULL:-}" ] && [[ "$remote" == *"$FAKE_ADB_TRUNCATE_PULL"* ]]; then
+      head -c 5 "$src" > "$dest"
+    else
+      cp "$src" "$dest"
+    fi
+    echo "$remote: 1 file pulled, 0 skipped."
+    ;;
+  disconnect) log "disconnect ${2:-}"; echo "disconnected ${2:-}" ;;
+  *) echo "fake adb: unsupported: $*" >&2; exit 1 ;;
+esac

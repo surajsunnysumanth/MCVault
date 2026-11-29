@@ -1,0 +1,10 @@
+#!/bin/bash
+# The fake phone's rm: anything outside FAKE_ADB_ROOT is refused, so a mapping bug cannot touch the Mac.
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    "$FAKE_ADB_ROOT"/*) ;;
+    *) echo "fake rm: refusing to delete outside the fake phone: $a" >&2; exit 1 ;;
+  esac
+done
+exec /bin/rm "$@"

@@ -1,0 +1,268 @@
+import XCTest
+@testable import MCRAWCore
+
+final class ClipMoverTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-move-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: dir) }
+
+    private func clip(_ path: String, id: Int64 = 0, present: Bool = true, fingerprint: String = "") -> Clip {
+        Clip(id: id, path: path, fingerprint: fingerprint, volume: "V", fileSize: 1, mtime: 0, shotAt: nil,
+             containerVersion: 1, numFrames: 1, durationS: nil, fps: nil, width: 0, height: 0, iso: nil,
+             lensMM: nil, aperture: nil, exposureNs: nil, focusDistance: nil, isBinned: nil, cfa: nil,
+             orientation: nil, deviceModel: nil, cameraId: nil, appVersion: nil, captureMode: nil,
+             hasAudio: false, audioRate: nil, audioChannels: nil, hasGyro: false, hasAccel: false,
+             gpsLat: nil, gpsLon: nil, gpsAlt: nil, numSegments: nil, present: present, indexedAt: 0)
+    }
+
+    private func write(_ name: String, _ text: String, in folder: URL? = nil) throws -> URL {
+        let f = folder ?? dir!
+        try FileManager.default.createDirectory(at: f, withIntermediateDirectories: true)
+        let url = f.appendingPathComponent(name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    /// Environment with no mounts and no cloud placeholders, unless a test says otherwise.
+    private func env(_ sameVolume: @escaping VolumeTest = { _, _ in true }) -> ClipMover.Environment {
+        var e = ClipMover.Environment()
+        e.sameVolume = sameVolume
+        e.mountedStems = { [] }
+        e.isDataless = { _ in false }
+        e.journalURL = dir.appendingPathComponent("moves.json")
+        return e
+    }
+
+    // MARK: naming
+
+    func testTargetKeepsTheNameAndTemporaryIsHiddenBesideIt() {
+        let target = MoveNaming.target(for: URL(fileURLWithPath: "/a/b/C1.mcraw"), in: URL(fileURLWithPath: "/x/y"))
+        XCTAssertEqual(target.path, "/x/y/C1.mcraw")
+        let temp = MoveNaming.temporary(for: target, token: "abcdef1234")
+        XCTAssertEqual(temp.deletingLastPathComponent().path, "/x/y", "publish must be a same-directory rename")
+        XCTAssertTrue(temp.lastPathComponent.hasPrefix("."), "hidden, so the scanner skips it")
+        XCTAssertNotEqual(temp.pathExtension.lowercased(), "mcraw", "a partial copy must never be indexed")
+        XCTAssertTrue(MoveNaming.isTemporary(temp.lastPathComponent))
+        XCTAssertNotEqual(MoveNaming.temporary(for: target).path, MoveNaming.temporary(for: target).path)
+    }
+
+    func testCollisionKeyIsCaseInsensitive() {
+        XCTAssertEqual(MoveNaming.collisionKey(URL(fileURLWithPath: "/x/Take.MCRAW")),
+                       MoveNaming.collisionKey(URL(fileURLWithPath: "/x/take.mcraw")))
+    }
+
+    // MARK: volume decision
+
+    func testStrategyFollowsTheVolumeTest() {
+        let src = URL(fileURLWithPath: "/a/c.mcraw"), dst = URL(fileURLWithPath: "/b")
+        XCTAssertEqual(MoveStrategy.decide(source: src, destinationFolder: dst, sameVolume: { _, _ in true }), .rename)
+        XCTAssertEqual(MoveStrategy.decide(source: src, destinationFolder: dst, sameVolume: { _, _ in false }), .copyVerifyDelete)
+    }
+
+    func testSimulatedVolumesSplitByRootAndResolveSymlinks() {
+        let test = Volumes.simulated(roots: [URL(fileURLWithPath: "/tmp/volA"), URL(fileURLWithPath: "/tmp/volB")],
+                                     otherwise: { _, _ in true })
+        XCTAssertTrue(test(URL(fileURLWithPath: "/tmp/volA/x"), URL(fileURLWithPath: "/tmp/volA/y/z")))
+        XCTAssertFalse(test(URL(fileURLWithPath: "/tmp/volA/x"), URL(fileURLWithPath: "/tmp/volB")))
+        // /tmp is a symlink to /private/tmp: both spellings are the same simulated volume.
+        XCTAssertTrue(test(URL(fileURLWithPath: "/private/tmp/volA/x"), URL(fileURLWithPath: "/tmp/volA")))
+        XCTAssertFalse(test(URL(fileURLWithPath: "/tmp/volAB/x"), URL(fileURLWithPath: "/tmp/volA")),
+                       "prefix match must stop at a path component")
+        XCTAssertTrue(test(URL(fileURLWithPath: "/usr"), URL(fileURLWithPath: "/etc")), "outside every root → fallback")
+    }
+
+    func testSystemVolumeTestSeesOneVolumeForTwoTempDirs() {
+        let a = dir.appendingPathComponent("a"), b = dir.appendingPathComponent("b/not-yet")
+        XCTAssertTrue(Volumes.system(a, b))
+    }
+
+    // MARK: plan
+
+    func testPlanRefusesUnsafeAndSkipsCollisions() throws {
+        let src = dir.appendingPathComponent("src"), dst = dir.appendingPathComponent("dst")
+        let ok = try write("ok.mcraw", "1", in: src)
+        let taken = try write("taken.mcraw", "2", in: src)
+        _ = try write("taken.mcraw", "other", in: dst)
+        let dupA = try write("Same.mcraw", "3", in: src)
+        let dupB = try write("same.mcraw", "4", in: src.appendingPathComponent("sub"))
+        let mounted = try write("mounted.mcraw", "5", in: src)
+        let cloud = try write("cloud.mcraw", "6", in: src)
+
+        var e = env({ _, _ in false })
+        e.mountedStems = { ["mounted"] }
+        e.isDataless = { $0.hasSuffix("cloud.mcraw") }
+        let plan = ClipMover.plan([clip(ok.path, id: 1), clip(taken.path, id: 2), clip(dupA.path, id: 3),
+                                   clip(dupB.path, id: 4), clip(mounted.path, id: 5), clip(cloud.path, id: 6),
+                                   clip(src.appendingPathComponent("gone.mcraw").path, id: 7),
+                                   clip(ok.path, id: 8, present: false)], to: dst, env: e)
+        let byId = Dictionary(uniqueKeysWithValues: plan.map { ($0.clipId, $0.decision) })
+
+        XCTAssertEqual(byId[1], .move(target: dst.appendingPathComponent("ok.mcraw"), strategy: .copyVerifyDelete))
+        guard case .skip(let why)? = byId[2] else { return XCTFail("existing file must be a skip") }
+        XCTAssertTrue(why.contains("already exists"))
+        XCTAssertEqual(byId[3], .move(target: dst.appendingPathComponent("Same.mcraw"), strategy: .copyVerifyDelete))
+        guard case .skip(let dupWhy)? = byId[4] else { return XCTFail("second clip with the same name must be a skip") }
+        XCTAssertTrue(dupWhy.contains("also named"))
+        for id: Int64 in [5, 6, 7, 8] {
+            guard case .refuse? = byId[id] else { return XCTFail("clip \(id) should be refused, got \(String(describing: byId[id]))") }
+        }
+    }
+
+    func testPlanRefusesMovingIntoTheSameFolderEvenViaASymlinkSpelling() throws {
+        let f = try write("c.mcraw", "x")
+        let viaPrivate = URL(fileURLWithPath: Volumes.canonicalPath(dir))
+        let plan = ClipMover.plan([clip(f.path, id: 1)], to: viaPrivate, env: env())
+        guard case .refuse(let why) = plan[0].decision else { return XCTFail("\(plan[0].decision)") }
+        XCTAssertTrue(why.contains("onto itself"))
+    }
+
+    // MARK: file primitive
+
+    func testCopyVerifiedNeverClobbers() throws {
+        let src = try write("a.mcraw", "new bytes")
+        let dst = try write("a.mcraw", "precious", in: dir.appendingPathComponent("d"))
+        XCTAssertThrowsError(try SafeFile.copyVerified(src, to: dst)) { err in
+            guard case MoveError.collision = err else { return XCTFail("\(err)") }
+        }
+        XCTAssertEqual(try String(contentsOf: dst), "precious")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dst.deletingLastPathComponent().path), ["a.mcraw"])
+    }
+
+    func testRenameNeverClobbers() throws {
+        let src = try write("a.mcraw", "new")
+        let dst = try write("a.mcraw", "precious", in: dir.appendingPathComponent("d"))
+        XCTAssertThrowsError(try SafeFile.move(src, to: dst, strategy: .rename))
+        XCTAssertEqual(try String(contentsOf: dst), "precious")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path))
+    }
+
+    func testCrossVolumeMoveCopiesVerifiesAndRemovesSource() throws {
+        let src = try write("a.mcraw", String(repeating: "z", count: 100_000))
+        let mtime = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: src.path)
+        let folder = dir.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let target = folder.appendingPathComponent("a.mcraw")
+        let stamp = try SafeFile.move(src, to: target, strategy: .copyVerifyDelete, hashLimit: 10)  // exercise sampling
+        XCTAssertFalse(FileManager.default.fileExists(atPath: src.path))
+        XCTAssertEqual(stamp, FileStamp(size: 100_000, mtime: 1_700_000_000))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["a.mcraw"])
+    }
+
+    // MARK: annotations
+
+    func testAnnotationMergeKeepsThePrimaryAndFillsGaps() {
+        let mine = ClipAnnotations(rating: 4, flag: 0, label: nil, tags: "interview", notes: "",
+                                   rotation: 90, rotationOverride: nil)
+        let theirs = ClipAnnotations(rating: 2, flag: -1, label: "red", tags: "Dusk,interview", notes: "old note",
+                                     rotation: 180, rotationOverride: 270)
+        let merged = mine.filling(from: theirs)
+        XCTAssertEqual(merged.rating, 4, "a set value is never overwritten")
+        XCTAssertEqual(merged.flag, -1)
+        XCTAssertEqual(merged.label, "red")
+        XCTAssertEqual(merged.tags, "interview,dusk", "tags are a union, normalised")
+        XCTAssertEqual(merged.notes, "old note")
+        XCTAssertEqual(merged.rotation, 90, "rotation describes this row's poster and stays with it")
+        XCTAssertEqual(merged.rotationOverride, 270)
+        XCTAssertTrue(ClipAnnotations().isEmpty)
+        XCTAssertFalse(merged.isEmpty)
+    }
+
+    func testRelocateKeepsIdAndFoldsAStaleRowAtTheDestination() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+        let id = try cat.upsert(.init(clip: clip("/old/a.mcraw"), frames: [.init(index: 0, timestampNs: 1, offset: 2)]))
+        try cat.updateMeta(clipId: id, rating: 5, tags: .some("keeper"))
+        try cat.setRotationOverride(clipId: id, degrees: 90)
+        let stale = try cat.upsert(.init(clip: clip("/new/a.mcraw"), frames: []))
+        try cat.updateMeta(clipId: stale, label: .some("blue"), tags: .some("dusk"))
+
+        try cat.relocate(clipId: id, to: "/new/a.mcraw", volume: "NEW", fileSize: 42, mtime: 7)
+
+        let rows = try cat.find(order: "id", limit: 10)
+        XCTAssertEqual(rows.count, 1, "exactly one row for the path")
+        XCTAssertEqual(rows[0].id, id, "the id — and so the poster — is kept")
+        XCTAssertEqual(rows[0].path, "/new/a.mcraw")
+        XCTAssertEqual(rows[0].volume, "NEW")
+        XCTAssertEqual(rows[0].fileSize, 42)
+        XCTAssertEqual(rows[0].mtime, 7)
+        let a = try XCTUnwrap(cat.annotations(clipId: id))
+        XCTAssertEqual(a.rating, 5); XCTAssertEqual(a.label, "blue"); XCTAssertEqual(a.tags, "keeper,dusk")
+        XCTAssertEqual(a.rotationOverride, 90); XCTAssertEqual(a.rotation, 90)
+        XCTAssertEqual(try cat.frameTrace(clipId: id).count, 1, "the frame table stays with the row")
+    }
+
+    func testRescanOfAFileMovedInFinderIsAdoptedByTheOldRow() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+        let old = try cat.upsert(.init(clip: clip("/disk1/a.mcraw", fingerprint: "fp1"), frames: []))
+        try cat.updateMeta(clipId: old, rating: 3, notes: .some("hero"))
+        _ = try cat.upsert(.init(clip: clip("/disk2/a.mcraw", fingerprint: "fp1"), frames: []))
+
+        let adopted = try cat.adoptMovedFiles(newPaths: ["/disk2/a.mcraw"], isGone: { $0 == "/disk1/a.mcraw" })
+        XCTAssertEqual(adopted.map(\.id), [old])
+        let rows = try cat.find(order: "id", limit: 10)
+        XCTAssertEqual(rows.map(\.id), [old])
+        XCTAssertEqual(rows.first?.path, "/disk2/a.mcraw")
+        XCTAssertEqual(rows.first?.rating, 3)
+        XCTAssertEqual(rows.first?.notes, "hero")
+    }
+
+    func testAdoptionLeavesRealDuplicatesAlone() throws {
+        // Both files still exist: that is a genuine second copy, not a move.
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+        _ = try cat.upsert(.init(clip: clip("/disk1/a.mcraw", fingerprint: "fp1"), frames: []))
+        _ = try cat.upsert(.init(clip: clip("/disk2/a.mcraw", fingerprint: "fp1"), frames: []))
+        XCTAssertTrue(try cat.adoptMovedFiles(newPaths: ["/disk2/a.mcraw"], isGone: { _ in false }).isEmpty)
+        XCTAssertEqual(try cat.find(limit: 10).count, 2)
+    }
+
+    func testACopyOnADetachedDiskIsNotGone() throws {
+        // /Volumes/<disk> absent means unplugged, not moved: its row must survive a rescan of the other copy.
+        XCTAssertFalse(Catalog.isGone("/Volumes/NoSuchDisk-\(UUID().uuidString)/clips/a.mcraw"))
+        XCTAssertTrue(Catalog.isGone(dir.appendingPathComponent("moved-away.mcraw").path))
+        XCTAssertFalse(Catalog.isGone(try write("here.mcraw", "x").path))
+    }
+
+    // MARK: journal
+
+    func testJournalRoundTrip() throws {
+        let url = dir.appendingPathComponent("j/moves.json")
+        let j = MoveJournal(createdAt: 123, destination: "/dst",
+                            entries: [.init(clipId: 7, from: "/a/x y.mcraw", to: "/dst/x y.mcraw",
+                                            stamp: FileStamp(size: 10, mtime: 1_700_000_000.5))])
+        try j.save(to: url)
+        XCTAssertEqual(try MoveJournal.load(from: url), j)
+        XCTAssertTrue(ClipMover.canUndo(journalURL: url))
+        MoveJournal.clear(at: url)
+        XCTAssertNil(try MoveJournal.load(from: url))
+        XCTAssertFalse(ClipMover.canUndo(journalURL: url))
+    }
+
+    // MARK: end to end, in process
+
+    func testMoveThenUndoAcrossSimulatedVolumes() throws {
+        let volA = dir.appendingPathComponent("volA"), volB = dir.appendingPathComponent("volB")
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+        let f = try write("c.mcraw", "payload", in: volA)
+        let id = try cat.upsert(.init(clip: clip(f.path), frames: []))
+        try cat.updateMeta(clipId: id, rating: 5, flag: 1)
+        try FileManager.default.createDirectory(at: volB, withIntermediateDirectories: true)
+        let e = env(Volumes.simulated(roots: [volA, volB]))
+
+        let report = ClipMover.move(clipIds: [id], to: volB, catalog: cat, env: e)
+        XCTAssertEqual(report.moved.count, 1, report.lines.joined(separator: "\n"))
+        XCTAssertEqual(try cat.clip(id: id)?.path, volB.appendingPathComponent("c.mcraw").path)
+        XCTAssertEqual(try MoveJournal.load(from: e.journalURL)?.entries.count, 1)
+
+        let undo = ClipMover.undoLast(catalog: cat, env: e)
+        XCTAssertEqual(undo.moved.count, 1, undo.lines.joined(separator: "\n"))
+        XCTAssertEqual(try cat.clip(id: id)?.path, f.path)
+        XCTAssertEqual(try cat.clip(id: id)?.rating, 5)
+        XCTAssertEqual(try String(contentsOf: f), "payload")
+        XCTAssertFalse(ClipMover.canUndo(journalURL: e.journalURL))
+    }
+}
