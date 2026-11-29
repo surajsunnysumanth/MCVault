@@ -5,6 +5,8 @@ A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
 
+![MCVault's grid view, with a library of clips from one shooting day](docs/screenshots/grid.png)
+
 MotionCam is a phone app that records video straight from the camera sensor, before the phone applies its
 own sharpening, smoothing and compression. The pictures are remarkable, but the files are large, the names
 are just numbers, and an ordinary video player often cannot open them at all. MCVault is for filmmakers,
@@ -72,8 +74,9 @@ You will need:
 
 - A Mac with Apple silicon, running macOS 14 or newer.
 - MotionCam on an Android phone or an iPhone, to shoot the footage.
-- The free `mcraw4vulkan` playback engine, installed separately, to play RAW clips and make proxies from
-  them. DirectLog files play without it.
+- The free `mcraw4vulkan` playback engine to play RAW clips and make proxies from them. MCVault installs
+  it for you — Settings → Decoder engine — into its own folder, with no administrator password and no
+  separate download to find. DirectLog files play without it.
 - Apple's developer tools for Swift, because MCVault is currently built from its source code.
 
 There is no ready-made installer yet, so you build the app yourself. From a copy of this repository:
@@ -84,6 +87,10 @@ There is no ready-made installer yet, so you build the app yourself. From a copy
 
 The script builds MCVault and installs it into your Applications folder. Add `--no-install` if you would
 rather keep the built app in the project's `build` folder.
+
+## In the inspector
+
+![A clip playing in the inspector, with its metadata and review panel](docs/screenshots/inspector.png)
 
 ## What it does not do yet
 

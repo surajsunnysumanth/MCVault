@@ -222,6 +222,13 @@ final class LibraryModel: ObservableObject {
     /// Raw container or a DirectLog movie — the one facet that has to exist once a library holds both.
     @Published var filterKind: MediaKind? = nil
 
+    /// Display names for volumes, e.g. `VAULT → SSD-1`. Only what is *shown* changes: the stored name stays
+    /// the key, so "is this disk connected" keeps being answered by the kernel's mount table rather than by
+    /// a label someone typed. Used for screenshots and demos, and harmless otherwise.
+    @Published var volumeAliases: [String: String] = [:]
+
+    func displayVolume(_ name: String) -> String { volumeAliases[name] ?? name }
+
     @Published var savedViews: [SavedView] = []
     /// Tag → clip count, for autocomplete and the sidebar.
     @Published var tagCounts: [(tag: String, count: Int)] = []
@@ -328,7 +335,7 @@ final class LibraryModel: ObservableObject {
             notice = "Nothing to refresh — no known volume is mounted."
             return
         }
-        let url = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+        let url = VaultPaths.catalogue
         refreshing = true
         refreshProgress = 0
         refreshStatus = roots.count == 1
@@ -397,7 +404,7 @@ final class LibraryModel: ObservableObject {
 
     init() {
         for key in Self.retiredColourKeys { UserDefaults.standard.removeObject(forKey: key) }
-        let url = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+        let url = VaultPaths.catalogue
         do {
             catalog = try Catalog(url: url)
         } catch {
@@ -462,6 +469,71 @@ final class LibraryModel: ObservableObject {
     @Published var showCache = false
     @Published var showProxy = false
 
+    // MARK: - the decoder engine
+
+    /// Which engine the app will run, straight from the resolver, so the sheet cannot disagree with the
+    /// player about what is installed.
+    var engineInUse: (executable: String, version: String?, source: String)? {
+        Engine.resolve().map { ($0.executable.path, $0.version, $0.source.rawValue) }
+    }
+
+    @Published private(set) var engineBusy = false
+    @Published private(set) var engineProgress: Double = 0
+    @Published private(set) var engineStatus = ""
+    /// Latest published release, nil until checked or when GitHub cannot be reached.
+    @Published private(set) var engineLatest: Engine.Release?
+    @Published private(set) var engineChecked = false
+
+    var engineUpdateAvailable: Bool {
+        guard let latest = engineLatest?.version else { return false }
+        guard let have = engineInUse?.version else { return true }
+        return Engine.isNewer(latest, than: have)
+    }
+
+    /// Ask GitHub what the newest release is. Off the main thread: it is a network call, and the sheet must
+    /// open instantly whether or not there is a connection.
+    func checkEngine() {
+        guard !engineBusy else { return }
+        engineStatus = "Checking for updates…"
+        Task { @MainActor in
+            let release = await Task.detached(priority: .utility) { try? Engine.latestRelease() }.value
+            engineLatest = release
+            engineChecked = true
+            engineStatus = release == nil ? "Could not reach GitHub." : ""
+        }
+    }
+
+    /// Install the newest release into MCVault's own folder. No administrator password: the package is
+    /// expanded, not run through `installer`.
+    func installEngine() {
+        guard !engineBusy else { return }
+        guard let release = engineLatest else { checkEngine(); return }
+        engineBusy = true
+        engineProgress = 0
+        engineStatus = "Preparing…"
+        Task { @MainActor in
+            do {
+                let exe = try await Task.detached(priority: .userInitiated) {
+                    try Engine.install(release) { fraction, status in
+                        Task { @MainActor in
+                            self.engineProgress = fraction
+                            self.engineStatus = status
+                        }
+                    }
+                }.value
+                Engine.prune(keeping: release.version)
+                engineBusy = false
+                engineProgress = 1
+                engineStatus = "Installed \(release.version) — \(exe.deletingLastPathComponent().path)"
+                objectWillChange.send()
+            } catch {
+                engineBusy = false
+                engineStatus = "\(error)"
+            }
+        }
+    }
+
+
     // MARK: - proxies
 
     /// Clips whose proxy file exists right now, so a view can say Proxied / No Proxy without a stat each.
@@ -493,7 +565,7 @@ final class LibraryModel: ObservableObject {
         proxyBusy = true
         proxyProgress = 0
         proxyStatus = "Preparing \(targets.count) clip(s)"
-        let catalogURL = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+        let catalogURL = VaultPaths.catalogue
 
         Task { @MainActor in
             var problems: [String] = []

@@ -104,11 +104,17 @@ public struct MCRAW4Vulkan: DecodeProvider {
     public let name = "mcraw4vulkan"
     public let executable: URL?
 
-    public static let defaultCandidates = [
-        "/usr/local/bin/mcraw4vulkan",
-        "/opt/homebrew/bin/mcraw4vulkan",
-        "/Applications/mcraw4vulkan.app/Contents/Helpers/mcraw4vulkan",
-    ]
+    /// A copy this app installed itself comes first (`Engine.resolve`), then any system-wide install.
+    public static var defaultCandidates: [String] {
+        var out: [String] = []
+        if let resolved = Engine.resolve() { out.append(resolved.executable.path) }
+        out += [
+            "/usr/local/bin/mcraw4vulkan",
+            "/opt/homebrew/bin/mcraw4vulkan",
+            "/Applications/mcraw4vulkan.app/Contents/Helpers/mcraw4vulkan",
+        ]
+        return out
+    }
     public static let macFuseBundle = "/Library/Filesystems/macfuse.fs"
     /// The release mcraw4vulkan pins its mount path to.
     public static let requiredMacFuse = "5.4.0"

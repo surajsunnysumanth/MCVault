@@ -15,7 +15,68 @@ struct CacheSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Cache").font(.system(size: 13, weight: .medium))
+            Text("Settings").font(.system(size: 13, weight: .medium))
+
+            // The decoder engine, where a newcomer will look for it: the app installs it into its own data
+            // folder, with no administrator password, and updates it from the engine's own releases.
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("Decoder engine").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
+                        .frame(width: 110, alignment: .leading)
+                    if let engine = model.engineInUse {
+                        Text("mcraw4vulkan \(engine.version ?? "unknown") · \(engine.source == "managed" ? "installed by MCVault" : "installed by another installer")")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.Text.secondary)
+                            .lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text("not installed — RAW clips can be catalogued but not played")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Theme.Status.warning)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 8) {
+                    Text("").frame(width: 110)
+                    if let latest = model.engineLatest, model.engineUpdateAvailable || model.engineInUse == nil {
+                        Button(model.engineInUse == nil ? "Install \(latest.version)" : "Update to \(latest.version)") {
+                            model.installEngine()
+                        }
+                        .disabled(model.engineBusy)
+                    }
+                    Button("Check for updates") { model.checkEngine() }
+                        .disabled(model.engineBusy)
+                    if model.engineInUse?.source == "managed" {
+                        Button("Reveal") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Engine.installRoot()])
+                        }
+                    }
+                    Spacer()
+                }
+                .font(.system(size: 10))
+                if model.engineBusy {
+                    ProgressView(value: model.engineProgress).progressViewStyle(.linear)
+                        .frame(width: 300)
+                        .padding(.leading, 120)
+                }
+                if !model.engineStatus.isEmpty {
+                    Text(model.engineStatus)
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .lineLimit(2)
+                        .padding(.leading, 120)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("RAW playback and proxies need a separate free decoder. Installing it here keeps it inside MCVault's own folder and needs no password.")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 120)
+            }
+
+            Divider()
+
+            Text("Storage").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Text.secondary)
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
@@ -99,7 +160,10 @@ struct CacheSheet: View {
         }
         .padding(18)
         .frame(width: 520)
-        .onAppear { measure() }
+        .onAppear {
+            measure()
+            model.checkEngine()
+        }
     }
 
     private func row(_ title: String, _ detail: String, _ bytes: Int64, strong: Bool = false) -> some View {

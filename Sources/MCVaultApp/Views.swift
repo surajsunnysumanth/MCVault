@@ -591,7 +591,7 @@ struct Sidebar: View {
             SidebarSectionHeader(title: "Locations")
             ForEach(model.volumes) { v in
                 let offline = model.isOffline(v.name)
-                SidebarNavRow(title: v.name,
+                SidebarNavRow(title: model.displayVolume(v.name),
                               subtitle: offline ? "Not connected · readable" : nil,
                               subtitleTone: Theme.Status.warning,
                               detail: v.count == 0 ? "empty" : "\(v.count)",
@@ -602,7 +602,7 @@ struct Sidebar: View {
                 } action: {
                     model.selectVolume(v.name)
                 }
-                .help(offline ? "\(v.name) is not connected: its clips stay listed and readable, but cannot be played or moved" : "")
+                .help(offline ? "\(model.displayVolume(v.name)) is not connected: its clips stay listed and readable, but cannot be played or moved" : "")
                 .clipDropTarget { model.drop($0, ontoVolume: v.name) }
             }
             if model.volumes.isEmpty {
@@ -613,7 +613,7 @@ struct Sidebar: View {
 
     private var folders: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: model.selectedVolume.map { "Folders · \($0)" } ?? "Folders")
+            SidebarSectionHeader(title: model.selectedVolume.map { "Folders · \(model.displayVolume($0))" } ?? "Folders")
             // Preorder list flattened by the model, so only what is expanded gets built.
             ForEach(model.visibleFolders) { node in
                 if node.depth == 0, node.id != model.visibleFolders.first?.id {
@@ -624,7 +624,8 @@ struct Sidebar: View {
                 FolderTreeRow(node: node,
                               selected: model.selectedPhone == nil && model.selectedFolder == node.path,
                               offline: model.isOfflinePath(node.path),
-                              expanded: model.expandedFolders.contains(node.path)) {
+                              expanded: model.expandedFolders.contains(node.path),
+                              title: node.depth == 0 ? model.displayVolume(node.name) : nil) {
                     model.selectedPhone = nil
                     model.selectedFolder = node.path
                     model.applyFilters()
@@ -773,6 +774,9 @@ struct FolderTreeRow: View {
     let expanded: Bool
     /// The root's glyph when it is not a volume (a phone's storage).
     var rootSymbol: String? = nil
+    /// What to print instead of `node.name` — used to show a volume under its display alias while the path
+    /// underneath stays the real one.
+    var title: String? = nil
     let onSelect: () -> Void
     let onToggle: () -> Void
 
@@ -808,7 +812,7 @@ struct FolderTreeRow: View {
                         .font(SidebarMetrics.symbolFont(SidebarMetrics.treeGlyph))
                         .foregroundStyle(offline && isRoot ? Theme.Status.warning : Theme.Accent.text)
                         .frame(width: SidebarMetrics.treeGlyph)
-                    Text(node.name)
+                    Text(title ?? node.name)
                         .font(Theme.Typography.system(Theme.Typography.callout,
                                                       weight: selected ? Theme.Typography.weightSemibold
                                                                        : Theme.Typography.weightRegular))

@@ -4,6 +4,9 @@
 
 A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
 
+- The decoder engine installs and updates from inside the app (Settings → Decoder engine): downloaded from
+  the engine's own releases, checked against its published SHA-256 sums, unpacked into MCVault's folder with
+  no administrator password.
 - One library for both capture modes: RAW video (`.mcraw`) and DirectLog (`.mov`), each labelled with what
   it is, and a Media filter to separate them.
 - List, grid and calendar views; a cover picture generated for every clip; playback with sound and a

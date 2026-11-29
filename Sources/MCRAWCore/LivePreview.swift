@@ -182,7 +182,10 @@ public final class LiveFrameSource {
     /// Width the app plays at. One constant so the harness measures the geometry the screen gets.
     public static let previewMaxWidth = 720
 
-    private static let mcraw4vulkan = "/usr/local/bin/mcraw4vulkan"
+    /// Resolved at every start, not cached: the app can install or update the engine while it is running.
+    private static var mcraw4vulkan: String {
+        Engine.resolve()?.executable.path ?? "/usr/local/bin/mcraw4vulkan"
+    }
     private static let ffmpeg = "/opt/homebrew/bin/ffmpeg"
 
     public init() {}

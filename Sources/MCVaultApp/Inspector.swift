@@ -1209,7 +1209,7 @@ private struct FileCard: View {
         let isOffline = !offline.isEmpty
         var text = isOffline ? "Offline" : "Online"
         if bulk.isBulk {
-            let named = isOffline ? offline : volumes
+            let named = (isOffline ? offline : volumes).map { model.displayVolume($0) }
             text += " · " + (named.count == 1 ? named[0] : "\(named.count) volumes")
         }
         return HStack(spacing: InspectorMetrics.onlineGap) {

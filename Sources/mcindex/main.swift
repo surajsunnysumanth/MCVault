@@ -34,7 +34,9 @@ func arg(_ name: String, default def: String? = nil) -> String? {
     return def
 }
 
-let dbURL = URL(fileURLWithPath: arg("--db") ?? NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+// `VaultPaths.catalogue` honours MCVAULT_HOME, which is how a demo or a second install gets its own
+// catalogue; this used to hardcode ~/.mcvault and quietly scan into the real one.
+let dbURL = URL(fileURLWithPath: arg("--db") ?? VaultPaths.catalogue.path)
 let catalog = try Catalog(url: dbURL)
 
 func fmtBytes(_ b: Int64) -> String {
@@ -367,6 +369,44 @@ case "dups":
     }
     print("\nReclaimable by keeping one copy each: \(fmtBytes(reclaim))")
 
+case "engine":
+    //   engine [status|install|update] — the decoder engine, installed into the app's own data folder
+    let verb = args.count > 1 ? args[1] : "status"
+    let installed = Engine.resolve()
+    let latest: Engine.Release?
+    do { latest = try Engine.latestRelease() } catch { latest = nil }
+    switch verb {
+    case "install", "update":
+        guard let latest else { print("could not reach GitHub to find a release"); exit(1) }
+        if verb == "update", let have = installed?.version, !Engine.isNewer(latest.version, than: have) {
+            print("engine \(have) is up to date (latest \(latest.version))"); exit(0)
+        }
+        do {
+            let exe = try Engine.install(latest) { fraction, status in
+                print(String(format: "  %.0f%%  %@", fraction * 100, status))
+            }
+            Engine.prune(keeping: latest.version)
+            print("installed \(latest.version) → \(exe.path)")
+        } catch {
+            print("✗ \(error)"); exit(1)
+        }
+    default:
+        if let installed {
+            print("engine in use : \(installed.version ?? "unknown") (\(installed.source.rawValue))")
+            print("              : \(installed.executable.path)")
+        } else {
+            print("engine in use : none")
+        }
+        print("managed copy  : \(Engine.installRoot().path)")
+        if let latest {
+            let behind = installed?.version.map { Engine.isNewer(latest.version, than: $0) } ?? true
+            print("latest release: \(latest.version) \(behind ? "— newer, run `mcindex engine update`" : "— up to date")")
+        } else {
+            print("latest release: could not reach GitHub")
+        }
+    }
+    exit(0)
+
 case "engines":
     print("decode engines:\n")
     for e in Providers.all() {
@@ -378,6 +418,12 @@ case "engines":
             print("      \(label)  \(r.ready ? "ready" : "not ready")" +
                   (r.reason.map { " — \($0)" } ?? ""))
         }
+    }
+    if let r = Engine.resolve() {
+        print("\nengine in use: \(r.executable.path)")
+        print("  version \(r.version ?? "unknown") · source \(r.source.rawValue)")
+    } else {
+        print("\nengine in use: none — install one with `mcindex engine install`")
     }
     let v = MCRAW4Vulkan.installedMacFuseVersion() ?? "none"
     print("\nmacFUSE installed: \(v) · mcraw4vulkan requires exactly \(MCRAW4Vulkan.requiredMacFuse)")
