@@ -31,17 +31,16 @@ Your phone shoots cinema-grade footage; MCVault is where you sort it, judge it a
 
 ## Installing
 
-There is no notarised installer yet. You build the app from source:
+Download **MCVault-0.1.0.dmg**, open it, and drag MCVault into your Applications folder.
 
-```sh
-git clone https://github.com/surajsunnysumanth/MCVault.git
-cd MCVault
-./scripts/bundle-app.sh
-```
+The first launch needs **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*):
+MCVault is signed locally but not notarised, and that needs a paid Apple developer account. After that
+first open it launches normally.
 
-You will need a Mac with Apple silicon, macOS 14 or newer, Xcode or the Swift toolchain, and — for RAW
-playback and proxy baking — the free [`mcraw4vulkan`](https://github.com/mirsadm/mcraw4vulkan) engine.
-DirectLog files play without it.
+RAW clips need the free `mcraw4vulkan` decoder, which MCVault installs itself — Settings → Decoder engine,
+no administrator password. DirectLog files play without it.
+
+The full source is in this repository for anyone who would rather read it or build it themselves.
 
 ## Known limits
 
@@ -49,9 +48,13 @@ DirectLog files play without it.
 - Phone offload is Android only.
 - DirectLog plays as recorded, in its flat log look; there is no colour-space conversion yet.
 - Without the `mcraw4vulkan` engine, RAW clips are catalogued but cannot be played.
-- Unsigned and unnotarised: the app you build is ad-hoc signed for your own machine.
+- Not notarised: the first launch needs right-click → Open.
 
 ## Feedback
 
 This is young software, built against a real library of several hundred clips. If something confuses you
 or a step does not make sense, that is worth reporting — please open an issue.
+
+## Checksum
+
+`MCVault-0.1.0.dmg` (3.9M) — SHA-256 `fdcf4f8ec5063037a5cbdf78e85c387966be2723c552eb0c2fbb2be4a83d80a1`

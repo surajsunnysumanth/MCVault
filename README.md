@@ -70,37 +70,33 @@ Resolve as they are.
 
 ## Getting started
 
-You will need:
+Download the latest [release](../../releases/latest), open the `.dmg`, and drag **MCVault** into your
+Applications folder. It runs on any Apple-silicon Mac with macOS 14 or newer.
 
-- A Mac with Apple silicon, running macOS 14 or newer.
-- MotionCam on an Android phone or an iPhone, to shoot the footage.
-- The free `mcraw4vulkan` playback engine to play RAW clips and make proxies from them. MCVault installs
-  it for you — Settings → Decoder engine — into its own folder, with no administrator password and no
-  separate download to find. DirectLog files play without it.
-- Apple's developer tools for Swift, because MCVault is currently built from its source code.
+The first time you open it, macOS will say it cannot check the app for malicious software — MCVault is
+signed locally but not notarised, which needs a paid Apple developer account. Open it once via
+**right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*), and it will launch
+normally from then on.
 
-There is no ready-made installer yet, so you build the app yourself. From a copy of this repository:
+The decoder that RAW clips need is not something you have to find: **Settings → Decoder engine** installs
+it for you with no administrator password. DirectLog files play without it.
+
+<details>
+<summary>Building from source (for the curious)</summary>
+
+The full source is in this repository and builds with the Swift toolchain:
 
 ```sh
+git clone https://github.com/surajsunnysumanth/MCVault.git
+cd MCVault
 ./scripts/bundle-app.sh
 ```
 
-The script builds MCVault and installs it into your Applications folder. Add `--no-install` if you would
-rather keep the built app in the project's `build` folder.
-
-## More ways to look at it
-
-![The gallery: larger tiles for judging a day's coverage](docs/screenshots/gallery.png)
-
-![The calendar: how many clips were shot on each day, and what they were shot on](docs/screenshots/calendar.png)
-
-## In the inspector
-
-![A clip playing in the inspector, with its metadata and review panel](docs/screenshots/inspector.png)
+</details>
 
 ## What it does not do yet
 
-- There is no signed, notarised installer; for now you build it from source.
+- It is not notarised by Apple, so the first launch needs right-click → Open.
 - It runs on macOS only, not Windows or Linux.
 - Copying clips straight off a phone works with Android phones.
 - DirectLog clips play as recorded, in their flat log look. There is no colour conversion yet to show them
