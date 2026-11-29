@@ -17,9 +17,19 @@ extension AndroidOffload {
         public init(name: String, path: String, isDirectory: Bool, size: Int64, mtime: Int64) {
             self.name = name; self.path = path; self.isDirectory = isDirectory; self.size = size; self.mtime = mtime
         }
-        public var isClip: Bool { !isDirectory && name.lowercased().hasSuffix(".mcraw") }
+        /// A recording, in either of the two shapes MotionCam writes: an `.mcraw` container, or a
+        /// DirectLog movie (`…_VIDEO_…_LogC3_ARRI-WG3.mov`). A `.mov` from another camera app in the same
+        /// folder is not a recording, so the name has to be recognised, not just the extension.
+        public var isClip: Bool { !isDirectory && AndroidOffload.isRecording(named: name) }
         public var date: Date { Date(timeIntervalSince1970: TimeInterval(mtime)) }
         public var remoteFile: RemoteFile { RemoteFile(path: path, size: size, mtime: mtime) }
+    }
+
+    /// Whether a file name is something MotionCam recorded — the one rule the browser, the offload
+    /// listing and the copy step all share.
+    public static func isRecording(named name: String) -> Bool {
+        if name.lowercased().hasSuffix(".mcraw") { return true }
+        return DirectLog.recognise(filename: name) != nil
     }
 
     public struct Storage: Sendable, Equatable {
@@ -105,6 +115,124 @@ extension AndroidOffload {
     public static func pullSmall(_ remote: String, to local: URL, serial: String?) throws {
         try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
         try run(["pull", remote, local.path], serial: serial, timeout: 30)
+    }
+
+    // MARK: Previewing what has not been copied
+
+    /// A phone clip cannot be played in place: the decoder needs a file it can seek, and adb is a pipe. So a
+    /// preview pulls the clip into a cache and plays that. It is not an offload — no receipt, no MD5 pass,
+    /// nothing deleted from the phone — and the cache is capped, keeping only the newest few previews.
+    public static func previewCacheRoot() -> URL {
+        VaultPaths.dataRoot.appendingPathComponent("preview-cache", isDirectory: true)
+    }
+
+    /// `<serial>/<size>/<name>`: the size in the path, so a file that changed on the phone cannot answer for
+    /// the old one, while the name itself stays exactly as the phone wrote it — the catalogue recognises a
+    /// recording by its name, and a prefixed copy stops looking like footage.
+    public static func previewCacheURL(remote: String, size: Int64, serial: String?) -> URL {
+        let folder = (serial ?? "phone").replacingOccurrences(of: ":", with: "-")
+        let name = (remote as NSString).lastPathComponent
+        return previewCacheRoot().appendingPathComponent(folder)
+            .appendingPathComponent(String(size)).appendingPathComponent(name)
+    }
+
+    public static func cachedPreview(remote: String, size: Int64, serial: String?) -> URL? {
+        let url = previewCacheURL(remote: remote, size: size, serial: serial)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attrs[.size] as? NSNumber)?.int64Value == size else { return nil }
+        return url
+    }
+
+    /// Pull one clip for preview. Generous timeout: this is the whole file over USB, not a thumbnail.
+    @discardableResult
+    public static func fetchForPreview(_ remote: String, size: Int64, serial: String?) throws -> URL {
+        let url = previewCacheURL(remote: remote, size: size, serial: serial)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try run(["pull", remote, url.path], serial: serial, timeout: 900)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let have = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
+        guard have == size else {
+            throw Failure.command("adb pull", "\(remote): copied \(have) of \(size) bytes")
+        }
+        evictPreviewCache()
+        return url
+    }
+
+    /// Keep the newest previews and nothing else. A 440 MB CineForm clip left lying about is disk use a
+    /// person notices.
+    public static func evictPreviewCache(maxBytes: Int64 = 4_000_000_000) {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: previewCacheRoot(),
+                                                   includingPropertiesForKeys: nil,
+                                                   options: [.skipsHiddenFiles])) ?? []
+        var files: [(url: URL, size: Int64, date: Date)] = []
+        for folder in folders {
+            for file in (try? fm.contentsOfDirectory(at: folder,
+                                                     includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey],
+                                                     options: [.skipsHiddenFiles])) ?? [] {
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                files.append((file, Int64(values?.fileSize ?? 0), values?.contentModificationDate ?? .distantPast))
+            }
+        }
+        files.sort { $0.date < $1.date }
+        var total = files.reduce(Int64(0)) { $0 + $1.size }
+        for file in files where total > maxBytes {
+            try? fm.removeItem(at: file.url)
+            total -= file.size
+        }
+    }
+
+    // MARK: Thumbnails
+
+    /// `<serial>/<size>/<name>.jpg`, in the same shape as the preview cache.
+    ///
+    /// A phone page with no pictures is a wall of black, and the only thing telling two clips apart is a
+    /// filename. Nothing can be read off the phone without pulling a file, but a preview copy that has
+    /// already been pulled *is* a file — so one frame of it becomes the tile's thumbnail, and the tile
+    /// stops being a placeholder the moment the clip has been looked at once.
+    public static func thumbCacheRoot() -> URL {
+        VaultPaths.dataRoot.appendingPathComponent("thumb-cache", isDirectory: true)
+    }
+
+    public static func thumbURL(remote: String, size: Int64, serial: String?) -> URL {
+        let folder = (serial ?? "phone").replacingOccurrences(of: ":", with: "-")
+        let name = (remote as NSString).lastPathComponent
+        return thumbCacheRoot().appendingPathComponent(folder)
+            .appendingPathComponent(String(size)).appendingPathComponent(name + ".jpg")
+    }
+
+    public static func cachedThumb(remote: String, size: Int64, serial: String?) -> URL? {
+        let url = thumbURL(remote: remote, size: size, serial: serial)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    /// One JPEG frame of a file that is already on this Mac. ffmpeg rather than AVFoundation: it reads all
+    /// four DirectLog codecs, including the two AVFoundation refuses — and it honours the display matrix by
+    /// itself, so no rotation is applied here (`transpose` on top of it turned these clips sideways).
+    @discardableResult
+    public static func renderThumb(from file: URL, remote: String, size: Int64, serial: String?,
+                                   at seconds: Double = 1) -> URL? {
+        let out = thumbURL(remote: remote, size: size, serial: serial)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: file.path) else { return nil }
+        try? fm.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let scale = "scale=480:480:force_original_aspect_ratio=decrease"
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
+        process.arguments = ["-v", "error", "-y", "-ss", String(format: "%.3f", max(0, seconds)),
+                             "-i", file.path, "-frames:v", "1", "-vf", scale, "-q:v", "4", out.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        process.waitUntilExit()
+        let written = ((try? fm.attributesOfItem(atPath: out.path))?[.size] as? NSNumber)?.intValue ?? 0
+        guard process.terminationStatus == 0, written > 0 else {
+            try? fm.removeItem(at: out)
+            return nil
+        }
+        return out
     }
 
     /// `adb disconnect` only means something for a phone attached over the network.

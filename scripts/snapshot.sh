@@ -85,10 +85,10 @@ CLIPS
         cat > "$PHONE/receipts/20261121T094500Z-R5CY71ABCDE.json" <<'JSON'
 {"version":1,"createdAt":"2026-11-21T09:45:00Z","finishedAt":"2026-11-21T09:47:10Z",
  "serial":"R5CY71ABCDE","model":"Galaxy_S25_Ultra","source":"/sdcard/Documents/MotionCam",
- "destination":"/Volumes/ARCHIVE/20261121","mode":"offload","hashVerified":true,"stopped":false,
+ "destination":"/Volumes/RAAJ/20261121","mode":"offload","hashVerified":true,"stopped":false,
  "clips":[
-  {"remotePath":"/sdcard/Documents/MotionCam/261121_131002_VIDEO_117mm.mcraw","localPath":"/Volumes/ARCHIVE/20261121/261121_131002_VIDEO_117mm.mcraw","size":812300000,"outcome":"copied","phoneDeleted":true},
-  {"remotePath":"/sdcard/Documents/MotionCam/261121_131540_VIDEO_63mm.mcraw","localPath":"/Volumes/ARCHIVE/20261121/261121_131540_VIDEO_63mm.mcraw","size":640100000,"outcome":"copied","phoneDeleted":true}
+  {"remotePath":"/sdcard/Documents/MotionCam/261121_131002_VIDEO_117mm.mcraw","localPath":"/Volumes/RAAJ/20261121/261121_131002_VIDEO_117mm.mcraw","size":812300000,"outcome":"copied","phoneDeleted":true},
+  {"remotePath":"/sdcard/Documents/MotionCam/261121_131540_VIDEO_63mm.mcraw","localPath":"/Volumes/RAAJ/20261121/261121_131540_VIDEO_63mm.mcraw","size":640100000,"outcome":"copied","phoneDeleted":true}
  ]}
 JSON
     fi

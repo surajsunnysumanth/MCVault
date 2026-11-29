@@ -66,7 +66,7 @@ public enum AppleLog {
 /// What to tell the user when a decoder run produced no frames at all.
 ///
 /// The engine reports the only real account of a container it cannot read — in well under 100 ms
-/// (`invalid payload span: item type Some(…)` for the RawCam files in `/Volumes/ARCHIVE/Location`) — and
+/// (`invalid payload span: item type Some(…)` for the RawCam files in `/Volumes/RAAJ/Banaswadi`) — and
 /// both chain paths used to send that to `/dev/null`. The mapping lives in the core so `mcindex` and the
 /// window say the same words, and so it can be unit-tested against the real stderr text.
 public enum DecoderFailure {

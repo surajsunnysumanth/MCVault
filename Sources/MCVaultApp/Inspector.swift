@@ -566,10 +566,10 @@ private struct PreviewCard: View {
     var body: some View {
         let loaded = model.previewClipId == clip.id ? model.livePreview : nil
         // A DirectLog clip has its own player: nothing is decoded, so it shares no state with the raw one.
-        let movie = model.movieClip?.id == clip.id ? model.moviePlayer : nil
+        let movie = model.movieClip?.id == clip.id ? clip : nil
         VStack(alignment: .leading, spacing: 0) {
             if let movie {
-                MoviePlayerBlock(clip: clip, model: model, player: movie)
+                MovieHero(clip: movie, model: model)
             } else if let live = loaded {
                 PlayerBlock(clip: clip, model: model, live: live)
             } else if bulk.isBulk {
@@ -598,7 +598,13 @@ private struct PreviewCard: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: InspectorMetrics.playerHeight)
 
-            Color.clear.frame(height: InspectorMetrics.timelineHeight)
+            // The name and what it holds sit directly under the picture, before the controls: the first
+            // question about a still is "which clip is this", not "what does this button do".
+            identity
+
+            // The rail is the player's, empty because nothing is playing — so it says what the timeline
+            // would say at frame 1, rather than reserving 22 points of nothing.
+            idleRail
 
             HStack(spacing: InspectorMetrics.stripGap) {
                 InspectorButton(glyph: "play.fill", keys: nil, dim: offline,
@@ -625,21 +631,52 @@ private struct PreviewCard: View {
                 .onChange(of: mutedIdle) { _, new in model.livePreview?.isMuted = new }
             }
 
-            VStack(alignment: .leading, spacing: 0) {
-                Text((clip.path as NSString).lastPathComponent)
-                    .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
-                    .foregroundStyle(Theme.Text.primary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                Text("\(InspectorFormat.duration(clip)) · \(clip.numFrames) frames · \(model.bytes(clip.fileSize))")
-                    .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
-                    .foregroundStyle(Theme.Text.secondary)
-                    .padding(.top, 2)
-            }
-            .padding(.top, Theme.Space.s)
         }
+    }
+
+    /// The clip's name and what it holds.
+    private var identity: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text((clip.path as NSString).lastPathComponent)
+                .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
+                .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
+                .foregroundStyle(Theme.Text.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Text("\(InspectorFormat.duration(clip)) · \(clip.numFrames) frames · \(model.bytes(clip.fileSize))")
+                .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
+                .foregroundStyle(Theme.Text.secondary)
+                .padding(.top, 2)
+        }
+        .padding(.top, Theme.Space.xxs)
+    }
+
+    /// What the timeline will read once a frame is loaded: nothing is scrubbable yet, so the track is drawn
+    /// quiet and the help says so. A blank 22-point band read as a layout gap.
+    private var idleRail: some View {
+        HStack(spacing: 8) {
+            Text("0:00.00")
+                .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: 46, alignment: .leading)
+            Capsule()
+                .fill(Theme.Surface.field)
+                .frame(height: 3)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Theme.Text.tertiary).frame(width: 6, height: 3)
+                }
+            Text(InspectorFormat.duration(clip))
+                .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: 46, alignment: .trailing)
+            Text("f 1/\(max(1, clip.numFrames))")
+                .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: 78, alignment: .trailing)
+        }
+        .frame(height: InspectorMetrics.timelineHeight)
+        .help("Press play to load the first frame and scrub")
     }
 
     /// `.prev`: the poster letterboxed on `--art`, the bit-depth badge, the Play disc and the shot time.

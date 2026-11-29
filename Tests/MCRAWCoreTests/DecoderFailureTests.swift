@@ -5,10 +5,10 @@ import XCTest
 /// mapping from the decoder's own stderr to a sentence is what the pane and `mcindex preview` show, so
 /// it is pinned here — the strings below are the real output measured on the RawCam folder.
 final class DecoderFailureTests: XCTestCase {
-    /// `mcraw4vulkan pipe --gpu` on `/Volumes/ARCHIVE/Location/20251221_112741.mcraw`, verbatim.
+    /// `mcraw4vulkan pipe --gpu` on `/Volumes/RAAJ/Banaswadi/20251221_112741.mcraw`, verbatim.
     private let rawCam = """
     2026-11-29T05:47:34.448668Z  INFO mcraw4vulkan: starting mcraw4vulkan
-    failed to open input /Volumes/ARCHIVE/Location/20251221_112741.mcraw: invalid payload span: \
+    failed to open input /Volumes/RAAJ/Banaswadi/20251221_112741.mcraw: invalid payload span: \
     item type Some(3417341058) at offset 636055260: payload exceeds permitted region or file; \
     region 1960..636055444, file length 636056364
     """

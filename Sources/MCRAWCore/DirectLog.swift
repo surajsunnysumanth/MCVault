@@ -76,8 +76,8 @@ public enum DirectLog {
     /// Colour spaces the app can name, matched as substrings of the filename (the app writes them with
     /// spaces, hyphens and dots in every combination).
     static let spaces: [(token: [String], name: String)] = [
-        (["arri wide gamut 4", "awg4"], "ARRI Wide Gamut 4"),
-        (["arri wide gamut 3", "awg3"], "ARRI Wide Gamut 3"),
+        (["arri wide gamut 4", "arri-wg4", "arri wg4", "awg4"], "ARRI Wide Gamut 4"),
+        (["arri wide gamut 3", "arri-wg3", "arri wg3", "awg3"], "ARRI Wide Gamut 3"),
         (["panasonic v-gamut", "panasonic-wg", "panasonic wg", "vgamut", "v-gamut"], "Panasonic V-Gamut"),
         (["s-gamut3.cine", "sgamut3.cine", "sgamut3cine", "sgamut3.cine"], "Sony S-Gamut3.Cine"),
         (["s-gamut3", "sgamut3"], "Sony S-Gamut3"),
@@ -156,6 +156,9 @@ public enum DirectLog {
         /// The file's own tags, which are frequently wrong but worth keeping for a tie-breaker.
         public var taggedSpace: String?
         public var taggedTransfer: String?
+        /// Degrees clockwise that the display needs. A phone-held-portrait movie is stored landscape with
+        /// a display matrix saying "rotate me"; without this the poster and the player both show it sideways.
+        public var rotation: Int
     }
 
     public static func probe(url: URL) throws -> Facts {
@@ -191,8 +194,22 @@ public enum DirectLog {
             audioRate: n(audio?["sample_rate"]),
             audioChannels: n(audio?["channels"]),
             taggedSpace: video["color_primaries"] as? String,
-            taggedTransfer: video["color_transfer"] as? String
+            taggedTransfer: video["color_transfer"] as? String,
+            rotation: displayRotation(video)
         )
+    }
+
+    /// The Display Matrix side data, where a phone's portrait recording hides its orientation. ffprobe
+    /// reports counter-clockwise degrees, so -90 becomes 270 after a clockwise reading.
+    static func displayRotation(_ video: [String: Any]) -> Int {
+        guard let side = video["side_data_list"] as? [[String: Any]] else { return 0 }
+        for entry in side {
+            guard (entry["side_data_type"] as? String) == "Display Matrix" else { continue }
+            guard let raw = (entry["rotation"] as? NSNumber)?.intValue else { continue }
+            let clockwise = ((-raw) % 360 + 360) % 360
+            return clockwise == 180 ? 180 : (clockwise == 90 ? 90 : (clockwise == 270 ? 270 : 0))
+        }
+        return 0
     }
 
     static func rate(_ text: String?) -> Double? {
@@ -253,6 +270,6 @@ public enum DirectLog {
             colorSpace: recording.colorSpace ?? facts.taggedSpace,
             transfer: recording.transfer ?? facts.taggedTransfer
         )
-        return Catalog.IndexResult(clip: clip, frames: [])
+        return Catalog.IndexResult(clip: clip, frames: [], rotation: facts.rotation)
     }
 }

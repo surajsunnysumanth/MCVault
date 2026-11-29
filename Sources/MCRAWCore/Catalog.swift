@@ -240,6 +240,11 @@ public final class Catalog {
     public struct IndexResult: Sendable {
         public var clip: Clip
         public var frames: [FrameRow]
+        /// Display rotation written into a *new* row only. A movie records the track's own display matrix
+        /// here (its pixels are landscape and its transform says portrait); an .mcraw leaves it at 0 and
+        /// learns rotation another way. Re-indexing never overwrites it, so a learned or corrected value
+        /// survives a refresh.
+        public var rotation: Int = 0
     }
 
     /// Upserts by path. Returns the clip id.
@@ -251,8 +256,8 @@ public final class Catalog {
             duration_s, fps, width, height, iso, lens_mm, aperture, exposure_ns, focus_distance,
             is_binned, cfa, orientation, device_model, camera_id, app_version, capture_mode,
             has_audio, audio_rate, audio_channels, has_gyro, has_accel, gps_lat, gps_lon, gps_alt,
-            num_segments, present, indexed_at, kind, codec, color_space, transfer)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)
+            num_segments, present, indexed_at, kind, codec, color_space, transfer, rotation)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)
         ON CONFLICT(path) DO UPDATE SET
             fingerprint=excluded.fingerprint, volume=excluded.volume, file_size=excluded.file_size, mtime=excluded.mtime,
             shot_at=excluded.shot_at, num_frames=excluded.num_frames, duration_s=excluded.duration_s,
@@ -291,6 +296,7 @@ public final class Catalog {
         boolv(c.hasGyro); boolv(c.hasAccel); dbl(c.gpsLat); dbl(c.gpsLon); dbl(c.gpsAlt)
         int(c.numSegments); dbl(c.indexedAt)
         required(c.kind.rawValue); text(c.codec); text(c.colorSpace); text(c.transfer)
+        int(r.rotation)
 
         guard sqlite3_step(st) == SQLITE_ROW else { throw Err.sql(String(cString: sqlite3_errmsg(db))) }
         let clipId = sqlite3_column_int64(st, 0)

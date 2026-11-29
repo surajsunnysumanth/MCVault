@@ -80,7 +80,7 @@ struct MCVaultApp: App {
                 Divider()
                 Button("Select All Clips") { model.selectAllClips() }
                     .keyboardShortcut("a", modifiers: .command)
-                Button("Deselect All") { model.clearSelection() }
+                Button("Deselect All") { model.escape() }
                     .keyboardShortcut(.escape, modifiers: [])
                 Divider()
                 Button("Move Selection To…") { model.chooseMoveDestination(for: model.actionIds()) }
@@ -88,6 +88,37 @@ struct MCVaultApp: App {
                     .disabled(model.selection == nil || model.moveProgress != nil)
                 Button("Undo Last Move") { model.undoLastMove() }
                     .disabled(!model.canUndoMove || model.moveProgress != nil)
+                Divider()
+                // Trash remains the default shortcut; permanent deletion has no shortcut and requires typing DELETE.
+                Button("Move Selection to Trash") { model.requestDelete(model.actionIds()) }
+                    .keyboardShortcut(.delete, modifiers: .command)
+                    .disabled(model.selection == nil || model.moveProgress != nil || model.offloadRunning)
+                // The culling step: flag rejects, filter to them, and this is the one item that finishes the
+                // job for the whole view without going through ⌘A first. It says how many in its own title.
+                Button(model.rejectedInView.isEmpty
+                       ? "Move Rejected Clips to Trash…"
+                       : "Move \(model.rejectedInView.count) Rejected to Trash…") {
+                    model.requestDeleteRejected()
+                }
+                .disabled(model.rejectedInView.isEmpty || model.moveProgress != nil || model.offloadRunning)
+                Button("Put Back Last Deletion") { model.restoreLastDelete() }
+                    .disabled(model.lastDelete.isEmpty)
+                Button("Permanently Delete Last Trashed Batch…") { model.requestPurgeLastDelete() }
+                    .disabled(model.lastDelete.isEmpty || model.moveProgress != nil || model.offloadRunning)
+                Button("Delete Selection Permanently…") {
+                    model.requestDelete(model.actionIds(), permanently: true)
+                }
+                .disabled(model.actionIds().isEmpty || model.moveProgress != nil || model.offloadRunning)
+                Divider()
+                Button("Rename Folder…") { model.requestRenameFolder() }
+                    .disabled(model.selectedFolder == nil)
+                Button("Undo Folder Rename") { model.undoFolderRename() }
+                    .disabled(model.lastRename == nil)
+                Button("Reveal in Finder") { model.revealInFinder(model.actionIds().compactMap { id in
+                    model.allClips.first { $0.id == id }?.path
+                }) }
+                    .disabled(model.selection == nil)
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()
                 Button("Proxy…") { model.showProxy = true }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
@@ -256,6 +287,12 @@ final class LibraryModel: ObservableObject {
     }
     /// Expanded directories in the sidebar, by path.
     @Published var expandedFolders: Set<String> = []
+    /// A delete waiting for its sheet, and the last batch that went to the Trash (so it can come back).
+    @Published var pendingDelete: PendingDelete?
+    @Published var lastDelete: [FileOps.Moved] = []
+    /// A folder rename waiting for its sheet, and the last one done (so it can be undone).
+    @Published var renameTarget: RenameTarget?
+    @Published var lastRename: RenameChange?
     /// Preorder list of the folders the sidebar should draw, collapsed subtrees omitted.
     @Published private(set) var visibleFolders: [FolderNode] = []
     private(set) var folderIndex: [String: FolderNode] = [:]
@@ -269,10 +306,12 @@ final class LibraryModel: ObservableObject {
     /// Live in-app preview: frames are rendered as they decode, nothing is written to disk.
     @Published var livePreview: LivePlayerController?
     @Published var previewClipId: Int64?
-    /// The DirectLog clip in the hero, and the player showing it. Separate from `livePreview` because the
-    /// file needs no decoder at all — AVFoundation plays it — and the two players share no state.
+    /// The DirectLog clip in the hero. Separate from `livePreview` because the file needs no decoder from
+    /// the engine: the frames come from ffmpeg, the same pipeline the phone column uses.
     @Published var movieClip: Clip?
-    @Published var moviePlayer: MoviePlayerController?
+    /// Bumped by ⌘Y when the loaded movie is asked for again; `MovieHero` watches it and toggles playback,
+    /// because the transport belongs to the view, not the model.
+    @Published var movieToggleToken = 0
 
     /// Log <-> Standard. Standard is the Resolve CST transform and the default; Log shows the decoder's
     /// own Apple Log output, untransformed, for judging exposure.
@@ -288,6 +327,7 @@ final class LibraryModel: ObservableObject {
                     self.preview(clip)
                 }
             }
+            // A movie hero reopens itself (`MovieHero` watches this): the transform is baked into frames.
         }
     }
     /// Every clip currently mounted as a DNG sequence, discovered from the filesystem + kernel table so
@@ -436,16 +476,15 @@ final class LibraryModel: ObservableObject {
     /// transcode, no cache, no intermediate file.
     func preview(_ clip: Clip) {
         Self.log("preview(\(clip.id)) enter, currently \(previewClipId.map(String.init) ?? "none")")
-        // A DirectLog movie is not decoded: the file already is a movie, so AVFoundation presents it.
+        // A DirectLog movie needs no engine: the file already is a movie. It plays through the frame pipeline
+        // (ffmpeg + the CST), the same one the phone column uses, so CineForm and APV show a picture here too.
         if clip.kind == .movie {
             if movieClip?.id == clip.id {
-                moviePlayer?.togglePlayback()
+                // Already loaded: the hero owns the player, so ⌘Y asks it to toggle rather than doing nothing.
+                movieToggleToken += 1
                 return
             }
             stopPreview()
-            let player = MoviePlayerController()
-            player.play(path: clip.path)
-            moviePlayer = player
             movieClip = clip
             return
         }
@@ -468,6 +507,77 @@ final class LibraryModel: ObservableObject {
 
     @Published var showCache = false
     @Published var showProxy = false
+
+    // MARK: - the app itself
+
+    /// The newest MCVault release, once asked. Nil means "not checked yet or no network" — the sheet says
+    /// which by its label rather than pretending.
+    @Published private(set) var appUpdate: AppUpdate.Release?
+    @Published private(set) var appUpdateChecked = false
+    var appVersion: String { AppUpdate.currentVersion() ?? "—" }
+    var appUpdateAvailable: Bool {
+        guard let update = appUpdate else { return false }
+        return AppUpdate.isNewerAvailable(update, than: AppUpdate.currentVersion())
+    }
+
+    /// Asked once per launch, quietly. A failure is not an error state: being offline is not a problem with
+    /// the app, so it leaves `appUpdate` nil and says nothing.
+    /// First run, or a new drive: ask for a folder and catalogue it. This is the whole onboarding — the app
+    /// has nothing to show without a library, and telling someone to find a menu bar item is not an answer.
+    func catalogueFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Catalogue"
+        panel.message = "Choose a folder of MotionCam clips, or a drive that holds them."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        indexInBackground(roots: [url], label: url.lastPathComponent)
+    }
+
+    /// Scan a folder and reload, with the same progress the Refresh button uses.
+    func indexInBackground(roots: [URL], label: String) {
+        guard !refreshing, !roots.isEmpty else { return }
+        refreshing = true
+        refreshProgress = 0
+        refreshStatus = "scanning \(label)…"
+        notice = nil
+        let url = VaultPaths.catalogue
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .utility) { () -> (Int, [(String, String)]) in
+                guard let catalog = try? Catalog(url: url) else { return (0, [("<catalogue>", "could not be opened")]) }
+                let scan = Scanner.scan(roots: roots, catalog: catalog) { progress in
+                    let fraction = progress.total == 0 ? 1 : Double(progress.completed) / Double(progress.total)
+                    let done = progress.completed, total = progress.total, current = progress.current
+                    Task { @MainActor in
+                        self.refreshProgress = fraction
+                        self.refreshStatus = "\(done)/\(total) · \(current)"
+                    }
+                }
+                return (scan.ok, scan.failed)
+            }.value
+            self.refreshing = false
+            self.refreshProgress = 1
+            self.refreshStatus = ""
+            self.reload()
+            self.notice = outcome.1.isEmpty
+                ? "Catalogued \(outcome.0) clip\(outcome.0 == 1 ? "" : "s") from \(label)."
+                : "Catalogued \(outcome.0); \(outcome.1.count) failed."
+        }
+    }
+
+    func checkAppUpdateIfNeeded() {
+        guard !appUpdateChecked else { return }
+        appUpdateChecked = true
+        checkAppUpdate()
+    }
+
+    func checkAppUpdate() {
+        Task { @MainActor in
+            let release = await Task.detached(priority: .utility) { try? AppUpdate.latest() }.value
+            appUpdate = release
+        }
+    }
 
     // MARK: - the decoder engine
 
@@ -721,6 +831,28 @@ final class LibraryModel: ObservableObject {
     @Published var adbMissing = false
     @Published var phoneFolder = ""
     @Published var phoneEntries: [AndroidOffload.RemoteEntry] = []
+    /// The phone clip being pulled into the preview cache, so the browser can say why nothing plays yet.
+    @Published var phonePreviewFetching: String?
+    /// The phone clip on show, and how far to turn it. Played as frames, not through AVPlayer: two of the
+    /// four DirectLog codecs AVFoundation cannot decode at all, and a video surface cannot be screenshot.
+    @Published var phonePreviewClip: Clip?
+    /// The remote path of the clip on show: a click on another tile can switch to it, and a fetch that
+    /// lands after the person has moved on can be thrown away instead of opening the wrong clip.
+    @Published var phonePreviewRemote: String?
+    /// The clip a preview has been asked for that is still being pulled. The strip shows this name with a
+    /// spinner instead of the previous clip, so a click on another file takes over at once rather than
+    /// after a 400 MB pull — and the old decoder is stopped as soon as the request changes.
+    @Published var phonePreviewPending: AndroidOffload.RemoteEntry?
+    /// The clip the right column describes — the last one clicked, playing or not.
+    @Published var phoneFocus: String?
+    @Published var phonePreviewRotation = 0
+    /// Bumped whenever a thumbnail is written, so the tiles reload from the new file.
+    @Published var phoneThumbVersion = 0
+    /// The preview that has been asked for most recently, and the copy on its way. Not published: the UI
+    /// reads `phonePreviewFetching`.
+    var previewTicket = 0
+    var pendingPreview: AndroidOffload.RemoteEntry?
+    var phoneThumbsRunning = false
     @Published var phoneLoading = false
     @Published var phoneError: String?
     @Published var phoneSelection = SelectionState()
@@ -836,8 +968,6 @@ final class LibraryModel: ObservableObject {
         livePreview?.stop()
         livePreview = nil
         previewClipId = nil
-        moviePlayer?.stop()
-        moviePlayer = nil
         movieClip = nil
     }
 
@@ -884,6 +1014,7 @@ final class LibraryModel: ObservableObject {
 
     func reload() {
         refreshProxies()
+        checkAppUpdateIfNeeded()
         guard let catalog else { return }
         problems = []
         do {
@@ -1095,6 +1226,12 @@ final class LibraryModel: ObservableObject {
 
     func setFlag(_ flag: Int) {
         let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        setFlag(flag, on: ids)
+    }
+
+    /// The same flag, aimed at explicit ids — what a context menu needs, where the clip right-clicked may not
+    /// be in the selection at all.
+    func setFlag(_ flag: Int, on ids: [Int64]) {
         guard let catalog, !ids.isEmpty else { return }
         for id in ids {
             try? catalog.updateMeta(clipId: id, flag: flag)

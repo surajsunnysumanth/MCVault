@@ -3,9 +3,9 @@ import XCTest
 
 final class VolumeCatalogTests: XCTestCase {
     func testOfflineIsCatalogueMinusMounted() {
-        let known: Set<String> = ["ARCHIVE", "VAULT", "Macintosh HD"]
+        let known: Set<String> = ["RAAJ", "VAULT", "Macintosh HD"]
         let mounted: Set<String> = ["VAULT", "Macintosh HD"]
-        XCTAssertEqual(VolumeCatalog.offline(in: known, mounted: mounted), ["ARCHIVE"])
+        XCTAssertEqual(VolumeCatalog.offline(in: known, mounted: mounted), ["RAAJ"])
     }
 
     func testEverythingAttachedLeavesNothingOffline() {
@@ -14,7 +14,7 @@ final class VolumeCatalogTests: XCTestCase {
     }
 
     func testIsOfflineIsTheInverse() {
-        XCTAssertTrue(VolumeCatalog.isOffline("ARCHIVE", mounted: ["VAULT"]))
+        XCTAssertTrue(VolumeCatalog.isOffline("RAAJ", mounted: ["VAULT"]))
         XCTAssertFalse(VolumeCatalog.isOffline("VAULT", mounted: ["VAULT"]))
     }
 
@@ -31,6 +31,6 @@ final class VolumeCatalogTests: XCTestCase {
     }
 
     func testVolumeRootPointsUnderVolumes() {
-        XCTAssertEqual(VolumeCatalog.root(ofVolume: "ARCHIVE").path, "/Volumes/ARCHIVE")
+        XCTAssertEqual(VolumeCatalog.root(ofVolume: "RAAJ").path, "/Volumes/RAAJ")
     }
 }

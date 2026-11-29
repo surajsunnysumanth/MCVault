@@ -3,9 +3,9 @@ import XCTest
 
 /// Recognition has to be strict: the owner's drives hold hundreds of `.mov` project proxies and renders
 /// beside the DirectLog recordings, and the container tags lie (an ARRI Log C3 file measures `bt709` with
-/// `transfer=unknown`). These names are the real ones on `/Volumes/ARCHIVE`.
+/// `transfer=unknown`). These names are the real ones on `/Volumes/RAAJ`.
 final class DirectLogTests: XCTestCase {
-    func testArriNameFromTheLibrary() {
+    func testArriNameFromTheBiereLibrary() {
         let r = DirectLog.recognise(filename: "20260627_201120_1x_awg3_logC3.mov")
         XCTAssertEqual(r?.colorSpace, "ARRI Wide Gamut 3")
         XCTAssertEqual(r?.transfer, "ARRI Log C3")
@@ -36,7 +36,7 @@ final class DirectLogTests: XCTestCase {
     func testProjectMediaIsRejected() {
         XCTAssertNil(DirectLog.recognise(filename: "A001C012_260708_R1MM.mov"))
         XCTAssertNil(DirectLog.recognise(filename: "MVI_1234.MOV"))
-        XCTAssertNil(DirectLog.recognise(filename: "Client Project - Subject Brolls Proxy.mov"))
+        XCTAssertNil(DirectLog.recognise(filename: "Life At Myntra - Sakshi Brolls Proxy.mov"))
     }
 
     func testMcrawIsNotAMovie() {

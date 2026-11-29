@@ -17,6 +17,27 @@ struct CacheSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Settings").font(.system(size: 13, weight: .medium))
 
+            // MCVault itself: the app updates by downloading a disk image, so this checks and points, and
+            // never installs behind the user's back.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("MCVault").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
+                    .frame(width: 110, alignment: .leading)
+                Text(model.appVersion).font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Theme.Text.secondary)
+                if model.appUpdateAvailable, let update = model.appUpdate {
+                    Text("· \(update.version) available").font(.system(size: 11))
+                        .foregroundStyle(Theme.Status.ok)
+                    Button("Download") { NSWorkspace.shared.open(update.download ?? update.page) }
+                        .font(.system(size: 10))
+                    Button("What's new") { NSWorkspace.shared.open(update.page) }
+                        .font(.system(size: 10))
+                } else {
+                    Text(model.appUpdateChecked ? "· up to date" : "· checking…")
+                        .font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
+                }
+                Spacer(minLength: 0)
+            }
+
             // The decoder engine, where a newcomer will look for it: the app installs it into its own data
             // folder, with no administrator password, and updates it from the engine's own releases.
             VStack(alignment: .leading, spacing: 6) {

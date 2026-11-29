@@ -21,6 +21,7 @@ guard let cmd = args.first else {
       thumbs <cacheDir> [--db path]   render a poster JPEG per clip
       lookcheck <clip|id> <frame> <still>  measure playback colour against a reference still
       move   <folder> <clipId>... [--journal f] [--volume-roots a:b]  move clips, keeping annotations
+      delete <clipId>... --permanent --confirm DELETE  irreversibly remove explicit files
       undo-move [--journal f]         reverse the last move batch
       import <folder> <file.mcraw>... verified copy into a folder, then index
       cache [clear --posters|--dumps|--all] [set <folder>] [reset]   poster/dump cache control
@@ -49,6 +50,33 @@ func fmtDur(_ s: Double?) -> String {
 }
 
 switch cmd {
+case "delete":
+    // Explicit IDs only. There is no implicit whole-library deletion and no default confirmation.
+    let tokens = Array(args.dropFirst().prefix { !$0.hasPrefix("--") })
+    let ids = tokens.compactMap(Int64.init)
+    guard args.contains("--permanent"), arg("--confirm") == "DELETE",
+          !ids.isEmpty, ids.count == tokens.count else {
+        print("usage: mcindex delete <clipId>... --permanent --confirm DELETE [--db path]")
+        exit(2)
+    }
+    let wanted = Set(ids)
+    let clips = try catalog.find(limit: 1_000_000).filter { wanted.contains($0.id) }
+    guard Set(clips.map(\.id)) == wanted else {
+        print("Unknown clip ID; nothing deleted."); exit(2)
+    }
+    let results = FileOps.deletePermanently(clips.map { URL(fileURLWithPath: $0.path) })
+    var failed = false
+    for (clip, result) in zip(clips, results) {
+        if result.ok {
+            try catalog.forget(clipId: clip.id)
+            print("deleted \(clip.id) · \(result.bytes) bytes · \(clip.path)")
+        } else {
+            failed = true
+            print("failed \(clip.id): \(result.error ?? "unknown error")")
+        }
+    }
+    exit(failed ? 1 : 0)
+
 case "volumes":
     // Which indexed volumes are attached right now — the same question the sidebar answers.
     do {

@@ -499,14 +499,16 @@ private struct DayCard: View {
         .themeCard()
     }
 
-    /// "ARCHIVE › 20261121" when the day is one folder; otherwise how many folders and volumes.
+    /// "RAAJ › 20261121" when the day is one folder; otherwise how many folders and volumes.
     private var location: String {
         let folders = Set(clips.map { ($0.path as NSString).deletingLastPathComponent })
         let volumes = Set(clips.map(\.volume))
         if folders.count == 1, let folder = folders.first, let volume = volumes.first {
-            return "\(volume) › \((folder as NSString).lastPathComponent)"
+            return "\(model.displayVolume(volume)) › \((folder as NSString).lastPathComponent)"
         }
-        if volumes.count == 1, let volume = volumes.first { return "\(volume) · \(folders.count) folders" }
+        if volumes.count == 1, let volume = volumes.first {
+            return "\(model.displayVolume(volume)) · \(folders.count) folders"
+        }
         return "\(volumes.count) volumes · \(folders.count) folders"
     }
 

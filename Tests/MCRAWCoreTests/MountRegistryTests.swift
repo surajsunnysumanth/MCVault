@@ -50,7 +50,7 @@ final class MountRegistryTests: XCTestCase {
     func testStemMatchesCatalogueFilename() {
         let url = URL(fileURLWithPath: "/Users/test/mcraw4vulkan/260627_224853_VIDEO_23mm__88b73b83a243")
         let stem = MountRegistry.stem(fromMountPoint: url)
-        let clipFile = "/Volumes/ARCHIVE/20260628 - Shoot/260627_224853_VIDEO_23mm.mcraw"
+        let clipFile = "/Volumes/RAAJ/20260628 - Biere Library/260627_224853_VIDEO_23mm.mcraw"
         XCTAssertEqual(stem, ((clipFile as NSString).lastPathComponent as NSString).deletingPathExtension)
     }
 }

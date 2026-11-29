@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCVault — feature plan and mockups</title>
+<style>
+  :root{
+    --bg:#0a0b0c; --surface:#101213; --surface-2:#16191b; --surface-3:#1d2124;
+    --line:#262b2e; --line-soft:#1e2225;
+    --ink:#eceae5; --ink-2:#bdbab4; --muted:#7f858a; --muted-2:#5f656a;
+    --accent:#d99a5b; --accent-soft:rgba(217,154,91,.13); --accent-line:rgba(217,154,91,.4);
+    --ok:#74a98b; --danger:#c0645c; --warn:#c9a15c;
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+    --measure: 68ch;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:var(--sans); font-size:16px; line-height:1.65;
+    -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
+  }
+  .wrap{max-width:1180px; margin:0 auto; padding:0 40px}
+  .num{font-variant-numeric:tabular-nums}
+
+  /* ---------- cover ---------- */
+  .cover{padding:96px 0 64px; border-bottom:1px solid var(--line)}
+  .kicker{font-family:var(--mono); font-size:11.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--accent); margin:0 0 26px}
+  h1{font-family:var(--serif); font-weight:400; font-size:clamp(44px,6.2vw,76px); line-height:1.02; letter-spacing:-.02em; margin:0 0 22px; text-wrap:balance}
+  .lede{font-size:19px; line-height:1.6; color:var(--ink-2); max-width:60ch; margin:0 0 34px}
+  .metarow{display:flex; flex-wrap:wrap; gap:34px; padding-top:24px; border-top:1px solid var(--line-soft); font-size:13px}
+  .metarow div{display:flex; flex-direction:column; gap:3px}
+  .metarow .k{font-family:var(--mono); font-size:10px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted-2)}
+  .metarow .v{color:var(--ink)}
+
+  /* ---------- document sections ---------- */
+  section.doc{padding:72px 0; border-bottom:1px solid var(--line)}
+  .sechead{display:grid; grid-template-columns:88px 1fr; gap:24px; align-items:baseline; margin-bottom:38px}
+  .sechead .n{font-family:var(--mono); font-size:12px; color:var(--muted-2); letter-spacing:.1em; padding-top:8px}
+  h2{font-family:var(--serif); font-weight:400; font-size:clamp(28px,3.1vw,38px); line-height:1.15; letter-spacing:-.015em; margin:0 0 10px}
+  .sub{color:var(--muted); font-size:15px; margin:0; max-width:var(--measure)}
+  .body-copy{max-width:var(--measure); margin-left:112px}
+  .body-copy p{margin:0 0 1.1em; color:var(--ink-2)}
+  .body-copy strong{color:var(--ink); font-weight:550}
+  .body-copy em{color:var(--accent); font-style:normal}
+
+  /* principles */
+  .principles{margin-left:112px; display:grid; gap:0; max-width:960px}
+  .principle{display:grid; grid-template-columns:52px 1fr; gap:22px; padding:26px 0; border-top:1px solid var(--line-soft)}
+  .principle:first-child{border-top:none; padding-top:0}
+  .principle .pid{font-family:var(--mono); font-size:12px; color:var(--accent); padding-top:4px}
+  .principle h3{margin:0 0 6px; font-size:17px; font-weight:600; letter-spacing:-.01em}
+  .principle p{margin:0; color:var(--ink-2); font-size:15px; max-width:66ch}
+
+  /* ---------- feature tables ---------- */
+  .legend{display:flex; gap:26px; flex-wrap:wrap; margin:0 0 30px 112px; font-size:12.5px; color:var(--muted)}
+  .legend b{font-weight:600; color:var(--ink-2)}
+  .chip{display:inline-block; font-family:var(--mono); font-size:10px; letter-spacing:.06em; padding:2px 6px; border-radius:3px; border:1px solid var(--line); color:var(--ink-2); background:var(--surface-2)}
+  .chip.p0{border-color:var(--accent-line); color:var(--accent); background:var(--accent-soft)}
+  .chip.done{border-color:rgba(116,169,139,.45); color:var(--ok); background:rgba(116,169,139,.1)}
+
+  .group{margin:0 0 44px 112px}
+  .group h3{display:flex; align-items:baseline; gap:12px; margin:0 0 4px; font-size:13px; font-family:var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--muted)}
+  .group h3 span{color:var(--ink); letter-spacing:.02em; font-family:var(--sans); font-size:15px; font-weight:600; text-transform:none}
+  table.feat{width:100%; border-collapse:collapse; margin-top:14px}
+  table.feat th{text-align:left; font-size:10px; font-family:var(--mono); letter-spacing:.11em; text-transform:uppercase; color:var(--muted-2); font-weight:500; padding:0 14px 8px 0; border-bottom:1px solid var(--line)}
+  table.feat td{padding:13px 14px 13px 0; border-bottom:1px solid var(--line-soft); vertical-align:top; font-size:14px; color:var(--ink-2)}
+  table.feat tr:last-child td{border-bottom:none}
+  table.feat td.id{font-family:var(--mono); font-size:11px; color:var(--muted-2); white-space:nowrap; padding-top:15px}
+  table.feat td.name{color:var(--ink); font-weight:550; width:23%}
+  table.feat td.why{width:37%}
+  table.feat td.acc{font-size:12.5px; color:var(--muted); width:26%}
+  table.feat td.p{white-space:nowrap; width:96px; padding-top:14px}
+  table.feat td.e{font-family:var(--mono); font-size:11px; color:var(--muted); white-space:nowrap; padding-top:15px}
+
+  /* ---------- phases ---------- */
+  .phases{margin-left:112px; border-left:1px solid var(--line); padding-left:0; max-width:900px}
+  .phase{position:relative; padding:0 0 34px 34px}
+  .phase:before{content:""; position:absolute; left:-5px; top:7px; width:9px; height:9px; border-radius:50%; background:var(--surface); border:1px solid var(--line)}
+  .phase.now:before{background:var(--accent); border-color:var(--accent); box-shadow:0 0 0 4px var(--accent-soft)}
+  .phase .ph{display:flex; align-items:baseline; gap:14px; flex-wrap:wrap}
+  .phase .ph b{font-size:15px; font-weight:600; letter-spacing:-.01em}
+  .phase .ph .w{font-family:var(--mono); font-size:11px; color:var(--muted-2)}
+  .phase p{margin:5px 0 0; font-size:14px; color:var(--ink-2); max-width:62ch}
+  .phase .gate{margin-top:7px; font-size:12.5px; color:var(--muted)}
+  .phase .gate:before{content:"done when — "; color:var(--accent); font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase}
+
+  /* ---------- screen frames ---------- */
+  .screens{margin-left:0}
+  .screenblock{margin:0 0 78px}
+  .screenblock:last-child{margin-bottom:0}
+  .screencap{display:grid; grid-template-columns:1fr 300px; gap:36px; align-items:start; margin-bottom:18px}
+  .screencap h3{margin:0 0 8px; font-size:19px; font-weight:600; letter-spacing:-.015em}
+  .screencap p{margin:0 0 12px; color:var(--ink-2); font-size:14.5px; max-width:64ch}
+  .callouts{list-style:none; margin:0; padding:0; font-size:13px; color:var(--muted)}
+  .callouts li{display:grid; grid-template-columns:20px 1fr; gap:8px; padding:7px 0; border-top:1px solid var(--line-soft)}
+  .callouts li b{font-family:var(--mono); color:var(--accent); font-weight:400; font-size:11px; padding-top:2px}
+  .callouts li span{color:var(--ink-2)}
+
+  /* macOS window chrome */
+  .win{
+    background:var(--surface); border:1px solid var(--line); border-radius:11px; overflow:hidden;
+    box-shadow:0 30px 70px -28px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.02) inset;
+    font-size:12.5px;
+  }
+  .win .titlebar{
+    height:38px; display:flex; align-items:center; gap:10px; padding:0 14px;
+    background:linear-gradient(180deg,#171a1c,#131618); border-bottom:1px solid var(--line);
+  }
+  .lights{display:flex; gap:7px}
+  .lights i{width:11px; height:11px; border-radius:50%; display:block}
+  .lights i:nth-child(1){background:#4a4d50}
+  .lights i:nth-child(2){background:#4a4d50}
+  .lights i:nth-child(3){background:#4a4d50}
+  .win .title{font-size:12px; color:var(--muted); margin-left:6px; letter-spacing:.01em}
+  .win .title b{color:var(--ink-2); font-weight:550}
+  .win .toolbar{margin-left:auto; display:flex; gap:8px; align-items:center}
+  .tbtn{font-size:11px; color:var(--ink-2); border:1px solid var(--line); border-radius:5px; padding:3px 9px; background:var(--surface-2)}
+  .tbtn.on{border-color:var(--accent-line); color:var(--accent); background:var(--accent-soft)}
+
+  .shell{display:grid; grid-template-columns:186px 1fr}
+  .side{border-right:1px solid var(--line); padding:14px 0; background:#0d0f10}
+  .side .grp{padding:0 14px; margin-bottom:16px}
+  .side .lbl{font-family:var(--mono); font-size:9px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted-2); margin-bottom:7px}
+  .side a{display:flex; align-items:center; gap:7px; padding:4px 6px; margin:0 -6px; border-radius:4px; color:var(--ink-2); text-decoration:none; font-size:12px}
+  .side a.sel{background:var(--surface-3); color:var(--ink)}
+  .side a .c{margin-left:auto; font-family:var(--mono); font-size:10px; color:var(--muted-2)}
+  .dot{width:6px; height:6px; border-radius:50%; flex:none}
+  .dot.on{background:var(--ok)}
+  .dot.off{border:1px solid var(--muted-2); background:transparent}
+
+  .facets{display:flex; align-items:center; gap:7px; padding:9px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap}
+  .facet{font-size:11px; color:var(--ink-2); border:1px solid var(--line); background:var(--surface-2); border-radius:20px; padding:2.5px 9px; white-space:nowrap}
+  .facet.on{border-color:var(--accent-line); color:var(--accent); background:var(--accent-soft)}
+  .facet .n{color:var(--muted-2); font-family:var(--mono); font-size:10px; margin-left:4px}
+
+  /* the drill-down table */
+  .tbl{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums}
+  .tbl thead th{position:sticky; top:0; text-align:left; font-family:var(--mono); font-size:9px; letter-spacing:.1em; text-transform:uppercase; color:var(--muted-2); font-weight:500; padding:8px 8px; border-bottom:1px solid var(--line); background:var(--surface); white-space:nowrap}
+  .tbl tb, .tbl tbody td{}
+  .tbl tbody td{padding:0 8px; height:38px; border-bottom:1px solid var(--line-soft); color:var(--ink-2); white-space:nowrap; font-size:11.5px}
+  .tbl tbody tr.sel td{background:var(--accent-soft)}
+  .tbl tbody tr.sel td.fn{color:var(--accent)}
+  .tbl .thumb{width:44px; height:34px; border-radius:3px; object-fit:cover; display:block; background:#000}
+  .tbl td.fn{color:var(--ink); font-family:var(--mono); font-size:11px}
+  .tag{font-family:var(--mono); font-size:9.5px; padding:1.5px 5px; border-radius:3px; border:1px solid var(--line); color:var(--muted); margin-right:3px}
+  .tag.off{border-color:rgba(192,100,92,.45); color:var(--danger)}
+  .tag.bin{border-color:rgba(116,169,139,.4); color:var(--ok)}
+  .statusbar{display:flex; gap:16px; align-items:center; padding:7px 14px; border-top:1px solid var(--line); font-size:10.5px; color:var(--muted); background:#0d0f10}
+  .statusbar .sp{margin-left:auto}
+
+  /* viewer */
+  .viewer{display:grid; grid-template-columns:1fr 232px; min-height:0}
+  .stage{position:relative; background:#000; display:flex; align-items:center; justify-content:center; overflow:hidden}
+  .stage img{width:100%; height:100%; object-fit:cover; display:block}
+  .hud{position:absolute; inset:auto 0 0 0; padding:10px 12px; display:flex; gap:14px; align-items:center; font-family:var(--mono); font-size:10px; color:#fff; background:linear-gradient(180deg,transparent,rgba(0,0,0,.78))}
+  .hud .tc{font-size:13px; letter-spacing:.04em}
+  .hud .sep{opacity:.35}
+  .insp{padding:12px 14px; border-left:1px solid var(--line); font-size:11.5px}
+  .insp h5{margin:0 0 8px; font-family:var(--mono); font-size:9px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted-2); font-weight:500}
+  .insp dl{margin:0 0 16px; display:grid; grid-template-columns:1fr auto; gap:5px 10px}
+  .insp dt{color:var(--muted)}
+  .insp dd{margin:0; text-align:right; color:var(--ink); font-variant-numeric:tabular-nums}
+
+  /* filmstrip + traces */
+  .strip{display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:2px; padding:8px 10px; border-top:1px solid var(--line); background:#0d0f10}
+  .strip img{width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:2px; opacity:.5; display:block; border:1px solid transparent}
+  .strip img.hot{opacity:1; border-color:var(--accent)}
+  .lanes{padding:10px 14px 12px; border-top:1px solid var(--line); background:var(--surface-2)}
+  .lane{display:grid; grid-template-columns:64px 1fr 62px; align-items:center; gap:10px; margin-bottom:6px}
+  .lane .ln{font-family:var(--mono); font-size:9px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted-2)}
+  .lane .lv{font-family:var(--mono); font-size:10px; color:var(--ink-2); text-align:right; font-variant-numeric:tabular-nums}
+  .lane svg{display:block; width:100%; height:22px; overflow:visible}
+
+  /* storage panel */
+  .store{padding:16px}
+  .vol{display:grid; grid-template-columns:1fr auto; gap:2px 12px; padding:11px 0; border-top:1px solid var(--line-soft)}
+  .vol:first-child{border-top:none}
+  .vol .nm{font-size:12px; color:var(--ink); display:flex; align-items:center; gap:7px}
+  .vol .sz{font-family:var(--mono); font-size:10.5px; color:var(--muted); text-align:right}
+  .bar{grid-column:1 / -1; height:4px; background:var(--surface-3); border-radius:2px; margin:6px 0 2px; overflow:hidden}
+  .bar i{display:block; height:100%; background:var(--accent); opacity:.75}
+  .bar i.off{background:var(--muted-2)}
+  .vol .sub2{grid-column:1 / -1; font-size:10.5px; color:var(--muted-2); font-family:var(--mono)}
+
+  .dupe{margin-top:14px; padding:12px; border:1px solid rgba(217,154,91,.28); background:rgba(217,154,91,.06); border-radius:7px}
+  .dupe .h{display:flex; justify-content:space-between; align-items:baseline; font-size:12px; color:var(--ink)}
+  .dupe .h b{color:var(--accent); font-family:var(--mono); font-size:12px}
+  .dupe p{margin:6px 0 0; font-size:11px; color:var(--muted); font-family:var(--mono); line-height:1.5}
+
+  /* find similar popover */
+  .pop{position:relative; border:1px solid var(--line); background:var(--surface-2); border-radius:8px; padding:13px 14px; box-shadow:0 18px 40px -18px rgba(0,0,0,.85)}
+  .pop .ph{display:flex; justify-content:space-between; align-items:baseline; margin-bottom:9px}
+  .pop .ph b{font-size:12.5px}
+  .pop .ph span{font-family:var(--mono); font-size:10px; color:var(--muted-2)}
+  .opt{display:flex; align-items:center; gap:8px; padding:4px 0; font-size:11.5px; color:var(--ink-2)}
+  .box{width:11px; height:11px; border-radius:3px; border:1px solid var(--muted-2); flex:none; position:relative}
+  .box.on{background:var(--accent); border-color:var(--accent)}
+  .box.on:after{content:""; position:absolute; left:3px; top:1px; width:3px; height:6px; border:solid #101213; border-width:0 1.5px 1.5px 0; transform:rotate(40deg)}
+  .opt .tol{margin-left:auto; font-family:var(--mono); font-size:10px; color:var(--muted)}
+  .pop .go{margin-top:11px; display:block; text-align:center; background:var(--accent); color:#14100a; font-size:11.5px; font-weight:600; padding:6px; border-radius:5px}
+
+  /* folder tree + drill-down grid */
+  .side a.lv2{padding-left:20px}
+  .side a.lv3{padding-left:33px}
+  .side .tri{width:7px; color:var(--muted-2); font-size:8px; flex:none}
+  .folder-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:10px}
+  .folder-tile{border:1px solid var(--line); border-radius:7px; background:var(--surface-2); padding:13px 14px}
+  .folder-tile .fn2{font-size:11.5px; color:var(--ink); margin-top:9px}
+  .folder-tile .fm{font-family:var(--mono); font-size:9.5px; color:var(--muted-2); margin-top:2px}
+  .clipgrid{display:grid; grid-template-columns:repeat(4,1fr); gap:7px; padding:11px}
+  .clipcard{position:relative; border-radius:4px; overflow:hidden; border:1px solid var(--line); background:#000}
+  .clipcard img{width:100%; aspect-ratio:16/9; object-fit:cover; display:block; opacity:.93}
+  .clipcard .prov{position:absolute; top:5px; left:5px; font-family:var(--mono); font-size:8px; letter-spacing:.04em; background:rgba(8,9,10,.74); color:#dedbd5; padding:1px 5px; border-radius:3px}
+  .clipcard .dur2{position:absolute; bottom:5px; right:5px; font-family:var(--mono); font-size:8.5px; background:rgba(8,9,10,.74); color:#dedbd5; padding:1px 4px; border-radius:3px}
+  .ddbtn{display:inline-flex; align-items:center; gap:5px}
+  .ddbtn.on{border-color:var(--accent-line); color:var(--accent); background:var(--accent-soft)}
+  .insetwrap{border-left:1px solid var(--line); padding:12px 13px; background:#0d0f10}
+  .insetwrap .il{font-family:var(--mono); font-size:9px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted-2); margin-bottom:9px}
+
+  /* drilldown ladder */
+  .ladder{display:grid; grid-template-columns:repeat(4,1fr); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:8px; overflow:hidden; margin-left:112px; max-width:1000px}
+  .step{background:var(--surface); padding:18px 16px}
+  .step .k{font-family:var(--mono); font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin-bottom:8px}
+  .step h4{margin:0 0 6px; font-size:14px; font-weight:600}
+  .step p{margin:0 0 10px; font-size:12px; color:var(--muted); line-height:1.55}
+  .step code{font-family:var(--mono); font-size:10px; color:var(--ink-2); display:block; line-height:1.55; overflow-wrap:anywhere}
+
+  /* out of scope + decisions */
+  .twocol{display:grid; grid-template-columns:1fr 1fr; gap:56px; margin-left:112px; max-width:1000px}
+  .twocol h4{margin:0 0 12px; font-size:12px; font-family:var(--mono); letter-spacing:.12em; text-transform:uppercase; color:var(--muted)}
+  .strike{list-style:none; margin:0; padding:0; font-size:14px; color:var(--muted)}
+  .strike li{padding:7px 0; border-top:1px solid var(--line-soft); text-decoration:line-through; text-decoration-color:var(--muted-2)}
+  .decide{list-style:none; margin:0; padding:0; font-size:14px}
+  .decide li{padding:7px 0; border-top:1px solid var(--line-soft); color:var(--ink-2)}
+  .decide li b{color:var(--ink); font-weight:550}
+
+  footer{padding:52px 0 80px; color:var(--muted-2); font-size:12.5px}
+  footer .wrap{display:flex; justify-content:space-between; gap:30px; flex-wrap:wrap}
+
+  @media (max-width:980px){
+    .wrap{padding:0 22px}
+    .sechead{grid-template-columns:1fr; gap:8px}
+    .body-copy,.principles,.group,.phases,.ladder,.twocol,.legend{margin-left:0}
+    .screencap{grid-template-columns:1fr}
+    .ladder{grid-template-columns:1fr 1fr}
+    .twocol{grid-template-columns:1fr; gap:34px}
+    .shell{grid-template-columns:1fr}
+    .side{display:none}
+    .viewer{grid-template-columns:1fr}
+    .insp{border-left:none; border-top:1px solid var(--line)}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none !important; animation:none !important}}
+</style>
+</head>
+<body>
+
+<div class="wrap cover">
+  <p class="kicker">MCVault · product plan · v1 draft</p>
+  <h1>The library your MCRAW has been missing.</h1>
+  <p class="lede">A Mac-native catalogue for MotionCam recordings — find what you shot, on which drive, at which
+  settings, and get to the frame. Mounting, grading and transcoding belong to the tools that already do them.</p>
+  <div class="metarow">
+    <div><span class="k">Surface</span><span class="v">Operate · Explore · Inspect</span></div>
+    <div><span class="k">Stack</span><span class="v">SwiftUI · SQLite/GRDB · Apache C codec</span></div>
+    <div><span class="k">Engines</span><span class="v">mcraw4vulkan · MotionCam Tools</span></div>
+    <div><span class="k">Scope</span><span class="v">47 features · 6 phases</span></div>
+    <div><span class="k">Date</span><span class="v">21 Nov 2026</span></div>
+  </div>
+</div>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">01</div>
+      <div>
+        <h2>Four rules that decide the design</h2>
+        <p class="sub">Everything below follows from these. They are also the reasons this is not a media player with a file list bolted on.</p>
+      </div>
+    </div>
+    <div class="principles">
+      <div class="principle">
+        <div class="pid">R1</div>
+        <div>
+          <h3>Metadata is the navigation, not the decoration</h3>
+          <p>Every field in the container is a filter, a column, and a way in. The question is never "which folder" —
+          it's "the 69 mm, ISO 3200, binned shots from the September trip". Folders are one axis among twenty.</p>
+        </div>
+      </div>
+      <div class="principle">
+        <div class="pid">R2</div>
+        <div>
+          <h3>Drill down is a toggle, not a place</h3>
+          <p>One switch decides what a folder means: its own contents, or everything beneath it. Flip it and a
+          three-level shoot folder becomes a single grid of every shot in the day, each still labelled with the
+          subfolder it came from. The tree is a starting point, never a cage.</p>
+        </div>
+      </div>
+      <div class="principle">
+        <div class="pid">R3</div>
+        <div>
+          <h3>The catalogue outlives the drive</h3>
+          <p>Posters, frame traces and metadata stay readable with the SSD in a drawer. Offline is a state,
+          not an error, and "which drive was that on?" is answered without plugging anything in.</p>
+        </div>
+      </div>
+      <div class="principle">
+        <div class="pid">R4</div>
+        <div>
+          <h3>Spend GPU where pixels stay on the GPU</h3>
+          <p>Playback and scrubbing go to mcraw4vulkan, which keeps frames in VRAM. Batch work — posters,
+          inspectors, exports — stays on the in-process CPU codec at 3.6 ms a frame. No readback tax, no MoltenVK
+          process for a thumbnail.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">02</div>
+      <div>
+        <h2>The feature plan</h2>
+        <p class="sub">Priorities are about the first usable build, not about ambition. P0 is what makes v1 worth opening twice.</p>
+      </div>
+    </div>
+
+    <div class="legend">
+      <span><b>P0</b> v1 must</span>
+      <span><b>P1</b> v1.1</span>
+      <span><b>P2</b> later / optional</span>
+      <span><b>Effort</b> S ≤ 2 days · M ≤ 2 weeks · L &gt; 2 weeks</span>
+      <span><span class="chip done">built</span> exists in the Phase 0 prototype</span>
+    </div>
+
+    <div class="group">
+      <h3>A <span>Library &amp; volumes</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">LIB-1</td><td class="name">Add a location</td><td class="why">A folder or a whole volume. Multiple roots, including a NAS and a cloud folder. Bookmark captured once, resolved without mounting.</td><td class="acc">Adding a 4 TB drive asks nothing on relaunch; offline resolution never triggers an SMB prompt.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">LIB-2</td><td class="name">Header-only quick pass</td><td class="why">Container metadata + frame index in four reads per file. Makes the whole library searchable before any pixels are touched.</td><td class="acc">10,000 clips indexed in under 90 s on an external SSD. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">LIB-3</td><td class="name">Incremental rescan</td><td class="why">Launch should check, not rebuild. FSEvents for live changes, stat fast-path for everything else, replay after downtime.</td><td class="acc">Second launch on an unchanged 10k library finishes in &lt; 2 s with zero re-parses.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">LIB-4</td><td class="name">Volume identity &amp; offline state</td><td class="why">Clips are keyed to a volume UUID, not a path. Unplugging a drive must grey it out, never delete it.</td><td class="acc">Unplug mid-scan → rows persist as offline, posters still render, replug resumes with no duplicates.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">LIB-5</td><td class="name">Dataless / cloud stubs</td><td class="why">A File Provider stub reads as a 4.7 GB file and fails with EDEADLK. Reading one byte can download the whole clip.</td><td class="acc">Indexing an iCloud/Drive folder downloads <b>zero</b> bytes; stubs appear as <span class="mono">cloud-only</span> with an explicit fetch action.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">LIB-6</td><td class="name">Duplicate detection</td><td class="why">Fingerprint = first timestamp + frame count + size + container hash. Same recording on two drives is one clip, two files.</td><td class="acc">A renamed copy is recognised; 150 identical files collapse to one group. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">LIB-7</td><td class="name">Interrupted-recording recovery</td><td class="why">A clip with no EOF index is unopenable by every existing tool. Walking items forward recovers the frames that exist.</td><td class="acc">A file truncated by 1 MB opens, is flagged <span class="mono">recovered</span>, and shows the frames it still has.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">LIB-8</td><td class="name">Multi-segment containers</td><td class="why"><span class="mono">numSegments &gt; 1</span> appears in real metadata; long recordings may span parts.</td><td class="acc">A segmented recording indexes as one clip with a contiguous timeline.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>B <span>Browse &amp; drill-down</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">BRW-1</td><td class="name">Folder tree</td><td class="why">Workspace folders and mounted volumes in one tree, with disclosure and selection. A location is where browsing starts.</td><td class="acc">Any depth expands in place; a volume unplugged mid-session greys out without losing selection.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-2</td><td class="name">Drill-down toggle</td><td class="why"><b>The defining interaction.</b> Off: the folder shows its direct contents — subfolders as folder tiles. On: every clip beneath it, at any depth, in one grid.</td><td class="acc">Toggling on a 3-level folder lists all descendants in &lt; 100 ms; each card carries its subfolder as provenance.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-3</td><td class="name">Grid · list · filmstrip views</td><td class="why">The same result set, three densities: posters for recognition, a table for scanning metadata, a filmstrip for sequential review.</td><td class="acc">Switching view preserves selection and scroll position; drill-down state applies to all three.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-4</td><td class="name">Provenance on every card</td><td class="why">A flattened grid must not be anonymous: each clip shows which subfolder it came from, and ⌘-click jumps there.</td><td class="acc">Cards show <span class="mono">23mm</span> / <span class="mono">69mm</span> / <span class="mono">iPhone</span>; ⌘-click selects the source folder in the tree.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">BRW-5</td><td class="name">Facet sidebar with live counts</td><td class="why">ISO, lens, resolution, device, fps, binned, date. Counts come from the current result set, so facets narrow as you filter.</td><td class="acc">Counts update in &lt; 50 ms at 100k clips; multi-select within a facet is OR, across facets is AND.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-6</td><td class="name">Column chooser &amp; density</td><td class="why">Someone culling wants duration and ISO; someone auditing wants gamma, CFA phase and audio rate.</td><td class="acc">Any indexed field can be a column; layout persists per view.</td><td class="p"><span class="chip">P1</span></td><td class="e">S</td></tr>
+          <tr><td class="id">BRW-7</td><td class="name">Sort by any field</td><td class="why">Newest, longest, most frames, highest ISO, biggest file. Cheap: every column is indexed.</td><td class="acc">Every column sorts both ways in &lt; 100 ms at 1M clips.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">BRW-8</td><td class="name">Keyboard-first selection</td><td class="why">Culling is a keyboard activity: j/k, space to preview, 1–5 ratings, P pick, X reject.</td><td class="acc">A 500-clip cull is possible without the mouse.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-9</td><td class="name">Smart collections</td><td class="why">Save "69 mm, ISO &gt; 1600, September" as a live rule that re-evaluates as the library grows.</td><td class="acc">Rules survive relaunch and schema migration as a versioned AST, never archived predicates.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">BRW-10</td><td class="name">Hover-scrub in grid view</td><td class="why">Confirm the take without opening a player. A sprite sheet makes it free: one layer offset per mouse move.</td><td class="acc">Scrubs at pointer rate with no decode per move; sprite generated lazily.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>C <span>Metadata</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">MET-1</td><td class="name">Container metadata model</td><td class="why">Device, camera ID, lens, aperture, matrices, CFA, orientation, audio, gyro, app version. Every field optional — iOS clips omit half of them.</td><td class="acc">iPhone and Samsung clips both index; no missing key ever throws. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">MET-2</td><td class="name">Per-frame metadata</td><td class="why">ISO, shutter, focus and WB change inside a clip. Stored as one compressed columnar blob plus runs of constant values.</td><td class="acc">A 749-frame clip adds &lt; 10 KB; frame traces render with the drive unplugged.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">L</td></tr>
+          <tr><td class="id">MET-3</td><td class="name">Inspector with ⌘-click to filter</td><td class="why">Every value is a door: click 69 mm and the library filters to 69 mm. This is the drill-down that matters most.</td><td class="acc">⌘-click on any inspector value narrows the table to matching clips.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">MET-4</td><td class="name">Exposure trace lanes</td><td class="why">See whether a clip is one exposure run or a stepped ramp, and where the focus pulled.</td><td class="acc">Lanes drawn from stored runs; run boundaries tick-marked; dropped frames flagged.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">MET-5</td><td class="name">Find similar</td><td class="why">Explicit, editable facet matching from a frame: device, lens, ISO ±⅓ stop, shutter ±⅓, resolution. Predictable beats clever.</td><td class="acc">Seeds from the selected frame, previews the result count before committing, saves as a collection.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">MET-6</td><td class="name">Frame-level search</td><td class="why">"Find every frame shot at ISO ≥ 3200" is only possible because runs are indexed.</td><td class="acc">Returns clips with the matching frame ranges highlighted on the strip.</td><td class="p"><span class="chip">P2</span></td><td class="e">L</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>D <span>Cull &amp; organise</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">CUL-1</td><td class="name">Ratings, flags, colour labels</td><td class="why">The minimum vocabulary of culling. Stored in the catalogue, never written into the media file.</td><td class="acc">Survives rename, move, drive reconnection, and catalogue migration.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">CUL-2</td><td class="name">Tags with autocomplete</td><td class="why">Freeform, hierarchical, and searchable. "Client / September / rooftop" beats one flat list.</td><td class="acc">Tag counts come from the catalogue; renaming a tag updates everywhere at once.</td><td class="p"><span class="chip p0">P0</span></td><td class="e">M</td></tr>
+          <tr><td class="id">CUL-3</td><td class="name">Compare 2–4 clips</td><td class="why">Picking the best take across two phones on the same scene is the first thing anyone does with this library.</td><td class="acc">Synced playhead across compared clips; per-clip metadata delta shown.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">CUL-4</td><td class="name">Notes per clip</td><td class="why">"Lens flare at 00:04, keep for B-roll." Cheap, and culling without notes is guesswork later.</td><td class="acc">Note text searchable via FTS alongside filename and tags.</td><td class="p"><span class="chip">P2</span></td><td class="e">S</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>E <span>Play &amp; inspect</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">PLY-1</td><td class="name">GPU playback via mcraw4vulkan</td><td class="why">The best viewer on the platform, already installed. Delegating means real-time 4K from day one, with no decode work of our own.</td><td class="acc">Double-click plays in mcraw4vulkan; missing engine falls back with a clear message. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">PLY-2</td><td class="name">Hover-scrub filmstrip</td><td class="why">Confirm the take without opening a player. A sprite sheet makes it free: one layer offset per mouse move.</td><td class="acc">Scrubs at pointer rate with no decode per move; sprite generated lazily.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">PLY-3</td><td class="name">Transport &amp; timecode</td><td class="why">Frame step, in/out marks, loop, timecode — the basics that make a viewer usable for checking a shot.</td><td class="acc">In/out marks persist to the catalogue and are offered at export.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">PLY-4</td><td class="name">Audio waveform</td><td class="why">MCRAW carries 48 kHz stereo; a waveform makes "where did the line come in" answerable.</td><td class="acc">Waveform drawn from the decoded audio chunks, cached alongside the poster.</td><td class="p"><span class="chip">P2</span></td><td class="e">M</td></tr>
+          <tr><td class="id">PLY-5</td><td class="name">A/B frame compare</td><td class="why">Two frames, two clips, same screen — for settings comparisons across devices.</td><td class="acc">Wipe or side-by-side with matched frame index.</td><td class="p"><span class="chip">P2</span></td><td class="e">M</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>F <span>Deliver</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">DEL-1</td><td class="name">Ranged DNG export</td><td class="why">The honest version of mounting: write a correct DNG sequence for a chosen in/out range, in parallel, with progress.</td><td class="acc">Resolve imports an exported sequence with correct WB, orientation and black level.</td><td class="p"><span class="chip">P1</span></td><td class="e">L</td></tr>
+          <tr><td class="id">DEL-2</td><td class="name">Open in… / Reveal</td><td class="why">Hand off to the tools that finish the job: Resolve, RawPreamp, mcraw4vulkan, MotionCam Tools, Finder.</td><td class="acc">Only installed apps are offered; no dead menu items. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">DEL-3</td><td class="name">Drag to NLE as DNG folder</td><td class="why">One gesture instead of a dialog: drag a clip into Resolve and get a usable media folder.</td><td class="acc">Drag produces a materialised proxy folder, cleaned up when the app quits.</td><td class="p"><span class="chip">P2</span></td><td class="e">L</td></tr>
+          <tr><td class="id">DEL-4</td><td class="name">CSV / JSON catalogue export</td><td class="why">Shot lists, spreadsheets, client reports — and it makes the catalogue auditable.</td><td class="acc">Export honours current filters and column selection.</td><td class="p"><span class="chip">P1</span></td><td class="e">S</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>G <span>Storage health — the wedge</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">STO-1</td><td class="name">Space by volume, lens, device</td><td class="why">"Where is my 200 GB going" answered from the catalogue in one query, not a Finder session.</td><td class="acc">Breakdown by volume, lens, device, resolution and month, all drillable.</td><td class="p"><span class="chip">P1</span></td><td class="e">S</td></tr>
+          <tr><td class="id">STO-2</td><td class="name">Duplicate manager</td><td class="why">Keeps the best copy, reveals the others, reports reclaimed bytes. Turns a fingerprint into money.</td><td class="acc">Groups by fingerprint; never deletes without an explicit per-file confirmation. <span class="chip done">built</span></td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">STO-3</td><td class="name">Verified offload</td><td class="why">The real on-set question is "is it safe to wipe this card?". Hash on copy, compare against source, keep a report.</td><td class="acc">Offload report lists every file, hash and verdict; interrupted copies resume.</td><td class="p"><span class="chip">P1</span></td><td class="e">L</td></tr>
+          <tr><td class="id">STO-4</td><td class="name">Lossless trim to a new .mcraw</td><td class="why">The most defensible feature on this list: keep 300 MB of a 4.7 GB clip, still openable everywhere.</td><td class="acc">Trimmed file opens identically in all three decoders; audio stays in sync.</td><td class="p"><span class="chip">P1</span></td><td class="e">L</td></tr>
+          <tr><td class="id">STO-5</td><td class="name">"Safe to wipe?" verdict</td><td class="why">Card plugged in, catalogue says every file has a verified copy on two drives — that's a decision, not a chore.</td><td class="acc">Volume-level verdict with per-file evidence, and a one-click report to keep.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="group">
+      <h3>H <span>System</span></h3>
+      <table class="feat">
+        <thead><tr><th>ID</th><th>Feature</th><th>Why it matters</th><th>Acceptance test</th><th>Pri</th><th>Eff</th></tr></thead>
+        <tbody>
+          <tr><td class="id">SYS-1</td><td class="name">QuickLook thumbnail extension</td><td class="why">Finder thumbnails for .mcraw are free marketing and a reason to keep the app installed.</td><td class="acc">Spacebar on a clip shows the poster frame with correct colour, offline included.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">SYS-2</td><td class="name">CLI</td><td class="why">Scriptable indexing and inspection; also the regression oracle for the app.</td><td class="acc"><span class="mono">mcindex scan|stats|list|dups|engines|play</span> stays in sync with the schema. <span class="chip done">built</span></td><td class="p"><span class="chip p0">P0</span></td><td class="e">S</td></tr>
+          <tr><td class="id">SYS-3</td><td class="name">Preferences</td><td class="why">Where the catalogue lives, poster size, cache budget, which engine to prefer, keyboard map.</td><td class="acc">Every setting has a sane default; the app is usable before touching any of them.</td><td class="p"><span class="chip">P1</span></td><td class="e">S</td></tr>
+          <tr><td class="id">SYS-4</td><td class="name">Portable library package</td><td class="why">Catalogue + posters in one folder you can move, back up, or put on the NAS.</td><td class="acc">Moving the package keeps all ratings, tags and posters intact.</td><td class="p"><span class="chip">P1</span></td><td class="e">M</td></tr>
+          <tr><td class="id">SYS-5</td><td class="name">Sidecar catalogue on volumes</td><td class="why">Each drive carries its own index, so it's still useful on another Mac — no sync server.</td><td class="acc">Drive mounted elsewhere merges by fingerprint, last-writer-wins on user fields.</td><td class="p"><span class="chip">P2</span></td><td class="e">L</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">03</div>
+      <div>
+        <h2>Phases</h2>
+        <p class="sub">Each phase ends in something you can open and judge. The gate is the test, not the date.</p>
+      </div>
+    </div>
+    <div class="phases">
+      <div class="phase now">
+        <div class="ph"><b>M0 · Foundations</b><span class="w">done</span></div>
+        <p>Container parsed in Swift, catalogue in SQLite, fingerprint identity, duplicate detection, engine seam, CLI.</p>
+        <div class="gate">6 tests green against real iPhone and Galaxy clips; decode measured at 3.6 ms/frame.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M1 · Corpus &amp; probe</b><span class="w">1 wk</span></div>
+        <p>20–50 clips across lenses, binned and unbinned, old and new, one truncated. Golden metadata dumps, fuzz harness on the codec.</p>
+        <div class="gate">Probe output matches the reference decoder on the whole corpus; timings recorded per volume type.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M2 · The catalogue</b><span class="w">3 wk</span></div>
+        <p>Locations, volumes, online/offline, FSEvents rescan, the full schema, dataless policy.</p>
+        <div class="gate">10k clips indexed on an external SSD; unplug mid-scan and resume with no duplicates.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M3 · Browse</b><span class="w">3 wk</span></div>
+        <p>The drill-down table, facets, inspector, poster pipeline and grid. This is the first build worth using daily.</p>
+        <div class="gate">Filters answer in &lt; 100 ms at 100k clips; posters render correctly for both CFA cases.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M4 · Cull</b><span class="w">2 wk</span></div>
+        <p>Ratings, tags, collections, keyboard flow, compare. The library becomes a working tool.</p>
+        <div class="gate">A 500-clip cull completed without touching the mouse.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M5 · Play &amp; deliver</b><span class="w">3 wk</span></div>
+        <p>Playback delegation hardened, filmstrip, transport, ranged DNG export, verified offload, QuickLook.</p>
+        <div class="gate">Exported sequence opens in Resolve with correct colour and orientation.</div>
+      </div>
+      <div class="phase">
+        <div class="ph"><b>M6 · Storage</b><span class="w">3 wk</span></div>
+        <p>Lossless trim, duplicate manager, space analytics, "safe to wipe" verdict.</p>
+        <div class="gate">A trimmed clip opens identically in all three decoders.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">04</div>
+      <div>
+        <h2>Drill-down, end to end</h2>
+        <p class="sub">Four levels, each a query. Nothing on this ladder needs the drive plugged in except the last frame image.</p>
+      </div>
+    </div>
+    <div class="ladder">
+      <div class="step">
+        <div class="k">Level 1</div>
+        <h4>Library</h4>
+        <p>Volumes with counts and capacity. Offline drives keep their clips and posters.</p>
+        <code>SELECT name, COUNT(*) FROM clip JOIN volume …</code>
+      </div>
+      <div class="step">
+        <div class="k">Level 2</div>
+        <h4>Folder · drill-down on</h4>
+        <p>Drill-down flattens every descendant into one grid — subfolders become provenance, not obstacles.</p>
+        <code>WHERE path LIKE ? || '/%' ORDER BY shot_at DESC</code>
+      </div>
+      <div class="step">
+        <div class="k">Level 3</div>
+        <h4>Clip</h4>
+        <p>Frame strip, exposure runs, transport. Traces come from the catalogue.</p>
+        <code>SELECT idx, ts_ns FROM frames WHERE clip_id = ?</code>
+      </div>
+      <div class="step">
+        <div class="k">Level 4</div>
+        <h4>Frame → similar</h4>
+        <p>Any value seeds a library-wide search with tolerances.</p>
+        <code>WHERE iso BETWEEN 3100 AND 3300 AND focal_mm = 69</code>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">05</div>
+      <div>
+        <h2>Screens</h2>
+        <p class="sub">Rendered from the real metadata of your clips. Numbered notes under each screen explain the behaviour that isn't visible.</p>
+      </div>
+    </div>
+
+    <div class="screens">
+
+      <!-- SCREEN 1 · drill-down -->
+      <div class="screenblock">
+        <div class="screencap">
+          <div>
+            <h3>1 · Drill-down</h3>
+            <p>The interaction everything else is arranged around. A folder is either <em>a place</em> — its own
+            contents, subfolders as folders — or <em>a query</em> — everything beneath it, flattened. One toggle in
+            the toolbar, sitting left of the view modes, the way Kyno does it.</p>
+          </div>
+          <ol class="callouts">
+            <li><b>01</b><span>The toggle is an icon and a state, not a menu item. On = accent-filled, and the grid relabels itself.</span></li>
+            <li><b>02</b><span>With it off, "Day 1 · Dusk" shows three folder tiles. With it on, the same folder is 22 clips.</span></li>
+            <li><b>03</b><span>Flattening must not anonymise: every card keeps the subfolder it came from.</span></li>
+            <li><b>04</b><span>Provenance is a shortcut too — ⌘-click a chip to select that folder in the tree.</span></li>
+          </ol>
+        </div>
+        <div class="win">
+          <div class="titlebar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="title"><b>SEAGATESSD</b> / Goa — Sep 2026 / Day 1 · Dusk — 22 clips, 4.1 GB</div>
+            <div class="toolbar">
+              <span class="tbtn">‹</span><span class="tbtn">›</span><span class="tbtn">⚙</span>
+              <span class="tbtn ddbtn on" data-dd>
+                <svg width="11" height="9" viewBox="0 0 11 9" aria-hidden="true">
+                  <path d="M0.5 1.6C0.5 1.0 0.9 0.6 1.5 0.6h2.6l1.1 1.2h3.8c0.6 0 1.0 0.4 1.0 1.0v4.6c0 0.6-0.4 1.0-1.0 1.0h-7.5c-0.6 0-1.0-0.4-1.0-1.0z"
+                        fill="none" stroke="currentColor" stroke-width="1"/>
+                  <path d="M4.2 3.6v3.0M3.0 5.4l1.2 1.3 1.2-1.3" fill="none" stroke="currentColor" stroke-width="1"
+                        stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                Drill down
+              </span>
+              <span style="width:1px; height:16px; background:var(--line); margin:0 3px"></span>
+              <span class="tbtn on">▦</span><span class="tbtn">☰</span><span class="tbtn">◫</span>
+            </div>
+          </div>
+          <div class="shell" style="grid-template-columns:200px 1fr">
+            <div class="side">
+              <div class="grp">
+                <div class="lbl">Devices</div>
+                <a><span class="tri">▸</span><span class="dot on"></span>SEAGATESSD <span class="c">88</span></a>
+                <a><span class="tri">▸</span><span class="dot off"></span>T7 — Shoots <span class="c">50</span></a>
+                <div class="lbl" style="margin-top:14px">Workspace</div>
+                <a><span class="tri">▾</span>Goa — Sep 2026</a>
+                <a class="sel lv2"><span class="tri">▾</span>Day 1 · Dusk <span class="c">22</span></a>
+                <a class="lv3"><span class="tri"></span>Galaxy 23mm <span class="c">9</span></a>
+                <a class="lv3"><span class="tri"></span>Galaxy 69mm <span class="c">7</span></a>
+                <a class="lv3"><span class="tri"></span>iPhone XS <span class="c">6</span></a>
+                <a class="lv2"><span class="tri">▸</span>Day 2 · Morning <span class="c">28</span></a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Collections</div>
+                <a><span class="tri">▸</span>Projects</a>
+                <a><span class="tri">▸</span>Archive</a>
+              </div>
+            </div>
+            <div style="min-width:0">
+              <div class="facets">
+                <span class="facet on">All descendants <span class="n">22</span></span>
+                <span class="facet">23mm <span class="n">9</span></span>
+                <span class="facet">69mm <span class="n">7</span></span>
+                <span class="facet">iPhone <span class="n">6</span></span>
+                <span class="facet">23 mm <span class="n">14</span></span>
+                <span class="facet">ISO 25–3200</span>
+              </div>
+              <div class="clipgrid">
+                <div class="clipcard"><img src="{{P0}}" alt=""><span class="prov">23mm</span><span class="dur2">8.5 s</span></div>
+                <div class="clipcard"><img src="{{V0}}" alt=""><span class="prov">69mm</span><span class="dur2">31.2 s</span></div>
+                <div class="clipcard"><img src="{{P1}}" alt=""><span class="prov">iPhone</span><span class="dur2">4.1 s</span></div>
+                <div class="clipcard"><img src="{{V2}}" alt=""><span class="prov">23mm</span><span class="dur2">6.8 s</span></div>
+                <div class="clipcard"><img src="{{P3}}" alt=""><span class="prov">69mm</span><span class="dur2">12.4 s</span></div>
+                <div class="clipcard"><img src="{{V4}}" alt=""><span class="prov">iPhone</span><span class="dur2">9.9 s</span></div>
+                <div class="clipcard"><img src="{{P5}}" alt=""><span class="prov">23mm</span><span class="dur2">22.0 s</span></div>
+                <div class="clipcard"><img src="{{V5}}" alt=""><span class="prov">69mm</span><span class="dur2">15.3 s</span></div>
+              </div>
+              <div class="statusbar">
+                <span>22 clips</span><span>·</span><span>1,284 frames</span><span>·</span><span>4.1 GB</span>
+                <span class="sp">showing all descendants of “Day 1 · Dusk”</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="margin-top:14px; display:grid; grid-template-columns:repeat(3,210px); gap:10px; align-items:stretch">
+          <div style="font-family:var(--mono); font-size:9px; letter-spacing:.11em; text-transform:uppercase; color:var(--muted-2); align-self:center">
+            Toggle off —<br>the same folder
+          </div>
+          <div class="folder-tile">
+            <svg width="17" height="14" viewBox="0 0 17 14" aria-hidden="true"><path d="M1 2.2C1 1.5 1.5 1 2.2 1h4l1.6 1.8h6c0.7 0 1.2 0.5 1.2 1.2v7.8c0 0.7-0.5 1.2-1.2 1.2H2.2C1.5 13 1 12.5 1 11.8z" fill="none" stroke="#6f7b83" stroke-width="1.1"/></svg>
+            <div class="fn2">Galaxy 23mm</div><div class="fm">9 clips · 1.6 GB</div>
+          </div>
+          <div class="folder-tile">
+            <svg width="17" height="14" viewBox="0 0 17 14" aria-hidden="true"><path d="M1 2.2C1 1.5 1.5 1 2.2 1h4l1.6 1.8h6c0.7 0 1.2 0.5 1.2 1.2v7.8c0 0.7-0.5 1.2-1.2 1.2H2.2C1.5 13 1 12.5 1 11.8z" fill="none" stroke="#6f7b83" stroke-width="1.1"/></svg>
+            <div class="fn2">Galaxy 69mm</div><div class="fm">7 clips · 1.9 GB</div>
+          </div>
+          <div class="folder-tile">
+            <svg width="17" height="14" viewBox="0 0 17 14" aria-hidden="true"><path d="M1 2.2C1 1.5 1.5 1 2.2 1h4l1.6 1.8h6c0.7 0 1.2 0.5 1.2 1.2v7.8c0 0.7-0.5 1.2-1.2 1.2H2.2C1.5 13 1 12.5 1 11.8z" fill="none" stroke="#6f7b83" stroke-width="1.1"/></svg>
+            <div class="fn2">iPhone XS</div><div class="fm">6 clips · 0.6 GB</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCREEN 2 -->
+      <div class="screenblock">
+        <div class="screencap">
+          <div>
+            <h3>2 · The table view</h3>
+            <p>Drill-down at list density: the same flattened result set as a metadata table, when you need to sort
+            by shutter rather than recognise a frame. Selecting a row drives the inspector; ⌘-clicking a value filters to it.</p>
+          </div>
+          <ol class="callouts">
+            <li><b>01</b><span>Volumes carry state, not order — the offline drive stays in the list, greyed, with its clips intact.</span></li>
+            <li><b>02</b><span>Facets show counts from the <em>current</em> result, so they narrow as you filter instead of lying.</span></li>
+            <li><b>03</b><span>Badges are the facts that don't fit in a column: offline, recovered, binned, VFR, duplicates.</span></li>
+            <li><b>04</b><span>The status bar sums the selection, which is what you actually want when deciding what to keep.</span></li>
+          </ol>
+        </div>
+        <div class="win">
+          <div class="titlebar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="title"><b>MCVault</b> — Library · All clips</div>
+            <div class="toolbar"><span class="tbtn on">Table</span><span class="tbtn">Grid</span><span class="tbtn">17 selected</span></div>
+          </div>
+          <div class="facets">
+            <span class="facet on">23 mm <span class="n">41</span></span>
+            <span class="facet">26 mm <span class="n">88</span></span>
+            <span class="facet">69 mm <span class="n">12</span></span>
+            <span class="facet on">ISO 25–3200 <span class="n">104</span></span>
+            <span class="facet">4080×3060 <span class="n">61</span></span>
+            <span class="facet">3840×2160 <span class="n">74</span></span>
+            <span class="facet on">Sep 2026 <span class="n">96</span></span>
+            <span class="facet">sm-s938b <span class="n">61</span></span>
+          </div>
+          <div class="shell">
+            <div class="side">
+              <div class="grp">
+                <div class="lbl">Library</div>
+                <a class="sel">All clips <span class="c">141</span></a>
+                <a>Recent</a>
+                <a>Flagged <span class="c">8</span></a>
+                <a>Unrated <span class="c">112</span></a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Locations</div>
+                <a><span class="dot on"></span>Macintosh HD <span class="c">3</span></a>
+                <a><span class="dot on"></span>SEAGATESSD <span class="c">88</span></a>
+                <a><span class="dot off"></span>T7 — Shoots <span class="c">50</span></a>
+                <a><span class="dot on"></span>Google Drive <span class="c">1</span></a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Smart</div>
+                <a>69 mm · high ISO</a>
+                <a>Duplicates <span class="c">1</span></a>
+                <a>Not verified <span class="c">50</span></a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Tags</div>
+                <a>rooftop <span class="c">24</span></a>
+                <a>dusk <span class="c">31</span></a>
+              </div>
+            </div>
+            <div style="min-width:0">
+              <table class="tbl">
+                <thead>
+                  <tr>
+                    <th style="width:46px"></th><th>File</th><th>Shot</th><th>Dur</th><th>FPS</th>
+                    <th>Res</th><th>ISO</th><th>Shutter</th><th>Lens</th><th>Device</th><th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="sel">
+                    <td><img class="thumb" src="{{P0}}" alt=""></td>
+                    <td class="fn">260913_183109_VIDEO_23mm.mcraw</td>
+                    <td>13 Sep 18:31</td><td>8.5 s</td><td>24.00</td><td>4080×3060</td>
+                    <td>107</td><td>1/100</td><td>23.2 mm</td><td>sm-s938b</td>
+                    <td><span class="tag">★4</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P1}}" alt=""></td>
+                    <td class="fn">260919_140926_VIDEO_26mm.mcraw</td>
+                    <td>19 Sep 14:09</td><td>31.2 s</td><td>24.00</td><td>3840×2160</td>
+                    <td>25</td><td>1/208</td><td>—</td><td>iPhone XS</td>
+                    <td><span class="tag">★3</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P2}}" alt=""></td>
+                    <td class="fn">260913_183445_VIDEO_69mm.mcraw</td>
+                    <td>13 Sep 18:34</td><td>4.1 s</td><td>24.00</td><td>4080×3060</td>
+                    <td>640</td><td>1/60</td><td>69.3 mm</td><td>sm-s938b</td>
+                    <td><span class="tag off">offline</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P3}}" alt=""></td>
+                    <td class="fn">260913_184012_VIDEO_69mm.mcraw</td>
+                    <td>13 Sep 18:40</td><td>6.8 s</td><td>23.98</td><td>4080×3060</td>
+                    <td>3200</td><td>1/24</td><td>69.3 mm</td><td>sm-s938b</td>
+                    <td><span class="tag bin">binned</span><span class="tag">★5</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P4}}" alt=""></td>
+                    <td class="fn">260919_141203_VIDEO_26mm.mcraw</td>
+                    <td>19 Sep 14:12</td><td>12.4 s</td><td>24.00</td><td>3840×2160</td>
+                    <td>25</td><td>1/208</td><td>—</td><td>iPhone XS</td>
+                    <td><span class="tag">★2</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P5}}" alt=""></td>
+                    <td class="fn">260920_071544_VIDEO_23mm.mcraw</td>
+                    <td>20 Sep 07:15</td><td>22.0 s</td><td>24.00</td><td>4080×3060</td>
+                    <td>50</td><td>1/500</td><td>23.2 mm</td><td>sm-s938b</td>
+                    <td><span class="tag">vfr</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P6}}" alt=""></td>
+                    <td class="fn">260925_203656_VIDEO_69mm.mcraw</td>
+                    <td>25 Sep 20:36</td><td>9.9 s</td><td>24.00</td><td>4080×3060</td>
+                    <td>800</td><td>1/48</td><td>69.3 mm</td><td>sm-s938b</td>
+                    <td><span class="tag off">cloud-only</span></td>
+                  </tr>
+                  <tr>
+                    <td><img class="thumb" src="{{P7}}" alt=""></td>
+                    <td class="fn">260913_182901_VIDEO_23mm.mcraw</td>
+                    <td>13 Sep 18:29</td><td>15.3 s</td><td>24.00</td><td>4080×3060</td>
+                    <td>107</td><td>1/100</td><td>23.2 mm</td><td>sm-s938b</td>
+                    <td><span class="tag">dup ×2</span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="statusbar">
+                <span>17 selected</span><span>·</span><span>5.94 GB</span><span>·</span><span>1,284 frames</span>
+                <span class="sp">141 clips · 412 GB · 1 offline · indexed 4 min ago</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCREEN 2 -->
+      <div class="screenblock">
+        <div class="screencap">
+          <div>
+            <h3>3 · Clip viewer</h3>
+            <p>The frame strip is the map of the clip, and its lanes answer "was that constant exposure?" without
+            playing it. Hover the strip below — it actually scrubs.</p>
+          </div>
+          <ol class="callouts">
+            <li><b>01</b><span>HUD carries the numbers you'd otherwise open an inspector for: timecode, frame index, ISO, shutter.</span></li>
+            <li><b>02</b><span>Run markers divide the strip where exposure actually changed. A flat clip is one run — a fact, not a bug.</span></li>
+            <li><b>03</b><span>Lanes hold at any clip length because they're drawn from stored runs, not per-frame reads.</span></li>
+            <li><b>04</b><span>Playback is mcraw4vulkan in a child window; the inspector stays live and offline-capable.</span></li>
+          </ol>
+        </div>
+        <div class="win">
+          <div class="titlebar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="title"><b>260919_140926_VIDEO_26mm.mcraw</b> — 749 frames · 31.2 s</div>
+            <div class="toolbar"><span class="tbtn on">Play in mcraw4vulkan</span><span class="tbtn">Export…</span></div>
+          </div>
+          <div class="viewer">
+            <div>
+              <div class="stage">
+                <img id="stageimg" src="{{V0}}" alt="frame preview">
+                <div class="hud">
+                  <span class="tc" id="tc">00:00:12:04</span>
+                  <span class="sep">|</span>
+                  <span id="fr">frame 300 / 749</span>
+                  <span class="sep">|</span>
+                  <span>ISO 25</span>
+                  <span class="sep">|</span>
+                  <span>1/208 s</span>
+                  <span class="sep">|</span>
+                  <span>3840×2160 · rggb</span>
+                </div>
+              </div>
+              <div class="strip" id="strip">
+                {{STRIPTILES}}
+              </div>
+              <div class="lanes">
+                <div class="lane">
+                  <span class="ln">ISO</span>
+                  <svg viewBox="0 0 600 22" preserveAspectRatio="none" aria-hidden="true">
+                    <line x1="0" y1="16" x2="600" y2="16" stroke="#d99a5b" stroke-width="1.5"/>
+                    <line x1="0" y1="2" x2="0" y2="20" stroke="#3a4044" stroke-width="1"/>
+                    <line x1="600" y1="2" x2="600" y2="20" stroke="#3a4044" stroke-width="1"/>
+                  </svg>
+                  <span class="lv">25</span>
+                </div>
+                <div class="lane">
+                  <span class="ln">Shutter</span>
+                  <svg viewBox="0 0 600 22" preserveAspectRatio="none" aria-hidden="true">
+                    <line x1="0" y1="12" x2="600" y2="12" stroke="#8fa0ac" stroke-width="1.5"/>
+                    <line x1="0" y1="2" x2="0" y2="20" stroke="#3a4044" stroke-width="1"/>
+                    <line x1="600" y1="2" x2="600" y2="20" stroke="#3a4044" stroke-width="1"/>
+                  </svg>
+                  <span class="lv">1/208</span>
+                </div>
+                <div class="lane">
+                  <span class="ln">Δ frame</span>
+                  <svg viewBox="0 0 600 22" preserveAspectRatio="none" aria-hidden="true">
+                    <line x1="0" y1="11" x2="600" y2="11" stroke="#6f7b83" stroke-width="1"/>
+                    <line x1="418" y1="6" x2="418" y2="22" stroke="#c0645c" stroke-width="1.5"/>
+                    <line x1="419" y1="6" x2="419" y2="22" stroke="#c0645c" stroke-width="1.5"/>
+                    <line x1="571" y1="6" x2="571" y2="22" stroke="#c0645c" stroke-width="1.5"/>
+                    <line x1="572" y1="6" x2="572" y2="22" stroke="#c0645c" stroke-width="1.5"/>
+                  </svg>
+                  <span class="lv">41.6 ms</span>
+                </div>
+                <div class="lane">
+                  <span class="ln">Runs</span>
+                  <svg viewBox="0 0 600 22" preserveAspectRatio="none" aria-hidden="true">
+                    <rect x="0" y="8" width="600" height="6" fill="#2c3336"/>
+                    <rect x="0" y="8" width="600" height="6" fill="#d99a5b" opacity=".45"/>
+                    <line x1="0" y1="4" x2="0" y2="18" stroke="#d99a5b" stroke-width="1"/>
+                  </svg>
+                  <span class="lv">1 run</span>
+                </div>
+              </div>
+            </div>
+            <div class="insp">
+              <h5>Capture</h5>
+              <dl>
+                <dt>Device</dt><dd>iPhone XS</dd>
+                <dt>Camera</dt><dd>unknown</dd>
+                <dt>App</dt><dd>—</dd>
+                <dt>Mode</dt><dd>RAW_VIDEO</dd>
+              </dl>
+              <h5>Sensor</h5>
+              <dl>
+                <dt>Resolution</dt><dd>3840×2160</dd>
+                <dt>CFA</dt><dd>rggb · 2×2</dd>
+                <dt>Black / white</dt><dd>132 / 1024</dd>
+                <dt>Binned</dt><dd>no</dd>
+              </dl>
+              <h5>Exposure</h5>
+              <dl>
+                <dt>ISO</dt><dd>25</dd>
+                <dt>Shutter</dt><dd>1/208</dd>
+                <dt>Baseline</dt><dd>0.0 EV</dd>
+                <dt>Mode</dt><dd>constant</dd>
+              </dl>
+              <h5>Audio</h5>
+              <dl>
+                <dt>Channels</dt><dd>2</dd>
+                <dt>Rate</dt><dd>48 kHz</dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCREEN 3 -->
+      <div class="screenblock">
+        <div class="screencap">
+          <div>
+            <h3>4 · Inspector and find-similar</h3>
+            <p>Level four of the ladder: a value in this panel becomes a library-wide question. Explicit,
+            editable facets — not a black-box similarity score.</p>
+          </div>
+          <ol class="callouts">
+            <li><b>01</b><span>Grouped metadata, every value a target. ⌘-click filters the table; drag to copy.</span></li>
+            <li><b>02</b><span>Tolerances default to ±⅓ stop for exposure and are visible before you search.</span></li>
+            <li><b>03</b><span>The count previews live, so "find similar" never surprises you with 4,000 results.</span></li>
+            <li><b>04</b><span>Any search can be saved as a smart collection — the same rule AST, evaluated forever.</span></li>
+          </ol>
+        </div>
+        <div class="win">
+          <div class="titlebar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="title"><b>MCVault</b> — Clip · 260913_184012_VIDEO_69mm</div>
+            <div class="toolbar"><span class="tbtn">★5</span><span class="tbtn on">Find similar</span></div>
+          </div>
+          <div class="shell" style="grid-template-columns:186px 1fr 236px">
+            <div class="side">
+              <div class="grp">
+                <div class="lbl">This clip</div>
+                <a class="sel">Frames <span class="c">164</span></a>
+                <a>Metadata</a>
+                <a>History</a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Nearby</div>
+                <a>Same shoot <span class="c">9</span></a>
+                <a>Same lens <span class="c">12</span></a>
+                <a>Same evening <span class="c">23</span></a>
+              </div>
+              <div class="grp">
+                <div class="lbl">Tags</div>
+                <a>rooftop</a>
+                <a>dusk</a>
+                <a>handheld</a>
+              </div>
+            </div>
+            <div style="padding:14px 16px; background:#0b0d0e">
+              <div style="display:flex; gap:14px; align-items:flex-start">
+                <img src="{{P3}}" alt="" style="width:210px; border-radius:6px; display:block; border:1px solid var(--line)">
+                <div style="flex:1; min-width:0">
+                  <div class="pop">
+                    <div class="ph"><b>Find similar</b><span>preview: 6 clips</span></div>
+                    <div class="opt"><span class="box on"></span>Same device <span class="tol">sm-s938b</span></div>
+                    <div class="opt"><span class="box on"></span>Same lens <span class="tol">69.3 mm</span></div>
+                    <div class="opt"><span class="box on"></span>ISO within <span class="tol">±⅓ stop</span></div>
+                    <div class="opt"><span class="box on"></span>Shutter within <span class="tol">±⅓ stop</span></div>
+                    <div class="opt"><span class="box on"></span>Same resolution <span class="tol">4080×3060</span></div>
+                    <div class="opt"><span class="box"></span>Same binned state <span class="tol">2×2</span></div>
+                    <div class="opt"><span class="box"></span>WB within <span class="tol">±300 K</span></div>
+                    <div class="go">Show 6 matching clips</div>
+                  </div>
+                  <p style="margin:12px 0 0; font-size:11px; color:var(--muted); line-height:1.55">
+                    Matching is a filter, so it composes: apply it, then narrow by date or tag.
+                    Save the result as <b style="color:var(--ink-2)">69 mm · ISO 3200 · dusk</b>.
+                  </p>
+                </div>
+              </div>
+              <div style="margin-top:16px; border-top:1px solid var(--line-soft); padding-top:12px">
+                <div style="font-family:var(--mono); font-size:9px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-2); margin-bottom:9px">Frames at this exposure</div>
+                <div style="display:grid; grid-template-columns:repeat(6,1fr); gap:4px">
+                  <img src="{{P2}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                  <img src="{{P4}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                  <img src="{{P5}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                  <img src="{{P6}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                  <img src="{{P7}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                  <img src="{{P1}}" alt="" style="width:100%; aspect-ratio:1; object-fit:cover; border-radius:3px; opacity:.85">
+                </div>
+              </div>
+            </div>
+            <div class="insp" style="border-left:1px solid var(--line); border-top:none">
+              <h5>Frame 82</h5>
+              <dl>
+                <dt>Timecode</dt><dd>00:00:03:10</dd>
+                <dt>ISO</dt><dd>3200</dd>
+                <dt>Shutter</dt><dd>1/24</dd>
+                <dt>Focus</dt><dd>0.33 m</dd>
+              </dl>
+              <h5>Colour</h5>
+              <dl>
+                <dt>As-shot</dt><dd>0.56 / 1.0 / 0.68</dd>
+                <dt>Illuminant 1</dt><dd>D65</dd>
+                <dt>Illuminant 2</dt><dd>A</dd>
+                <dt>CFA phase</dt><dd>bggr</dd>
+              </dl>
+              <h5>Motion</h5>
+              <dl>
+                <dt>Gyro</dt><dd>yes</dd>
+                <dt>Accel</dt><dd>no</dd>
+              </dl>
+              <h5>Files</h5>
+              <dl>
+                <dt>Size</dt><dd>3.1 GB</dd>
+                <dt>Segments</dt><dd>1</dd>
+                <dt>Fingerprint</dt><dd style="font-family:var(--mono); font-size:9.5px">…c278f201</dd>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SCREEN 4 -->
+      <div class="screenblock">
+        <div class="screencap">
+          <div>
+            <h3>5 · Storage health</h3>
+            <p>The screen that earns the app a place in a workflow: what's on which drive, what's duplicated,
+            and whether it's safe to wipe the card.</p>
+          </div>
+          <ol class="callouts">
+            <li><b>01</b><span>Capacity is measured from the catalogue, not by scanning — instant, and works with drives unplugged.</span></li>
+            <li><b>02</b><span>Duplicates are grouped by fingerprint, never by filename. Renames don't hide them.</span></li>
+            <li><b>03</b><span>"Reclaimable" is an offer with evidence, not an automatic deletion.</span></li>
+            <li><b>04</b><span>The verdict is per volume, so an old card can be confirmed safe before it's reused.</span></li>
+          </ol>
+        </div>
+        <div class="win">
+          <div class="titlebar">
+            <div class="lights"><i></i><i></i><i></i></div>
+            <div class="title"><b>MCVault</b> — Storage</div>
+            <div class="toolbar"><span class="tbtn">Verify copy…</span><span class="tbtn on">Report</span></div>
+          </div>
+          <div class="store">
+            <div class="vol">
+              <div class="nm"><span class="dot on"></span>SEAGATESSD <span style="color:var(--muted-2); font-family:var(--mono); font-size:10px">01-Mac-Games…08-AppData</span></div>
+              <div class="sz">88 clips · 231 GB</div>
+              <div class="bar"><i style="width:64%"></i></div>
+              <div class="sub2">2 TB · 64% used · 412 clips indexed · last scan 4 min ago</div>
+            </div>
+            <div class="vol">
+              <div class="nm"><span class="dot on"></span>Macintosh HD</div>
+              <div class="sz">3 clips · 5.9 GB</div>
+              <div class="bar"><i style="width:84%"></i></div>
+              <div class="sub2">926 GB · 84% used · includes ~/Desktop/Clipbait</div>
+            </div>
+            <div class="vol">
+              <div class="nm"><span class="dot off"></span>T7 — Shoots</div>
+              <div class="sz">50 clips · 174 GB</div>
+              <div class="bar"><i class="off" style="width:0%"></i></div>
+              <div class="sub2">offline since 2 Nov · metadata and posters available</div>
+            </div>
+            <div class="vol">
+              <div class="nm"><span class="dot on"></span>Google Drive · SYNC</div>
+              <div class="sz">1 clip · 325 MB</div>
+              <div class="bar"><i class="off" style="width:1%"></i></div>
+              <div class="sub2">capacity unknown offline · 1 clip cloud-only, not downloaded</div>
+            </div>
+
+            <div class="dupe">
+              <div class="h"><span>Duplicate recordings</span><b>1 group · 176.97 GB reclaimable</b></div>
+              <p>2 copies · fingerprint 310766582659044-205-1179811871…<br>
+              · /Desktop/Clipbait/260913_183109_VIDEO_23mm.mcraw<br>
+              · /Volumes/SEAGATESSD/06-Sources/260913_183109_VIDEO_23mm.mcraw</p>
+            </div>
+
+            <div style="margin-top:14px; display:flex; gap:10px; align-items:center; font-size:11.5px; color:var(--ink-2)">
+              <span class="tag bin">verified</span>
+              <span>SEAGATESSD — all 88 clips have a checksum match on a second drive.</span>
+              <span class="tbtn on" style="margin-left:auto; padding:4px 11px">Confirm safe to reuse…</span>
+            </div>
+            <div style="margin-top:10px; display:flex; gap:16px; font-size:10px; color:var(--muted-2); font-family:var(--mono)">
+              <span><span class="dot on" style="display:inline-block; vertical-align:-1px"></span> online</span>
+              <span><span class="dot off" style="display:inline-block; vertical-align:-1px"></span> offline — catalogue retained</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section class="doc">
+  <div class="wrap">
+    <div class="sechead">
+      <div class="n">06</div>
+      <div>
+        <h2>Out of scope, and what I still need from you</h2>
+        <p class="sub">The list on the left protects the list on the right.</p>
+      </div>
+    </div>
+    <div class="twocol">
+      <div>
+        <h4>Deliberately not building</h4>
+        <ul class="strike">
+          <li>Grading, LUTs, lift/gamma/gain</li>
+          <li>Transcoding to ProRes or H.265</li>
+          <li>Proxy generation</li>
+          <li>NLE XML / AAF round-trip</li>
+          <li>Virtual DNG mount (delegated to mcraw4vulkan, or MotionCam Tools)</li>
+          <li>Gyroflow export</li>
+          <li>Cloud sync of the catalogue</li>
+          <li>Windows or iOS</li>
+          <li>AI tagging and scene detection</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Decisions that change this plan</h4>
+        <ul class="decide">
+          <li><b>Stopping point.</b> M3 (browse) is a real app. M6 (storage) is a product. Which is the goal for the next month?</li>
+          <li><b>Trim as the lead feature.</b> STO-4 is the most defensible thing here and the most work. Lead with it, or ship browse first and let trim follow?</li>
+          <li><b>Poster priority.</b> Is the grid worth M3's effort, or is the table enough for your library?</li>
+          <li><b>Mount.</b> Confirm we delegate to MotionCam Tools rather than building FSKit.</li>
+          <li><b>Name.</b> MCVault stays, or something in the Nocturnal Sun family?</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>MCVault · feature plan v1 · 21 Nov 2026</span>
+    <span>Still images are real frames decoded from your two clips; repeated across rows for the mockup. Metadata values are from the actual containers.</span>
+  </div>
+</footer>
+
+<script>
+  // Hover-scrub: demonstrates PLY-2 without any decoding — it swaps pre-rendered frames.
+  (function () {
+    var strip = document.getElementById('strip');
+    var stage = document.getElementById('stageimg');
+    var tc = document.getElementById('tc');
+    var fr = document.getElementById('fr');
+    if (!strip || !stage) return;
+    var tiles = strip.querySelectorAll('img');
+    var total = 749;
+
+    function select(i) {
+      var t = tiles[i];
+      if (!t) return;
+      stage.src = t.currentSrc || t.src;
+      tiles.forEach(function (el, k) { el.classList.toggle('hot', k === i); });
+      var frame = Math.round(i * (total - 1) / (tiles.length - 1));
+      var secs = frame / 24;
+      var hh = Math.floor(secs / 3600), mm = Math.floor((secs % 3600) / 60);
+      var ss = Math.floor(secs % 60), ff = Math.floor((secs % 1) * 24);
+      var p = function (n) { return (n < 10 ? '0' : '') + n; };
+      tc.textContent = p(hh) + ':' + p(mm) + ':' + p(ss) + ':' + p(ff);
+      fr.textContent = 'frame ' + frame + ' / ' + total;
+    }
+
+    tiles.forEach(function (t, i) {
+      t.addEventListener('mouseenter', function () { select(i); });
+    });
+    select(3);
+  })();
+
+</script>
+</body>
+</html>

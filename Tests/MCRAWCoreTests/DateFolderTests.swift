@@ -76,7 +76,7 @@ final class DateFolderTests: XCTestCase {
 
     /// The move path's own target, which is what "Move to…" runs in the window.
     func testMoveFilesADirectLogMovieIntoItsDayFolder() {
-        let source = URL(fileURLWithPath: "/Volumes/ARCHIVE/20260628 - Shoot/20260627_201120_1x_awg3_logC3.mov")
+        let source = URL(fileURLWithPath: "/Volumes/RAAJ/20260628 - Biere Library/20260627_201120_1x_awg3_logC3.mov")
         let target = MoveNaming.filedTarget(for: source,
                                            in: URL(fileURLWithPath: "/Volumes/VAULT/Raw Footage"),
                                            organiseByDate: true)
@@ -119,7 +119,7 @@ final class DateFolderTests: XCTestCase {
     }
 
     func testTwoProjectsSharingADayAreNotGuessedBetween() throws {
-        let root = try scratchFolder(named: ["20260622 - Project A", "20260622 - Project B"])
+        let root = try scratchFolder(named: ["20260622 - Funworld", "20260622 - RitzBobs"])
         var organiser = DateFolderOrganiser(root: root)
 
         XCTAssertEqual(organiser.relativePath(forFileName: "260622_143012_VIDEO_23mm.mcraw"),
@@ -148,7 +148,7 @@ final class DateFolderTests: XCTestCase {
         // Every top-level entry in a library is not a folder: a stray *file* whose name happens to
         // start with the date must not be mistaken for that day's project.
         let root = try scratchFolder(named: [])
-        try Data().write(to: root.appendingPathComponent("20260622 - Project A"))
+        try Data().write(to: root.appendingPathComponent("20260622 - Funworld"))
 
         var organiser = DateFolderOrganiser(root: root)
         XCTAssertEqual(organiser.relativePath(forFileName: "260622_143012_VIDEO_23mm.mcraw"),

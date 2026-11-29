@@ -6,10 +6,10 @@ import SwiftUI
 /// without a window ever reaching the screen. The owner runs a tiling window manager; an on-screen
 /// window, or an activation, derails their session.
 ///
-///     MCVaultApp --snapshot <out.png> --view <list|grid|calendar|phone|sidebar> --appearance <dark|light>
+///     MCVaultApp --snapshot <out.png> --view <list|grid|calendar|phone|phonegrid|sidebar> --appearance <dark|light>
 ///                [--tile <pt>] [--day <yyyy-MM-dd>] [--offline <volume>]
 ///                [--destination <folder>] [--batch <n>[:<done>]] [--jobs refresh,posters,moved,notice]
-///                [--select <n>]
+///                [--select <n>] [--hover <clip>]
 ///
 /// The view is the shipping `AppRoot` (or, for `sidebar`, the shipping `Sidebar`) over a real
 /// `LibraryModel` on the real catalogue, hosted in a borderless `NSWindow` that is never ordered
@@ -19,7 +19,7 @@ import SwiftUI
 /// Without `--view`, `--snapshot` keeps its old meaning: `SidebarSnapshot`'s hand-built sidebar states.
 @MainActor
 enum AppSnapshot {
-    enum Target: String, CaseIterable { case list, grid, calendar, phone, sidebar, proxy, cache }
+    enum Target: String, CaseIterable { case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache }
 
     static let size = CGSize(width: 1600, height: 1000)
     /// The sidebar's width in the design (`--sidebar-width`), which is also its ideal width in `LibraryView`.
@@ -27,6 +27,10 @@ enum AppSnapshot {
 
     /// True while a snapshot is being built; read by the model to leave background work alone.
     static var active = false
+
+    /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
+    /// over an offscreen window: the only other way to see that state is to ask a person to look.
+    static var hoveredPhoneTile: String?
 
     static func run(to path: String, argv: [String]) -> Never {
         func value(_ flag: String) -> String? {
@@ -57,6 +61,8 @@ enum AppSnapshot {
             return CGSize(width: parts[0], height: parts[1])
         }()
         if let tile = Double(value("--tile") ?? "180") { model.tileWidth = CGFloat(tile) }
+        // `--hover <name>` leaves that phone tile's Preview pill up (see `hoveredPhoneTile`).
+        if let clip = value("--hover") { hoveredPhoneTile = clip }
         if target == .calendar { pickDay(model, value("--day")) }
         // Draws a mounted volume as unplugged, for the offline tile and day badge (no disk is touched).
         if let volume = value("--offline") { model.simulateOffline([volume]) }
@@ -70,13 +76,13 @@ enum AppSnapshot {
             model.search = text
             model.applyFilters()
         }
-        if target != .phone, let n = Int(value("--select") ?? "") {
+        if target != .phone, target != .phonegrid, let n = Int(value("--select") ?? "") {
             model.clearSelection()
             for (i, clip) in model.clips.prefix(n).enumerated() { model.click(clip, command: i > 0) }
         }
         // `--preview 1` presses Play on the primary selection: the hero then renders the real player, or
         // the decoder-failure card for a clip the engine refuses. The decoder does run; no window appears.
-        if target != .phone, value("--preview") != nil, let clip = model.selection.flatMap({ id in
+        if target != .phone, target != .phonegrid, value("--preview") != nil, let clip = model.selection.flatMap({ id in
             model.allClips.first { $0.id == id }
         }) {
             model.preview(clip)
@@ -115,13 +121,16 @@ enum AppSnapshot {
         case let other?: fail("--proxies must be with or without (got \(other))")
         case nil: break
         }
-        if target == .phone, let spec = value("--batch") {
+        if target == .phone || target == .phonegrid, let spec = value("--batch") {
             let parts = spec.split(separator: ":").compactMap { Int($0) }
             guard let n = parts.first else { fail("--batch must be <n> or <n>:<done>") }
             model.simulateBatch(count: n, done: parts.count > 1 ? parts[1] : n / 2)
         }
 
-        let root: AnyView = switch target {
+        if value("--delete-confirm") != nil {
+            model.requestDelete(model.clips.prefix(2).map(\.id), permanently: true)
+        }
+        var root: AnyView = switch target {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
         case .proxy: AnyView(ProxySheet(model: model)
             .frame(width: 430)
@@ -130,13 +139,17 @@ enum AppSnapshot {
             .background(Theme.Surface.card))
         default: AnyView(AppRoot(model: model))
         }
-        let canvas: CGSize = switch target {
+        var canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 430, height: 470)
         case .cache: CGSize(width: 520, height: 560)
         default: size
         }
 
+        if value("--delete-confirm") != nil, let pending = model.pendingDelete {
+            root = AnyView(DeleteConfirmSheet(pending: pending, model: model).background(Theme.Surface.card))
+            canvas = CGSize(width: 430, height: 380)
+        }
         let host = NSHostingView(rootView: root.frame(width: canvas.width, height: canvas.height))
         host.frame = CGRect(origin: .zero, size: canvas)
         // Borderless and never ordered front: it has no title bar to draw and no reason to exist on a screen.
@@ -188,11 +201,30 @@ enum AppSnapshot {
     /// Puts the model in the state each view is drawn in. Only public model calls: nothing here may
     /// change what the app does, only which screen it is showing.
     private static func prepare(_ model: LibraryModel, for target: Target) {
+        // `SNAPSHOT_DELETE=<clip>`: the whole file-level path, offscreen — ask for a delete, confirm it, read
+        // the catalogue, put it back, read it again. The only thing it cannot prove is that a click reaches
+        // the menu item.
+        if let want = ProcessInfo.processInfo.environment["SNAPSHOT_DELETE"] {
+            selfCheckDelete(model, matching: want)
+        }
+        // `SNAPSHOT_RENAME=<clip>`: rename the folder that holds it, check the rows followed, rename it back.
+        if let want = ProcessInfo.processInfo.environment["SNAPSHOT_RENAME"] {
+            selfCheckRename(model, matching: want)
+        }
+        // `SNAPSHOT_CULL=<clip>`: flag two clips reject, filter to rejects, delete the rejects through the same
+        // path the menu item takes, and put them back.
+        if let want = ProcessInfo.processInfo.environment["SNAPSHOT_CULL"] {
+            selfCheckCull(model, matching: want)
+        }
+        if ProcessInfo.processInfo.environment["SNAPSHOT_PERMANENT"] == "1" {
+            selfCheckPermanent(model)
+        }
         switch target {
         case .list, .sidebar, .proxy, .cache: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
-        case .phone:
+        case .phone, .phonegrid:
+            model.mode = target == .phonegrid ? .grid : .list
             model.discoverPhones(force: true)
             pump(until: { !model.phoneDiscovering }, timeout: 90)
             guard let phone = model.usablePhones.first else {
@@ -201,7 +233,172 @@ enum AppSnapshot {
             }
             model.selectPhone(phone.serial)
             pump(until: { !model.phoneLoading }, timeout: 60)
+            // `--preview 1` also works on the phone page: fetch a temporary copy of a clip and play it.
+            if CommandLine.arguments.contains("--preview"), let clip = model.phoneVisibleClips.first {
+                let match = ProcessInfo.processInfo.environment["SNAPSHOT_PICK"] ?? "172313"
+                let pick = model.phoneVisibleClips.first { $0.name.contains(match) } ?? clip
+                // `SNAPSHOT_WAIT=<clip>` draws the strip while its copy is still being pulled, which no
+                // other flag can reach: every other path waits for the pull to finish.
+                let waiting = ProcessInfo.processInfo.environment["SNAPSHOT_WAIT"]
+                    .flatMap { want in model.phoneVisibleClips.first { $0.name.contains(want) } }
+                model.previewPhone(waiting ?? pick)
+                if waiting == nil {
+                    pump(until: { model.phonePreviewFetching == nil }, timeout: 180)
+                    pump(until: { model.phonePreviewClip != nil }, timeout: 60)
+                    settle(model, seconds: 3)   // the frame reader needs a moment to deliver its first frame
+                } else {
+                    settle(model, seconds: 1)
+                }
+                // `SNAPSHOT_SWITCH=<clip>`: the click on another thumbnail, sent exactly as `PhoneTile`
+                // and the list rows send it — the model path is the half that can be checked offscreen.
+                if let pick = ProcessInfo.processInfo.environment["SNAPSHOT_SWITCH"],
+                   let other = model.phoneVisibleClips.first(where: { $0.name.contains(pick) }) {
+                    model.phoneClick(other)
+                    pump(until: { model.phonePreviewFetching == nil && model.phonePreviewPending == nil },
+                         timeout: 240)
+                    pump(until: { model.phonePreviewClip != nil }, timeout: 60)
+                    settle(model, seconds: 3)
+                }
+                // `SNAPSHOT_FOCUS=<clip>`: the column with a clip picked but nothing playing (no `--preview`).
+                if let want = ProcessInfo.processInfo.environment["SNAPSHOT_FOCUS"],
+                   let entry = model.phoneVisibleClips.first(where: { $0.name.contains(want) }) {
+                    model.phoneClick(entry)
+                    settle(model, seconds: 1)
+                }
+            }
+            // `SNAPSHOT_FOCUS=<clip>` also works without `--preview`: a clip picked, nothing playing.
+            if let want = ProcessInfo.processInfo.environment["SNAPSHOT_FOCUS"],
+               let entry = model.phoneVisibleClips.first(where: { $0.name.contains(want) }) {
+                model.phoneClick(entry)
+                settle(model, seconds: 1)
+            }
         }
+    }
+
+    /// Delete → check → restore → check, printing what the catalogue and the disk say at each step.
+    private static func selfCheckDelete(_ model: LibraryModel, matching name: String) {
+        guard let clip = model.allClips.first(where: { $0.path.contains(name) }) else {
+            fail("SNAPSHOT_DELETE: no clip matching \(name)")
+        }
+        let path = clip.path
+        print("delete-check before: rows=\(model.allClips.count) file=\(FileManager.default.fileExists(atPath: path))")
+        model.requestDelete([clip.id])
+        model.confirmDelete()
+        settle(model, seconds: 1)
+        print("delete-check after delete: rows=\(model.allClips.count) "
+              + "file=\(FileManager.default.fileExists(atPath: path)) trashed=\(model.lastDelete.count)")
+        model.restoreLastDelete()
+        pump(until: { model.lastDelete.isEmpty }, timeout: 30)
+        settle(model, seconds: 1)
+        print("delete-check after restore: rows=\(model.allClips.count) "
+              + "file=\(FileManager.default.fileExists(atPath: path))")
+    }
+
+    /// Rename the folder holding a clip → check every row moved → rename it back.
+    private static func selfCheckRename(_ model: LibraryModel, matching name: String) {
+        guard let clip = model.allClips.first(where: { $0.path.contains(name) }) else {
+            fail("SNAPSHOT_RENAME: no clip matching \(name)")
+        }
+        let folder = (clip.path as NSString).deletingLastPathComponent
+        let before = model.allClips.filter { $0.path.hasPrefix(folder + "/") }.count
+        print("rename-check before: rows under \(folder) = \(before)")
+        let newName = (folder as NSString).lastPathComponent + " — rename check"
+        model.renameFolder(folder, to: newName)
+        settle(model, seconds: 1)
+        let movedFolder = (folder as NSString).deletingLastPathComponent + "/" + newName
+        let stale = model.allClips.filter { $0.path.hasPrefix(folder + "/") }.count
+        let moved = model.allClips.filter { $0.path.hasPrefix(movedFolder + "/") }.count
+        print("rename-check after: stale=\(stale) moved=\(moved) onDisk="
+              + "\(FileManager.default.fileExists(atPath: movedFolder))")
+        guard let change = model.lastRename else { return }
+        model.renameFolder(change.to, to: (change.from as NSString).lastPathComponent)
+        settle(model, seconds: 1)
+        print("rename-check back: rows under \(folder) = "
+              + "\(model.allClips.filter { $0.path.hasPrefix(folder + "/") }.count)")
+    }
+
+    /// The culling loop, offscreen: flag two rejects, filter to them, delete the rejects, put them back.
+    private static func selfCheckCull(_ model: LibraryModel, matching name: String) {
+        guard let clip = model.allClips.first(where: { $0.path.contains(name) }),
+              let other = model.allClips.first(where: { $0.id != clip.id }) else {
+            fail("SNAPSHOT_CULL: need at least two clips")
+        }
+        model.setFlag(-1, on: [clip.id, other.id])
+        model.filterFlag = -1
+        model.applyFilters()
+        print("cull-check: view=\(model.viewName) filters=\(model.filterSummary ?? "none") "
+              + "showing=\(model.clips.count) rejected=\(model.rejectedInView.count)")
+        model.requestDeleteRejected()
+        guard let pending = model.pendingDelete else { fail("cull-check: no pending delete") }
+        print("cull-check sheet: \(pending.ids.count) clips, from \(pending.view ?? "?") · "
+              + "\(pending.filters ?? "no filters")")
+        model.confirmDelete()
+        settle(model, seconds: 1)
+        print("cull-check after: rows=\(model.allClips.count) showing=\(model.clips.count) "
+              + "trashed=\(model.lastDelete.count)")
+        model.restoreLastDelete()
+        settle(model, seconds: 1)
+        model.filterFlag = nil
+        model.applyFilters()
+        print("cull-check restored: rows=\(model.allClips.count) showing=\(model.clips.count)")
+    }
+
+    /// Destructive integration test: only a marked, self-contained scratch fixture is accepted.
+    private static func selfCheckPermanent(_ model: LibraryModel) {
+        let home = VaultPaths.catalogue.deletingLastPathComponent()
+        let fm = FileManager.default
+        guard home.path.contains("/.hermes/cache/scratch/"),
+              fm.fileExists(atPath: home.appendingPathComponent(".permanent-delete-fixture").path),
+              model.allClips.count >= 4,
+              model.allClips.allSatisfy({ $0.path.hasPrefix(home.path + "/media/") }) else {
+            fail("Permanent test requires a marked, self-contained scratch fixture")
+        }
+        let initial = model.allClips
+        let a = initial[0], b = initial[1], c = initial[2]
+        let hiddenPaths = initial.dropFirst().map(\.path)
+        model.search = (a.path as NSString).lastPathComponent
+        model.applyFilters()
+        model.requestDelete(initial.map(\.id), permanently: true)
+        guard model.pendingDelete?.ids == [a.id] else { fail("hidden rows entered permanent batch") }
+        model.confirmDelete()
+        model.confirmDelete(confirmation: "delete")
+        guard fm.fileExists(atPath: a.path), model.pendingDelete != nil else {
+            fail("permanent confirmation gate failed")
+        }
+        model.confirmDelete(confirmation: "DELETE")
+        guard !fm.fileExists(atPath: a.path), !model.allClips.contains(where: { $0.id == a.id }),
+              hiddenPaths.allSatisfy({ fm.fileExists(atPath: $0) }) else {
+            fail("permanent delete changed wrong disk/catalogue scope")
+        }
+        print("permanent-check: filtered 4 → 1; blank/lowercase blocked; 1 removed, hidden files intact")
+        model.search = ""; model.applyFilters()
+        let trash = home.appendingPathComponent("TestTrash")
+        try! fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        let unrelated = trash.appendingPathComponent("unrelated.bin")
+        try! Data([7]).write(to: unrelated)
+        model.lastDelete = FileOps.trash([URL(fileURLWithPath: b.path), URL(fileURLWithPath: c.path)]) { url in
+            let to = trash.appendingPathComponent(url.lastPathComponent)
+            try fm.moveItem(at: url, to: to)
+            return to
+        }
+        guard model.lastDelete.allSatisfy(\.ok) else { fail("fixture trash failed") }
+        try! model.catalog?.forget(clipId: b.id)
+        try! model.catalog?.forget(clipId: c.id)
+        model.reload()
+        // An unavailable destination fails without preventing the remaining file's deletion.
+        let missing = model.lastDelete[1].destination!
+        try! fm.removeItem(at: missing)
+        try! Data([9]).write(to: URL(fileURLWithPath: b.path))
+        model.requestPurgeLastDelete()
+        guard model.pendingDelete?.urls.count == 2 else { fail("purge batch wrong") }
+        model.confirmDelete()
+        guard fm.fileExists(atPath: model.lastDelete[0].destination!.path) else { fail("purge gate failed") }
+        model.confirmDelete(confirmation: "DELETE")
+        guard model.lastDelete.count == 1, model.lastDelete[0].destination == missing,
+              fm.fileExists(atPath: unrelated.path), fm.fileExists(atPath: b.path),
+              !fm.fileExists(atPath: trash.appendingPathComponent((b.path as NSString).lastPathComponent).path),
+              model.allClips.count == initial.count - 3 else { fail("purge/failure isolation failed") }
+        print("permanent-check: purge removed 1; 1 failure retained; unrelated Trash and replacement original intact")
     }
 
     /// The dock's job pills, drawn without running the jobs (screen 1's Refresh 18/27 and Posters 1/1, and

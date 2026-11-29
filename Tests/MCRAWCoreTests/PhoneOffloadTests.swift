@@ -320,4 +320,20 @@ final class PhoneOffloadTests: XCTestCase {
         XCTAssertEqual(A.shQuote("/sdcard/it's a clip.mcraw"), "'/sdcard/it'\\''s a clip.mcraw'")
         XCTAssertEqual(A.shQuote("plain"), "'plain'")
     }
+
+    /// The thumbnail sits beside the preview copy, in the same `<serial>/<size>/<name>` shape, with the
+    /// name kept exactly as the phone wrote it and `.jpg` appended.
+    func testThumbCacheMirrorsThePreviewCache() {
+        let remote = "/sdcard/DCIM/MotionCam/261129_172301_VIDEO_117mm_LogC3_ARRI-WG3.mov"
+        let thumb = A.thumbURL(remote: remote, size: 440_872_500, serial: "R5CY:1")
+        XCTAssertEqual(thumb.lastPathComponent, "261129_172301_VIDEO_117mm_LogC3_ARRI-WG3.mov.jpg")
+        XCTAssertEqual(thumb.deletingLastPathComponent().lastPathComponent, "440872500")
+        XCTAssertEqual(thumb.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent, "R5CY-1")
+        XCTAssertEqual(thumb.deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().lastPathComponent, "thumb-cache")
+        // A size that changed on the phone must not answer for the old file, and nothing renders a thumb
+        // for a clip that was never previewed.
+        XCTAssertNotEqual(thumb, A.thumbURL(remote: remote, size: 1, serial: "R5CY:1"))
+        XCTAssertNil(A.cachedThumb(remote: "/sdcard/nowhere/never-previewed.mcraw", size: 7, serial: "NOPE"))
+    }
 }

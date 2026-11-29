@@ -585,6 +585,22 @@ struct PhoneOffloadTable: View {
                 Spacer(minLength: 0)
                 if isNew { tag("New", ink: Theme.Accent.text, wash: Theme.Accent.wash).help("New since the last receipt") }
                 if local != nil { tag("On disk", ink: Theme.Status.ok, wash: Theme.Status.okWash).help("Already in the library") }
+                // The only way to look at a phone clip before committing it. It has to be visible: a
+                // double-click nobody is told about is not an option, it is a secret.
+                Button { model.previewPhone(e) } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: model.phonePreviewFetching == e.name ? "hourglass" : "play.rectangle")
+                        Text(model.phonePreviewFetching == e.name ? "Fetching" : "Preview")
+                    }
+                    .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightMedium))
+                    .foregroundStyle(Theme.Accent.text)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.Accent.wash))
+                    .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .help("Preview this clip — it fetches a temporary copy; the phone keeps the original")
             }
             .padding(.horizontal, BrowserMetrics.cellPad)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -605,6 +621,11 @@ struct PhoneOffloadTable: View {
         .contentShape(Rectangle())
         .onTapGesture { model.phoneClick(e, command: NSEvent.modifierFlags.contains(.command),
                                          shift: NSEvent.modifierFlags.contains(.shift)) }
+    
+        // A clip on the phone cannot be played in place, so a double-click fetches a temporary copy and
+        // plays that. It reads as a preview because it is one: nothing is filed and nothing is deleted.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewPhone(e) })
+        .help("Double-click to preview this clip")
     }
 
     private func cell(_ text: String, _ width: CGFloat, trailing: Bool = false) -> some View {
@@ -683,6 +704,10 @@ struct PhoneOffloadColumn: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(spacing: InspectorMetrics.gap) {
+                // The clip first, the batch under it: the same order as the library's inspector, because
+                // it is the same question — what is this, and what am I about to do with it.
+                PhonePreviewCard(model: model)
+                PhoneClipCard(model: model)
                 ModeCard(model: model)
                 DestinationCard(model: model)
                 OptionsCard(model: model)
@@ -862,8 +887,15 @@ private struct DestinationCard: View {
     private func tree(dest: URL, plan: DestinationPlan, batch: TransferBatch?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             treeRow(glyph: dest.path.hasPrefix("/Volumes/") ? "externaldrive" : "folder", text: dest.lastPathComponent + "/")
-            if let previous = plan.previous {
-                treeRow(glyph: "folder", text: previous + "/", indent: PhoneMetrics.treeIn)
+            if let day = dayNamedRoot(plan) {
+                nestingCaution(day: day, dest: dest, plan: plan)
+            }
+            // The day already there is context for the days being added, not a target: it used to be
+            // drawn as a bare folder row above them, so an empty selection read "Target: 20261127" for a
+            // folder of 29 November clips. Only shown when there are days to compare it with, and said
+            // out loud when it is.
+            if !plan.folders.isEmpty, let previous = plan.previous {
+                treeRow(glyph: "folder", text: previous + "/", indent: PhoneMetrics.treeIn, note: "last day there")
             }
             ForEach(plan.folders.prefix(3), id: \.name) { f in
                 hotRow(f, filed: batch?.filed(in: f.name))
@@ -897,16 +929,51 @@ private struct DestinationCard: View {
         .fieldWell(radius: PhoneMetrics.treeRadius)
     }
 
-    private func treeRow(glyph: String, text: String, indent: CGFloat = 0) -> some View {
+    private func treeRow(glyph: String, text: String, indent: CGFloat = 0, note: String? = nil) -> some View {
         HStack(spacing: Theme.Space.xs) {
             Image(systemName: glyph).font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph)).foregroundStyle(Theme.Accent.text)
             Text(text)
+            if let note {
+                Text(note)
+                    .font(Theme.Typography.system(Theme.Typography.micro))
+                    .foregroundStyle(Theme.Text.tertiary)
+            }
         }
         .padding(.leading, indent)
         .frame(height: PhoneMetrics.treeRow)
     }
 
-    /// `.ftree .hot`: a day this batch files into, on `--wash` across the tree's width.
+    /// A destination whose own name is a day folder, while there are days to file: the panel then reads
+    /// as a target of that day ("20261127") for clips shot on another, and the day rule quietly buries
+    /// them a level deeper — `20261127/20261129/`. Named, with the one click that undoes it.
+    private func dayNamedRoot(_ plan: DestinationPlan) -> String? {
+        let name = model.offloadDestinationURL.lastPathComponent
+        guard !plan.folders.isEmpty, name.count == 8, name.allSatisfy(\.isNumber) else { return nil }
+        return name
+    }
+
+    private func nestingCaution(day: String, dest: URL, plan: DestinationPlan) -> some View {
+        let parent = dest.deletingLastPathComponent()
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: Theme.Space.xs) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph))
+                    .foregroundStyle(Theme.Status.warning)
+                Text("Day inside a day — \(day)/\(plan.folders[0].name)/")
+                    .foregroundStyle(Theme.Status.warning)
+                    .lineLimit(1)
+            }
+            Button("Use \(parent.lastPathComponent) instead") { model.offloadDestination = parent.path }
+                .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+                .foregroundStyle(Theme.Accent.text)
+                .buttonStyle(.plain)
+                .help("Set the destination to \(parent.path), so the day folders sit where they belong")
+        }
+        .padding(.leading, PhoneMetrics.treeIn)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func hotRow(_ f: DestinationPlan.Folder, filed: Int?) -> some View {
         let state = f.exists ? (filed.map { "\($0) of \(f.count) filed" } ?? "adds \(f.count)")
                              : "new · " + (filed.map { "\($0) of \(f.count) filed" } ?? "\(f.count) to file")
@@ -1153,4 +1220,293 @@ private struct BatchCard: View {
 
 private extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
+
+
+// MARK: - The clip, in the column
+
+/// The phone clip under the hand, in the column where the library keeps the same thing: its picture at the
+/// same height, its name and numbers under it, the same transport row, then what the phone reports about it.
+///
+/// There is no separate preview strip any more. A preview is not another screen — it is this card playing,
+/// which is why it used to feel invented: the app already had a place for "the clip I am looking at".
+private struct PhonePreviewCard: View {
+    @ObservedObject var model: LibraryModel
+    @StateObject private var player = MovieFrameStrip()
+
+    private var playing: Clip? { model.phonePreviewClip }
+    private var pending: AndroidOffload.RemoteEntry? { model.phonePreviewPending }
+    private var focus: AndroidOffload.RemoteEntry? { model.phoneFocusEntry }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(title: "Preview") { note }
+            viewport
+            identity.padding(.top, Theme.Space.xxs)
+            transport.padding(.top, InspectorMetrics.stripTop)
+        }
+        .inspectorCard()
+        // One player for the card, reopened when the clip it is about changes — the whole reason a switched
+        // preview used to keep playing the old file.
+        .onChange(of: playing?.path, initial: true) { _, _ in
+            guard let clip = playing else { player.stop(); return }
+            player.open(path: clip.path, width: clip.width, height: clip.height,
+                        rotation: model.phonePreviewRotation, fps: clip.fps ?? 24,
+                        duration: clip.durationS ?? 0, look: model.phonePreviewLook)
+        }
+        // LOG / REC709 is a reload, not a filter on the decoded image: the transform is baked by ffmpeg.
+        .onChange(of: model.showLog) { _, _ in
+            guard let clip = playing else { return }
+            player.open(path: clip.path, width: clip.width, height: clip.height,
+                        rotation: model.phonePreviewRotation, fps: clip.fps ?? 24,
+                        duration: clip.durationS ?? 0, look: model.phonePreviewLook)
+        }
+        .onDisappear { player.stop() }
+    }
+
+    /// `.ich` trailing: what the card is showing, in the same small voice the other cards use.
+    private var note: some View {
+        Text(pending != nil ? "fetching" : (playing != nil ? "temporary copy · phone untouched" : "on the phone"))
+            .font(Theme.Typography.system(Theme.Typography.micro))
+            .foregroundStyle(pending != nil ? Theme.Accent.text : Theme.Text.tertiary)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder private var viewport: some View {
+        ZStack {
+            Color.black
+            if playing != nil {
+                if let image = player.frame {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                } else if let failure = player.failure {
+                    Text(failure)
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Status.error)
+                        .padding(10)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            } else if let entry = focus {
+                PhoneThumb(entry: entry, model: model, large: true)
+            } else {
+                Image(systemName: "iphone")
+                    .font(.system(size: 20, weight: .light))
+                    .foregroundStyle(Theme.Surface.artMeta)
+            }
+            if let pending { waiting(pending) }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: InspectorMetrics.playerHeight)
+        .clipped()
+    }
+
+    /// The copy is still coming: whose clip, from where, and a way out.
+    private func waiting(_ entry: AndroidOffload.RemoteEntry) -> some View {
+        ZStack {
+            Color.black.opacity(0.88)
+            VStack(spacing: Theme.Space.s) {
+                ProgressView().controlSize(.small)
+                Text(entry.name)
+                    .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1).truncationMode(.middle)
+                Text("\(model.bytes(entry.size)) over adb — playing starts when the copy lands")
+                    .font(Theme.Typography.system(Theme.Typography.micro))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 18)
+        }
+    }
+
+    private var identity: some View {
+        let name = playing.map { ($0.path as NSString).lastPathComponent } ?? focus?.name
+        let meta: String = {
+            if let clip = playing {
+                return "\(InspectorFormat.duration(clip)) · \(clip.numFrames) frames · \(model.bytes(clip.fileSize))"
+            }
+            if let entry = focus {
+                return "\(model.bytes(entry.size)) · \(LibraryModel.dateFmt.string(from: entry.date))"
+            }
+            return ""
+        }()
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(name ?? "No clip selected")
+                .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
+                .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
+                .foregroundStyle(name == nil ? Theme.Text.tertiary : Theme.Text.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            if !meta.isEmpty {
+                Text(meta)
+                    .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
+                    .foregroundStyle(Theme.Text.secondary)
+                    .padding(.top, 2)
+            }
+            if player.finished {
+                Text("End of clip")
+                    .font(Theme.Typography.system(Theme.Typography.micro))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .padding(.top, 2)
+            }
+        }
+    }
+
+    /// `.strip`: play, stop, and the way out — the library's buttons, so the two columns agree.
+    private var transport: some View {
+        HStack(spacing: InspectorMetrics.stripGap) {
+            if pending != nil {
+                InspectorButton(title: "Cancel", glyph: "xmark",
+                                help: "Stop waiting for the copy (Esc)") { model.closePhonePreview() }
+            } else if playing != nil {
+                InspectorButton(title: player.playing ? "Pause" : (player.finished ? "Replay" : "Play"),
+                                glyph: player.playing ? "pause.fill" : (player.finished ? "arrow.clockwise" : "play.fill"),
+                                help: player.playing ? "Pause the preview — the frame stays"
+                                                     : "Play this clip from the start") {
+                    player.toggle()
+                }
+                InspectorButton(title: "Close", glyph: "xmark",
+                                help: "Close the preview (Esc). The phone was never touched.") {
+                    model.closePhonePreview()
+                }
+                if playing?.kind == .movie {
+                    InspectorButton(title: model.showLog ? "LOG" : "REC709", glyph: "circle.lefthalf.filled",
+                                    help: model.showLog
+                                        ? "LOG: the flat image, as recorded. Press to develop it."
+                                        : "REC709: \(model.colourLookName), the same transform the CST uses. "
+                                          + "Press for the flat image.") {
+                        model.showLog.toggle()
+                    }
+                    .frame(width: 86)
+                }
+            } else {
+                InspectorButton(title: "Play", glyph: "play.fill", dim: focus == nil,
+                                help: focus == nil ? "Pick a clip first"
+                                                   : "Fetch a temporary copy and play it here (⌘Y)") {
+                    if let entry = focus { model.previewPhone(entry) }
+                }
+                .disabled(focus == nil)
+                InspectorButton(glyph: "stop.fill", dim: true, help: "Nothing is playing") {}
+                    .frame(width: InspectorMetrics.squareButton)
+                    .disabled(true)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// `.ledger`: what the phone says about the focused clip. From the phone's own listing, and from the clip
+/// itself once its copy has been indexed — the two are labelled apart, because they are not equally sure.
+private struct PhoneClipCard: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let entry = model.phoneFocusEntry
+        let clip = model.phonePreviewClip
+        let local = entry.flatMap { model.localClip(for: $0) }
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(title: "Clip") { chips(entry: entry, local: local) }
+            if let entry {
+                VStack(alignment: .leading, spacing: 0) {
+                    row("Shot", LibraryModel.phoneShotTime(entry.name) ?? LibraryModel.dateFmt.string(from: entry.date))
+                    row("Lens", LibraryModel.phoneLens(entry.name) ?? "—")
+                    row("Size", model.bytes(entry.size))
+                    row("Picture", picture(local: local, clip: clip))
+                    row("Duration", duration(local: local, clip: clip))
+                    row("Format", format(local: local, clip: clip))
+                    row("Colour", colour(local: local, clip: clip))
+                    row("On the phone", entry.path)
+                }
+                .padding(.top, InspectorMetrics.metaTop)
+            } else {
+                Text("Click a clip to see what the phone says about it.")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, InspectorMetrics.metaTop)
+            }
+        }
+        .inspectorCard()
+    }
+
+    private func chips(entry: AndroidOffload.RemoteEntry?, local: Clip?) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            if entry == nil {
+                Text("—").foregroundStyle(Theme.Text.tertiary)
+            } else if local != nil {
+                Text("On disk").foregroundStyle(Theme.Status.ok)
+            } else {
+                Text("On the phone").foregroundStyle(Theme.Text.tertiary)
+            }
+        }
+        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+        .lineLimit(1)
+    }
+
+    private func picture(local: Clip?, clip: Clip?) -> String {
+        guard let c = [local, clip].compactMap({ $0 }).first(where: { $0.width > 0 }) else { return "—" }
+        // The display matrix is only known once a copy has been read, so the size is labelled: stored until
+        // then, turned after — the same distinction that made a squashed player possible.
+        guard model.phonePreviewClip != nil else { return "\(c.width) × \(c.height) stored" }
+        let turned = model.phonePreviewRotation % 180 != 0
+        let w = turned ? c.height : c.width, h = turned ? c.width : c.height
+        return "\(w) × \(h)" + (turned ? " · turned" : "")
+    }
+
+    private func duration(local: Clip?, clip: Clip?) -> String {
+        guard let c = [local, clip].compactMap({ $0 }).first else { return "—" }
+        let fps = c.fps.map { String(format: " · %.2f fps", $0) } ?? ""
+        return "\(InspectorFormat.duration(c)) · \(c.numFrames) frames\(fps)"
+    }
+
+    private func format(local: Clip?, clip: Clip?) -> String {
+        guard let c = local ?? clip else { return "not read yet — Play reads it" }
+        let kind = c.kind == .movie ? "DirectLog movie" : "MCRAW container"
+        guard let codec = c.codec else { return kind }
+        return "\(Self.codecName(codec)) · \(kind)"
+    }
+
+    /// The container's fourcc reads as `cfhd`; the card says what people call it.
+    private static func codecName(_ codec: String) -> String {
+        switch codec.lowercased() {
+        case "cfhd": return "CineForm"
+        case "apv", "apv1": return "APV"
+        case "apcn", "apch", "apcs", "apco", "ap4h", "ap4x": return "ProRes"
+        case "hvc1", "hev1", "hevc": return "HEVC"
+        case "avc1", "h264": return "H.264"
+        default: return codec.uppercased()
+        }
+    }
+
+    /// `colourBadge` needs both a space and a transfer; the container tags often name only one, and the one
+    /// that matters for a phone recording is the transfer (the platform metadata is the only trustworthy
+    /// source — an ARRI Log C3 file measures as `bt709`/`unknown` in the stream).
+    private func colour(local: Clip?, clip: Clip?) -> String {
+        guard let c = local ?? clip else { return "—" }
+        // The transfer is what a phone recording is about ("ARRI Log C3"); the gamut rides along in the
+        // container tags and is often wrong or absent. Name the transfer first.
+        if let transfer = c.transfer { return transfer }
+        if let badge = c.colourBadge { return badge }
+        return c.colorSpace ?? "—"
+    }
+
+    /// `.ledger div{grid-template-columns:96px 1fr}`
+    private func row(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+            Text(key)
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: InspectorMetrics.ledgerKey, alignment: .leading)
+            Text(value)
+                .foregroundStyle(Theme.Text.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
+        .font(Theme.Typography.system(Theme.Typography.caption))
+        .frame(height: InspectorMetrics.ledgerRow)
+    }
 }

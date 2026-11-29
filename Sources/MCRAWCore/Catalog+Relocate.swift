@@ -130,6 +130,15 @@ extension Catalog {
         }
     }
 
+    /// Drop a row entirely: its clip is gone from disk (to the Trash, in this app). The poster goes with it —
+    /// a restore re-indexes the file and renders a new one — so a deleted clip cannot leave a tile behind.
+    /// The file itself is never touched here: moving it is `FileOps`' job, and it is reversible.
+    public func forget(clipId: Int64) throws {
+        try deleteRow(clipId)
+        let poster = VaultPaths.posterURL(clipId)
+        try? FileManager.default.removeItem(at: poster)
+    }
+
     /// Foreign keys are not enforced on this connection, so dependants are removed by hand.
     private func deleteRow(_ id: Int64) throws {
         for sql in ["DELETE FROM frames WHERE clip_id = ?", "DELETE FROM clip_tags WHERE clip_id = ?",

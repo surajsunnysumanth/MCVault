@@ -1,0 +1,55 @@
+{
+  "_comment": "Best default per (device, frame_orientation) group, chosen for the highest hit rate on the samples a human has checked. This is a DEFAULT, not a truth: some clips are shot with the phone held the other way round, so strays are expected and are fixed per clip in the app (Rotate button) or with `mcindex rotate <id> <deg>`, which writes clips.rotation_override and wins over everything here.",
+  "_confirmed": {
+    "sm-s938b + frame_orientation 0": "90 CW - clips 15, 353 verified correct",
+    "motorola edge 50 pro + frame_orientation 0": "0 - clips 1-4 verified correct",
+    "iPhone11,2": "0 - clips 57-60 verified correct",
+    "cph2573 + frame_orientation 0": "90 CW - clip 353 verified correct",
+    "unknown": "0 - clip 454 verified correct",
+    "pixel 4a": "0 - 180 was reported upside down, so 0"
+  },
+  "_unconfirmed": {
+    "sm-s938b + frame_orientation 2": "270 - buffer is landscape, rendered 90 was wrong, so mirror of the fo=0 case",
+    "motorola + frame_orientation 2": "0 - no sample checked; correct with the Rotate button if wrong"
+  },
+  "rules": [
+    {
+      "match": "sm-s938b",
+      "frame_orientation": 0,
+      "rotation": 90
+    },
+    {
+      "match": "sm-s938b",
+      "frame_orientation": 2,
+      "rotation": 270
+    },
+    {
+      "match": "sm-s938b",
+      "rotation": 90
+    },
+    {
+      "match": "iphone11,2",
+      "rotation": 0
+    },
+    {
+      "match": "pixel 4a",
+      "rotation": 0
+    },
+    {
+      "match": "cph2573",
+      "rotation": 90
+    },
+    {
+      "match": "motorola",
+      "rotation": 0
+    },
+    {
+      "match": "unknown",
+      "rotation": 0
+    },
+    {
+      "match": "",
+      "rotation": 90
+    }
+  ]
+}

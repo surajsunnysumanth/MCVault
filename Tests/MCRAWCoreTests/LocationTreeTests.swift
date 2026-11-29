@@ -6,27 +6,27 @@ import XCTest
 final class LocationTreeTests: XCTestCase {
 
     private let paths = [
-        "/Volumes/ARCHIVE/20260628 - Shoot/260627_224853_VIDEO_23mm.mcraw",
-        "/Volumes/ARCHIVE/20260628 - Shoot/nested/260627_224916_VIDEO_23mm.mcraw",
-        "/Volumes/ARCHIVE/20260628 - Shoot/nested/deeper/260627_225717_VIDEO_23mm.mcraw",
-        "/Volumes/ARCHIVE/Other/260701_101010_VIDEO_23mm.mcraw",
+        "/Volumes/RAAJ/20260628 - Biere Library/260627_224853_VIDEO_23mm.mcraw",
+        "/Volumes/RAAJ/20260628 - Biere Library/nested/260627_224916_VIDEO_23mm.mcraw",
+        "/Volumes/RAAJ/20260628 - Biere Library/nested/deeper/260627_225717_VIDEO_23mm.mcraw",
+        "/Volumes/RAAJ/Other/260701_101010_VIDEO_23mm.mcraw",
     ]
 
     func testIntermediateDirectoriesExistEvenWithoutClips() throws {
-        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "ARCHIVE", count: paths.count))
+        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "RAAJ", count: paths.count))
 
-        XCTAssertNotNil(tree.index["/Volumes/ARCHIVE"])
-        XCTAssertNotNil(tree.index["/Volumes/ARCHIVE/20260628 - Shoot"],
+        XCTAssertNotNil(tree.index["/Volumes/RAAJ"])
+        XCTAssertNotNil(tree.index["/Volumes/RAAJ/20260628 - Biere Library"],
                         "a folder holding only subfolders must still appear")
-        XCTAssertNotNil(tree.index["/Volumes/ARCHIVE/20260628 - Shoot/nested/deeper"])
-        XCTAssertEqual(tree.roots, ["/Volumes/ARCHIVE"])
+        XCTAssertNotNil(tree.index["/Volumes/RAAJ/20260628 - Biere Library/nested/deeper"])
+        XCTAssertEqual(tree.roots, ["/Volumes/RAAJ"])
     }
 
     func testSubtotalsRollUpAndDirectCountsStayLocal() throws {
-        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "ARCHIVE", count: paths.count))
-        let library = try XCTUnwrap(tree.index["/Volumes/ARCHIVE/20260628 - Shoot"])
-        let nested = try XCTUnwrap(tree.index["/Volumes/ARCHIVE/20260628 - Shoot/nested"])
-        let deeper = try XCTUnwrap(tree.index["/Volumes/ARCHIVE/20260628 - Shoot/nested/deeper"])
+        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "RAAJ", count: paths.count))
+        let library = try XCTUnwrap(tree.index["/Volumes/RAAJ/20260628 - Biere Library"])
+        let nested = try XCTUnwrap(tree.index["/Volumes/RAAJ/20260628 - Biere Library/nested"])
+        let deeper = try XCTUnwrap(tree.index["/Volumes/RAAJ/20260628 - Biere Library/nested/deeper"])
 
         XCTAssertEqual(library.direct, 1)
         XCTAssertEqual(library.subtotal, 3, "subtotal must include everything below, not just direct")
@@ -37,20 +37,20 @@ final class LocationTreeTests: XCTestCase {
     }
 
     func testDepthIsRelativeToVolumeRoot() throws {
-        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "ARCHIVE", count: paths.count))
-        XCTAssertEqual(tree.index["/Volumes/ARCHIVE"]?.depth, 0)
-        XCTAssertEqual(tree.index["/Volumes/ARCHIVE/Other"]?.depth, 1)
-        XCTAssertEqual(tree.index["/Volumes/ARCHIVE/20260628 - Shoot/nested/deeper"]?.depth, 3)
+        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "RAAJ", count: paths.count))
+        XCTAssertEqual(tree.index["/Volumes/RAAJ"]?.depth, 0)
+        XCTAssertEqual(tree.index["/Volumes/RAAJ/Other"]?.depth, 1)
+        XCTAssertEqual(tree.index["/Volumes/RAAJ/20260628 - Biere Library/nested/deeper"]?.depth, 3)
     }
 
     func testCollapsedSubtreesAreOmittedFromVisibleList() throws {
-        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "ARCHIVE", count: paths.count))
+        let tree = LocationTree.build(paths: paths, volumes: Array(repeating: "RAAJ", count: paths.count))
 
         let collapsed = LocationTree.visible(roots: tree.roots, index: tree.index, expanded: [])
-        XCTAssertEqual(collapsed.map(\.name), ["ARCHIVE"])
+        XCTAssertEqual(collapsed.map(\.name), ["RAAJ"])
 
-        let firstLevel = LocationTree.visible(roots: tree.roots, index: tree.index, expanded: ["/Volumes/ARCHIVE"])
-        XCTAssertEqual(firstLevel.map(\.name), ["ARCHIVE", "20260628 - Shoot", "Other"])
+        let firstLevel = LocationTree.visible(roots: tree.roots, index: tree.index, expanded: ["/Volumes/RAAJ"])
+        XCTAssertEqual(firstLevel.map(\.name), ["RAAJ", "20260628 - Biere Library", "Other"])
 
         let all = LocationTree.visible(
             roots: tree.roots, index: tree.index,

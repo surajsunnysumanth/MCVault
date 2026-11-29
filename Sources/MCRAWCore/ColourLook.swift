@@ -138,6 +138,37 @@ public enum ColourLUT {
         return file
     }
 
+    /// DirectLog cubes, one per camera profile. The version is part of the name because `directLogURL`
+    /// trusts an existing file: a change to the maths must not keep playing the old transform.
+    static let directLogVersion = "v1"
+
+    public static func directLogURL(_ profile: DirectLogCST.Profile) -> URL? {
+        let file = directory()
+            .appendingPathComponent("directlog-\(profile.rawValue)-\(directLogVersion).cube")
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        try? FileManager.default.createDirectory(at: directory(), withIntermediateDirectories: true)
+        guard (try? directLogCube(profile).write(to: file, atomically: true, encoding: .utf8)) != nil else {
+            return nil
+        }
+        return file
+    }
+
+    /// LUT body for a DirectLog profile, exposed so the transform can be tested without a file on disk.
+    public static func directLogCube(_ profile: DirectLogCST.Profile) -> String {
+        var text = "TITLE \"mcvault: \(profile.displayName)\"\n"
+        text += "LUT_3D_SIZE \(size)\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n"
+        let n = Double(size - 1)
+        for b in 0 ..< size {
+            for g in 0 ..< size {
+                for r in 0 ..< size {
+                    let out = DirectLogCST.develop([Double(r) / n, Double(g) / n, Double(b) / n], profile: profile)
+                    text += String(format: "%.6f %.6f %.6f\n", out[0], out[1], out[2])
+                }
+            }
+        }
+        return text
+    }
+
     /// The cube the playback chain applies, generated once and cached.
     ///
     /// `recovery` > 0 (quantised to `HighlightRecovery.step`) selects a variant with the shoulder baked in,
