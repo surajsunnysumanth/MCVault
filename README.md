@@ -111,6 +111,8 @@ helped, what confused you, and what you reached for and could not find. Please o
 
 Licence: MIT. See [LICENSE](LICENSE).
 
-Credits: MotionCam is a separate app made by its own developers; MCVault is an independent tool for
-organising the footage it records. RAW playback and proxies use the free
-[`mcraw4vulkan`](https://github.com/mirsadm/mcraw4vulkan) engine.
+Credits: MCVault is an independent tool, not affiliated with MotionCam or with the decoder it uses.
+MotionCam is a separate app made by its own developers. RAW playback and proxies use
+[**mcraw4vulkan**](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh**, a separate program
+(GPL-3.0) that MCVault invokes — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full,
+specific attribution.
