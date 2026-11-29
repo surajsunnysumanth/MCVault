@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 29 November 2026
 
 - DirectLog clips can be shown developed: ARRI Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to
   Rec.709, toggled in the player and the inspector. A straight technical conversion — no tone mapping and no

@@ -75,7 +75,8 @@ Resolve as they are.
 ## Getting started
 
 Download the latest [release](../../releases/latest), open the `.dmg`, and drag **MCVault** into your
-Applications folder. It runs on any Apple-silicon Mac with macOS 14 or newer.
+Applications folder — replacing an older copy is all an update needs. It runs on any Apple-silicon Mac with
+macOS 14 or newer.
 
 The first time you open it, macOS will say it cannot check the app for malicious software — MCVault is
 signed locally but not notarised, which needs a paid Apple developer account. Open it once via
