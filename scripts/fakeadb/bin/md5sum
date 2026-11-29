@@ -1,0 +1,9 @@
+#!/bin/bash
+# toybox md5sum: "<hash>  <path>". FAKE_ADB_CORRUPT_MD5 makes the phone side lie for matching paths.
+for f in "$@"; do
+  h=$(/sbin/md5 -q "$f") || exit 1
+  if [ -n "${FAKE_ADB_CORRUPT_MD5:-}" ] && [[ "$f" == *"$FAKE_ADB_CORRUPT_MD5"* ]]; then
+    h=0123456789abcdef0123456789abcdef
+  fi
+  echo "$h  $f"
+done

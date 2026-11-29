@@ -1,0 +1,1156 @@
+import AppKit
+import MCRAWCore
+import SwiftUI
+
+// MARK: - The phone screen
+//
+// Drawn from `design/mockup.html` screen 5 (`.crumb`, `.pth`, `.ptr`, `.cb`, `.st`, `.modes`, `.mode`,
+// `.ftree`, `.rules`, `.optrow`, `.pbar`, `.stopb`, `.linkb`) in `Theme` tokens. The browser card is the
+// phone's folder as a table with a "This batch" column; the inspector's column becomes the batch: Mode,
+// Destination, the two switches, and the batch in flight with its receipt. Where the CSS writes a literal
+// rather than a token, the literal is in `PhoneMetrics`.
+//
+// Nothing here decides anything: Copy and Offload, the space check, the confirmation sheet, verification
+// and the receipt are the model's (PhoneBrowser.swift) and `AndroidOffload`'s, as before.
+
+/// The mockup's phone-screen literals.
+enum PhoneMetrics {
+    /// `.pth,.ptr{grid-template-columns:34px 318px 86px 78px 78px 70px 96px 1fr}`. Name takes what is
+    /// left (328 pt at 1600) and This batch is fixed, so the pills keep their place as the card resizes.
+    static let check: CGFloat = 34
+    static let shot: CGFloat = 86
+    static let lens: CGFloat = 78
+    static let duration: CGFloat = 78
+    static let fps: CGFloat = 70
+    static let size: CGFloat = 96
+    static let batch: CGFloat = 190
+    /// `.pth{height:28px}`; rows are `--phoneRow`.
+    static let head: CGFloat = 28
+    /// `.pth` Name `padding-left:28px`: the glyph and its gap.
+    static let nameLead: CGFloat = 28
+    /// `.ptr .nm{gap:7px}`, `.nm .i{13px}`; This batch `padding-left:16px`
+    static let nameGap: CGFloat = 7
+    static let nameGlyph: CGFloat = 13
+    static let batchLead: CGFloat = 16
+    /// `.cb{15px;border-radius:4px;inset 1.5px}`, `.cb .i{11px}`
+    static let box: CGFloat = 15
+    static let boxRadius: CGFloat = 4
+    static let boxRing: CGFloat = 1.5
+    static let boxGlyph: CGFloat = 11
+    /// `.st{line-height:18px;padding:0 8px;gap:5px}`, `.st .i{11px}`, the spinner inside 10 / 1.5
+    static let pill: CGFloat = 18
+    static let pillPad: CGFloat = 8
+    static let pillGap: CGFloat = 5
+    static let pillGlyph: CGFloat = 11
+    static let pillSpin: CGFloat = 10
+    static let pillSpinLine: CGFloat = 1.5
+    /// `.modes{gap:8px}`, `.mode{height:60px;border-radius:12px;padding:9px 11px}`, `.on{border:1.5px}`
+    static let modeGap: CGFloat = 8
+    static let modeHeight: CGFloat = 60
+    static let modeRadius: CGFloat = 12
+    static let modePadV: CGFloat = 9
+    static let modePadH: CGFloat = 11
+    static let modeRing: CGFloat = 1.5
+    static let modeGlyph: CGFloat = 14
+    static let modeSubTop: CGFloat = 3
+    /// `.tagd` notched into the tile's top edge (the mockup's corner tag overprinted "Offload").
+    static let tagRight: CGFloat = 10
+    static let tagHeight: CGFloat = 12
+    static let tagPad: CGFloat = 4
+    static let tagTracking: CGFloat = 0.06
+    /// The explanation under the tiles: `margin-top:9px;line-height:15px`
+    static let noteTop: CGFloat = 9
+    static let noteLine: CGFloat = 15
+    /// `.ftree{border-radius:12px;padding:8px 10px}`, rows 20, `.i{12px}`, `.in{16px}`, `.in2{34px}`,
+    /// `.hot.in{26px}`
+    static let treeRadius: CGFloat = 12
+    static let treePadV: CGFloat = 8
+    static let treePadH: CGFloat = 10
+    static let treeRow: CGFloat = 20
+    static let treeGlyph: CGFloat = 12
+    static let treeIn: CGFloat = 16
+    static let treeIn2: CGFloat = 34
+    static let treeTop: CGFloat = 10
+    /// `.rules{margin-top:10px;gap:6px}`, `.rules .i{11px}`, the continuation `padding-left:17px`
+    static let rulesTop: CGFloat = 10
+    static let rulesGap: CGFloat = 6
+    static let rulesGlyph: CGFloat = 11
+    static let rulesIndent: CGFloat = 17
+    /// The destination `.field{height:32px}` with a 20 pt plate
+    static let destHeight: CGFloat = 32
+    static let destPlate: CGFloat = 20
+    /// `.badge{border-radius:5px;padding:0 5px;line-height:15px}`
+    static let badgeRadius: CGFloat = 5
+    static let badgePad: CGFloat = 5
+    static let badgeLine: CGFloat = 15
+    /// The switches card: `padding-top:10px;padding-bottom:10px`, `.optrow{height:30px;gap:9px}`,
+    /// `.i{15px}`, `small{line-height:13px}`, second row `margin-top:6px`
+    static let optPadV: CGFloat = 10
+    static let optRow: CGFloat = 30
+    static let optGap: CGFloat = 9
+    static let optGlyph: CGFloat = 15
+    static let optSmall: CGFloat = 13
+    static let optSecond: CGFloat = 6
+    /// `.pbar{height:6px;border-radius:3px}`, `margin-top:8px`, the file line `margin-top:7px`
+    static let bar: CGFloat = 6
+    static let barTop: CGFloat = 8
+    static let fileTop: CGFloat = 7
+    /// `.hr{margin:12px 0}`
+    static let ruleGap: CGFloat = 12
+    /// `.stopb{height:22px;padding:0 8px;gap:4px}`, `.i{10px}`
+    static let stop: CGFloat = 22
+    static let stopPad: CGFloat = 8
+    static let stopGap: CGFloat = 4
+    static let stopGlyph: CGFloat = 10
+    /// `.linkb{gap:4px}`, `margin-top:8px`
+    static let linkGap: CGFloat = 4
+    static let linkTop: CGFloat = 8
+}
+
+// MARK: - Small shared pieces
+
+/// `.st`: a row's state in the batch.
+struct BatchPill: View {
+    enum Tone { case ok, live, queued, none, error }
+    let text: String
+    let tone: Tone
+    var glyph: String?
+    var spinning = false
+
+    var body: some View {
+        let shape = Capsule()
+        HStack(spacing: PhoneMetrics.pillGap) {
+            if spinning {
+                Spinner(size: PhoneMetrics.pillSpin, line: PhoneMetrics.pillSpinLine)
+            } else if let glyph {
+                Image(systemName: glyph).font(BrowserMetrics.symbol(PhoneMetrics.pillGlyph, weight: .semibold))
+            }
+            Text(text).lineLimit(1)
+        }
+        .font(Theme.Typography.system(Theme.Typography.caption,
+                                      weight: tone == .none ? Theme.Typography.weightRegular
+                                                            : Theme.Typography.weightSemibold))
+        .foregroundStyle(ink)
+        .padding(.horizontal, tone == .none ? 0 : PhoneMetrics.pillPad)
+        .frame(height: PhoneMetrics.pill)
+        .background(shape.fill(wash))
+        .overlay(shape.strokeBorder(edge, lineWidth: Theme.Layout.stroke))
+        .fixedSize()
+    }
+
+    private var ink: Color {
+        switch tone {
+        case .ok: Theme.Status.ok
+        case .live: Theme.Accent.text
+        case .queued: Theme.Text.secondary
+        case .none: Theme.Text.tertiary
+        case .error: Theme.Status.error
+        }
+    }
+    private var wash: Color {
+        switch tone {
+        case .ok: Theme.Status.okWash
+        case .live: Theme.Accent.wash
+        case .queued: Theme.Surface.field
+        case .none: .clear
+        case .error: Theme.Status.errorWash
+        }
+    }
+    private var edge: Color {
+        switch tone {
+        case .ok: Theme.Status.okEdge
+        case .live: Theme.Accent.brandLine
+        case .error: Theme.Status.errorEdge
+        case .queued, .none: .clear
+        }
+    }
+}
+
+/// `.stopb`: Stop, on `--errorWash`. Stops between files; the file in flight finishes.
+struct StopButton: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let stopping = model.transferBatch?.stopRequested == true
+        Button { model.stopTransfer() } label: {
+            HStack(spacing: PhoneMetrics.stopGap) {
+                Image(systemName: "stop.fill").font(BrowserMetrics.symbol(PhoneMetrics.stopGlyph))
+                Text(stopping ? "Stopping…" : "Stop")
+            }
+            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
+            .foregroundStyle(stopping ? Theme.Text.tertiary : Theme.Status.error)
+            .padding(.horizontal, PhoneMetrics.stopPad)
+            .frame(height: PhoneMetrics.stop)
+            .background(Capsule().fill(stopping ? Theme.Surface.field : Theme.Status.errorWash))
+            .overlay(Capsule().strokeBorder(stopping ? Theme.Surface.hairline : Theme.Status.errorEdge,
+                                            lineWidth: Theme.Layout.stroke))
+            .fixedSize()
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(stopping)
+        .help("Stop after the file in progress; nothing is deleted mid-file")
+    }
+}
+
+/// `.linkb`: a `--text` semibold link with a glyph before or after it.
+struct LinkButton: View {
+    let title: String
+    var lead: String?
+    var trail: String?
+    var size: CGFloat = Theme.Typography.callout
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PhoneMetrics.linkGap) {
+                if let lead { Image(systemName: lead).font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph)) }
+                if !title.isEmpty { Text(title).lineLimit(1) }
+                if let trail { Image(systemName: trail).font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph)) }
+            }
+            .font(Theme.Typography.system(size, weight: Theme.Typography.weightSemibold))
+            .foregroundStyle(Theme.Accent.text)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// `.ghost`: a quiet header button.
+struct GhostButton: View {
+    let title: String
+    let glyph: String
+    var help: String = ""
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: Theme.Space.xs) {
+                Image(systemName: glyph)
+                    .font(BrowserMetrics.symbol(BrowserMetrics.glyph))
+                    .foregroundStyle(Theme.Accent.text)
+                Text(title).foregroundStyle(Theme.Text.primary)
+            }
+            .font(Theme.Typography.system(Theme.Typography.callout))
+            .padding(.horizontal, Theme.Space.s + Theme.Space.hair)
+            .frame(height: BrowserMetrics.smallButton)
+            .fieldWell(radius: Theme.Radius.control)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// `.pbar` and the dock's `.bar`: a `--brandLine` fill on a `--hairline` track.
+struct ProgressTrack: View {
+    let fraction: Double
+    var height: CGFloat = PhoneMetrics.bar
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.Surface.hairline)
+                Capsule().fill(Theme.Accent.brandLine)
+                    .frame(width: g.size.width * min(1, max(0, fraction)))
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+// MARK: - Browser card
+
+struct PhoneBrowserView: View {
+    @ObservedObject var model: LibraryModel
+    @State private var editingSource = false
+    @State private var sourceDraft = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            crumbRow
+            content
+        }
+        .sheet(item: Binding(
+            get: { model.pendingTransfer?.origin == .browser ? model.pendingTransfer : nil },
+            set: { model.pendingTransfer = $0 })) { OffloadConfirmSheet(pending: $0, model: model) }
+        .sheet(item: Binding(
+            get: { model.transferSummary?.origin == .browser ? model.transferSummary : nil },
+            set: { model.transferSummary = $0 })) { TransferSummarySheet(summary: $0, model: model) }
+        .alert("Source folder", isPresented: $editingSource) {
+            TextField(AndroidOffload.defaultSource, text: $sourceDraft)
+            Button("Cancel", role: .cancel) {}
+            Button("Browse") { if let s = model.selectedPhone { model.setPhoneRoot(sourceDraft, for: s) } }
+        } message: {
+            Text("The folder on the phone to browse and offload from. Remembered for this phone.")
+        }
+    }
+
+    // MARK: header
+
+    /// `.bhead`: where the phone is attached, its name, what this folder holds, then Select all and Deselect.
+    private var header: some View {
+        let device = model.selectedDevice
+        let transport = (model.selectedPhone ?? "").contains(":") ? "Network" : "USB"
+        // The library header's layout (`HeaderRows`): one row while it fits, the buttons below when not.
+        return HeaderRows(spacing: Theme.Space.l, rowGap: Theme.Space.s, titleFloor: BrowserMetrics.titleFloor) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Direct attached · \(transport) · serial \(model.selectedPhone ?? "—")")
+                    .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
+                    .tracking(Theme.Typography.tracking(Theme.Typography.trackingEyebrow, size: Theme.Typography.caption))
+                    .textCase(.uppercase)
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .lineLimit(1)
+                    .frame(height: BrowserMetrics.eyebrowLine)
+                Text(device.map(LibraryModel.phoneName) ?? "Phone")
+                    .font(Theme.Typography.system(Theme.Typography.title, weight: BrowserMetrics.titleWeight))
+                    .tracking(Theme.Typography.tracking(Theme.Typography.trackingDisplay, size: Theme.Typography.title))
+                    .foregroundStyle(Theme.Text.primary)
+                    .lineLimit(1)
+                    .frame(height: BrowserMetrics.titleLine)
+            }
+
+            meta
+                .font(Theme.Typography.system(Theme.Typography.body))
+                .foregroundStyle(Theme.Text.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.bottom, BrowserMetrics.metaDrop)
+
+            HStack(spacing: Theme.Space.s) {
+                if model.phoneLoading { Spinner() }
+                GhostButton(title: "Select all", glyph: "checkmark", help: "Select every clip in this folder (⌘A)") {
+                    model.selectAllClips()
+                }
+                GhostButton(title: "Deselect", glyph: "xmark", help: "Clear the selection (Esc)") {
+                    model.clearSelection()
+                }
+                moreMenu
+            }
+            .padding(.bottom, BrowserMetrics.pagerDrop)
+        }
+        .padding(.horizontal, BrowserMetrics.headSide)
+        .padding(.top, BrowserMetrics.headTop)
+    }
+
+    /// `.bmeta`: how many clips this folder holds and their size, and what is new since the last receipt.
+    private var meta: Text {
+        let clips = model.phoneVisibleClips
+        var t = Text("\(clips.count)").fontWeight(.semibold).foregroundStyle(Theme.Text.primary)
+            + Text(" clip\(clips.count == 1 ? "" : "s") · \(model.bytes(clips.reduce(0) { $0 + $1.size })) in this folder")
+        if let serial = model.selectedPhone, let fresh = model.phoneNew[serial], fresh.count > 0 {
+            t = t + Text(" · ") + Text(model.newSinceText(fresh)).foregroundStyle(Theme.Accent.text)
+        }
+        return t
+    }
+
+    /// `.ib` ⋯: the folder tools the old header carried.
+    private var moreMenu: some View {
+        Menu {
+            Button("Re-read This Folder") { model.reloadPhoneFolder() }
+            Button("Up One Folder") { model.phoneUp() }.disabled(!model.phoneCanGoUp)
+            Divider()
+            Button("Source Folder…") { sourceDraft = model.phoneCurrentRoot; editingSource = true }
+            Button("Show Receipts in Finder") { model.revealReceipts() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(BrowserMetrics.symbol(BrowserMetrics.glyph, weight: .semibold))
+                .foregroundStyle(Theme.Text.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: BrowserMetrics.smallButton, height: BrowserMetrics.smallButton)
+        .fieldWell(radius: Theme.Radius.control)
+        .fixedSize()
+        .help("Re-read the folder, go up, or change the phone's source folder")
+    }
+
+    // MARK: crumb
+
+    /// `.filters` as `.crumb`s: the folder's path from the phone's storage, and the selection's size.
+    private var crumbRow: some View {
+        let crumbs = model.phoneCrumbs(model.phoneFolder)
+        let chosen = model.phoneSelectedEntries
+        return HStack(spacing: Theme.Space.xs) {
+            Image(systemName: "smartphone")
+                .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph))
+                .foregroundStyle(Theme.Text.tertiary)
+            ForEach(Array(crumbs.enumerated()), id: \.element) { i, crumb in
+                if i > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph))
+                        .foregroundStyle(Theme.Text.tertiary)
+                }
+                let last = i == crumbs.count - 1
+                let reachable = model.phoneReachable(crumb.path)
+                Button { model.openPhoneFolder(crumb.path) } label: {
+                    Text(crumb.name)
+                        .fontWeight(last ? .semibold : .regular)
+                        .foregroundStyle(last ? Theme.Text.primary : Theme.Text.secondary)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .disabled(!reachable || last)
+                .help(reachable ? "Open \(crumb.name)" : "Above the source folder; change it from ⋯ to browse here")
+            }
+            Spacer(minLength: Theme.Space.m)
+            (Text("\(chosen.count) of \(model.phoneVisibleClips.count) selected")
+                .fontWeight(.semibold).foregroundStyle(Theme.Accent.text)
+             + Text(chosen.isEmpty ? "" : " · \(model.bytes(chosen.reduce(0) { $0 + $1.size }))"))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .font(Theme.Typography.system(Theme.Typography.callout))
+        .foregroundStyle(Theme.Text.secondary)
+        .frame(height: BrowserMetrics.filtersHeight)
+        .padding(.horizontal, BrowserMetrics.headSide)
+        .padding(.top, BrowserMetrics.filtersTop)
+    }
+
+    // MARK: content
+
+    @ViewBuilder
+    private var content: some View {
+        if let error = model.phoneError {
+            VStack(spacing: Theme.Space.m) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(Theme.Status.warning)
+                Text("Cannot read the phone")
+                    .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
+                    .foregroundStyle(Theme.Text.primary)
+                Text(error)
+                    .font(Theme.Typography.mono(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+                GhostButton(title: "Try Again", glyph: "arrow.clockwise") {
+                    model.discoverPhones(force: true)
+                    model.reloadPhoneFolder()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.phoneLoading && model.phoneEntries.isEmpty {
+            VStack(spacing: Theme.Space.s) {
+                Spinner()
+                Text("Reading \(model.phoneFolder)…")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.phoneVisible.isEmpty {
+            Text(model.search.isEmpty ? "No clips or folders here" : "Nothing matches “\(model.search)”")
+                .font(Theme.Typography.system(Theme.Typography.body))
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.mode == .grid {
+            PhoneGrid(model: model).padding(.top, BrowserMetrics.tableTop - GridMetrics.top)
+        } else {
+            PhoneOffloadTable(model: model)
+        }
+    }
+}
+
+// MARK: - Table
+
+struct PhoneOffloadTable: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.phoneVisible, id: \.path) { entry in
+                        if entry.isDirectory { folderRow(entry) } else { clipRow(entry) }
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+        .padding(.horizontal, BrowserMetrics.tableSide)
+        .padding(.top, BrowserMetrics.tableTop)
+    }
+
+    // MARK: header
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: PhoneMetrics.check)
+            column("Name", sort: .file, width: nil, lead: PhoneMetrics.nameLead)
+            column("Shot", sort: .shot, width: PhoneMetrics.shot)
+            column("Lens", width: PhoneMetrics.lens)
+            column("Duration", width: PhoneMetrics.duration, trailing: true)
+            column("fps", width: PhoneMetrics.fps, trailing: true)
+            column("Size", sort: .size, width: PhoneMetrics.size, trailing: true)
+            column("This batch", width: PhoneMetrics.batch, lead: PhoneMetrics.batchLead)
+        }
+        .frame(height: PhoneMetrics.head)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
+    }
+
+    @ViewBuilder
+    private func column(_ title: String, sort: SortKey? = nil, width: CGFloat?, trailing: Bool = false,
+                        lead: CGFloat = BrowserMetrics.cellPad) -> some View {
+        let on = sort != nil && model.sortKey == sort
+        let label = HStack(spacing: BrowserMetrics.headGap) {
+            Text(title.uppercased())
+            if on {
+                Image(systemName: model.sortAscending ? "arrow.up" : "arrow.down")
+                    .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph, weight: .semibold))
+            }
+        }
+        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+        .tracking(Theme.Typography.tracking(Theme.Typography.columnTracking, size: Theme.Typography.micro))
+        .foregroundStyle(on ? Theme.Accent.text : Theme.Text.tertiary)
+        .lineLimit(1)
+        .padding(.leading, lead)
+        .padding(.trailing, BrowserMetrics.cellPad)
+        .frame(width: width, alignment: trailing ? .trailing : .leading)
+        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        if let sort {
+            Button { model.toggleSort(sort) } label: { label }
+                .buttonStyle(.plain)
+                .help("Sort by \(title.lowercased())")
+        } else {
+            label
+        }
+    }
+
+    // MARK: rows
+
+    private func folderRow(_ e: AndroidOffload.RemoteEntry) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: PhoneMetrics.check)
+            HStack(spacing: PhoneMetrics.nameGap) {
+                Image(systemName: "folder")
+                    .font(BrowserMetrics.symbol(PhoneMetrics.nameGlyph))
+                    .foregroundStyle(Theme.Accent.text)
+                Text(e.name).foregroundStyle(Theme.Text.primary).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, BrowserMetrics.cellPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            cell(LibraryModel.dateFmt.string(from: e.date), PhoneMetrics.shot + PhoneMetrics.lens)
+            Color.clear.frame(width: PhoneMetrics.duration + PhoneMetrics.fps + PhoneMetrics.size)
+            HStack(spacing: PhoneMetrics.linkGap) {
+                Text("Open")
+                Image(systemName: "chevron.right").font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph))
+            }
+            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
+            .foregroundStyle(Theme.Accent.text)
+            .padding(.leading, PhoneMetrics.batchLead)
+            .frame(width: PhoneMetrics.batch, alignment: .leading)
+        }
+        .font(Theme.Typography.system(Theme.Typography.callout))
+        .frame(height: Theme.Layout.phoneRow)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
+        .contentShape(Rectangle())
+        .onTapGesture { model.openPhoneFolder(e.path) }
+        .help("Open \(e.name)")
+    }
+
+    private func clipRow(_ e: AndroidOffload.RemoteEntry) -> some View {
+        let chosen = model.phoneSelection.contains(model.phoneId(e.path))
+        let isNew = model.selectedPhone.flatMap { model.phoneNew[$0] }?.paths.contains(e.path) == true
+        let local = model.localClip(for: e)
+        let state = model.transferBatch.flatMap { $0.serial == model.selectedPhone ? $0.state(of: e.path) : nil }
+        let done: Bool = {
+            if case .copied = state { return true }
+            if case .skipped = state { return true }
+            return false
+        }()
+        return HStack(spacing: 0) {
+            Button { model.phoneClick(e, command: true) } label: {
+                checkbox(chosen).frame(width: PhoneMetrics.check, height: Theme.Layout.phoneRow).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(chosen ? "Leave out of the batch" : "Add to the batch")
+
+            HStack(spacing: PhoneMetrics.nameGap) {
+                Image(systemName: "film")
+                    .font(BrowserMetrics.symbol(PhoneMetrics.nameGlyph))
+                    .foregroundStyle(Theme.Accent.text)
+                Text(e.name)
+                    .foregroundStyle(done ? Theme.Text.secondary : Theme.Text.primary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                if isNew { tag("New", ink: Theme.Accent.text, wash: Theme.Accent.wash).help("New since the last receipt") }
+                if local != nil { tag("On disk", ink: Theme.Status.ok, wash: Theme.Status.okWash).help("Already in the library") }
+            }
+            .padding(.horizontal, BrowserMetrics.cellPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            cell(LibraryModel.phoneShotTime(e.name) ?? InspectorFormat.time.string(from: e.date), PhoneMetrics.shot)
+            cell(LibraryModel.phoneLens(e.name) ?? "—", PhoneMetrics.lens)
+            cell(local?.durationS.map { String(format: "%.1f s", $0) } ?? "—", PhoneMetrics.duration, trailing: true)
+            cell(local?.fps.map { String(format: "%.2f", $0) } ?? "—", PhoneMetrics.fps, trailing: true)
+            cell(InspectorFormat.megabytes(e.size), PhoneMetrics.size, trailing: true)
+            batchCell(state, chosen: chosen)
+                .padding(.leading, PhoneMetrics.batchLead)
+                .frame(width: PhoneMetrics.batch, alignment: .leading)
+        }
+        .font(Theme.Typography.system(Theme.Typography.callout))
+        .frame(height: Theme.Layout.phoneRow)
+        .background(chosen ? Theme.Accent.selection : .clear)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
+        .contentShape(Rectangle())
+        .onTapGesture { model.phoneClick(e, command: NSEvent.modifierFlags.contains(.command),
+                                         shift: NSEvent.modifierFlags.contains(.shift)) }
+    }
+
+    private func cell(_ text: String, _ width: CGFloat, trailing: Bool = false) -> some View {
+        Text(text)
+            .monospacedDigit()
+            .foregroundStyle(Theme.Text.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, BrowserMetrics.cellPad)
+            .frame(width: width, alignment: trailing ? .trailing : .leading)
+    }
+
+    /// `.cb` / `.cb.on`
+    private func checkbox(_ on: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PhoneMetrics.boxRadius, style: .continuous)
+        return ZStack {
+            if on {
+                shape.fill(Theme.Accent.fill)
+                Image(systemName: "checkmark")
+                    .font(BrowserMetrics.symbol(PhoneMetrics.boxGlyph, weight: .bold))
+                    .foregroundStyle(Theme.Accent.onFill)
+            } else {
+                shape.strokeBorder(Theme.Control.controlEdge, lineWidth: PhoneMetrics.boxRing)
+            }
+        }
+        .frame(width: PhoneMetrics.box, height: PhoneMetrics.box)
+    }
+
+    private func tag(_ text: String, ink: Color, wash: Color) -> some View {
+        Text(text)
+            .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+            .foregroundStyle(ink)
+            .padding(.horizontal, Theme.Space.xs)
+            .frame(height: GridMetrics.smallPill)
+            .background(Capsule().fill(wash))
+            .fixedSize()
+    }
+
+    /// "This batch": what the transfer reported for the row, or before a batch, what Start would do to it.
+    @ViewBuilder
+    private func batchCell(_ state: TransferBatch.RowState?, chosen: Bool) -> some View {
+        let offload = (model.transferBatch?.mode ?? model.transferMode) == .offload
+        switch state {
+        case .copied(let removed)?:
+            let verified = model.transferBatch?.verified == true
+            BatchPill(text: removed ? "Verified · removed" : (verified ? "Verified · copied" : "Copied · size checked"),
+                      tone: .ok, glyph: "checkmark")
+        case .skipped?:
+            BatchPill(text: "Already on disk", tone: .queued)
+        case .failed(let note)?:
+            BatchPill(text: offload ? "Failed · kept on phone" : "Failed", tone: .error, glyph: "exclamationmark.triangle")
+                .help(note ?? "failed")
+        case .pulling(let fraction)?:
+            BatchPill(text: fraction.map { "Pulling · \(Int(($0 * 100).rounded(.down)))%" } ?? "Pulling",
+                      tone: .live, spinning: true)
+        case .queued?:
+            BatchPill(text: "Queued", tone: .queued)
+        case .notAttempted?:
+            BatchPill(text: "Not attempted · stopped", tone: .queued)
+        case nil:
+            if chosen && !model.offloadRunning {
+                BatchPill(text: model.transferMode == .offload ? "Will offload" : "Will copy", tone: .queued)
+            } else {
+                // Copy leaves every file on the phone, so only Offload has anything to say about the rest.
+                BatchPill(text: model.transferMode == .offload || model.offloadRunning ? "Stays on phone" : "—",
+                          tone: .none)
+            }
+        }
+    }
+}
+
+// MARK: - The column: Mode, Destination, switches, the batch
+
+struct PhoneOffloadColumn: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        ScrollView(.vertical) {
+            VStack(spacing: InspectorMetrics.gap) {
+                ModeCard(model: model)
+                DestinationCard(model: model)
+                OptionsCard(model: model)
+                BatchCard(model: model)
+            }
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+/// Mode: Copy or Offload, per batch, and the button that starts it. Offload goes through the
+/// confirmation sheet, as before; Copy starts at once.
+private struct ModeCard: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let chosen = model.phoneSelectedEntries
+        let bytes = chosen.reduce(Int64(0)) { $0 + $1.size }
+        let offload = model.transferMode == .offload
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(title: "Mode") { HeadNote(text: "per batch") }
+            HStack(spacing: PhoneMetrics.modeGap) {
+                tile(.copy, title: "Copy", glyph: "doc.on.doc", note: "Phone left untouched")
+                tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
+            }
+            Text(offload
+                 ? "A file is deleted from the phone only after its own pull verifies — size first, then MD5."
+                 : "The phone is left as it is. A file already on disk at the same size is skipped.")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.secondary)
+                .lineSpacing(PhoneMetrics.noteLine - Theme.Typography.caption - 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, PhoneMetrics.noteTop)
+            FillButton(title: startLabel(count: chosen.count, bytes: bytes),
+                       glyph: offload ? "trash" : "doc.on.doc",
+                       dim: chosen.isEmpty || model.offloadRunning,
+                       help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
+                                     : "Copy the selected clips; the phone keeps them") {
+                guard !chosen.isEmpty, !model.offloadRunning, let serial = model.selectedPhone else { return }
+                model.requestTransfer(files: chosen.map(\.remoteFile), source: model.phoneCurrentRoot,
+                                      serial: serial, mode: model.transferMode, origin: .browser)
+            }
+            .padding(.top, InspectorMetrics.rowTop)
+            if model.offloadStatus.hasPrefix("Refusing") {
+                Text(model.offloadStatus)
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Status.error)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, Theme.Space.xs)
+            }
+        }
+        .inspectorCard()
+    }
+
+    private func startLabel(count: Int, bytes: Int64) -> String {
+        if model.offloadRunning { return model.transferBatch?.mode == .offload ? "Offloading…" : "Copying…" }
+        let noun = count == 0 ? "Select clips to start" : "\(count) clip\(count == 1 ? "" : "s") · \(model.bytes(bytes))"
+        guard count > 0 else { return noun }
+        return model.transferMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
+    }
+
+    /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
+    /// "Destructive" notched into the edge. Copy chosen is the app's ordinary choice: `--wash` in `--brandLine`.
+    private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String) -> some View {
+        let on = model.transferMode == mode
+        let destructive = mode == .offload
+        let shape = RoundedRectangle(cornerRadius: PhoneMetrics.modeRadius, style: .continuous)
+        let ink: Color = on ? (destructive ? Theme.Status.error : Theme.Accent.text) : Theme.Text.primary
+        return Button { model.transferMode = mode } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: Theme.Space.xs) {
+                    Image(systemName: glyph)
+                        .font(BrowserMetrics.symbol(PhoneMetrics.modeGlyph))
+                        .foregroundStyle(on ? ink : Theme.Accent.text)
+                    Text(title)
+                        .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
+                        .foregroundStyle(ink)
+                }
+                Text(note)
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(on && destructive ? Theme.Status.error : Theme.Text.secondary)
+                    .lineLimit(1)
+                    .padding(.top, PhoneMetrics.modeSubTop)
+            }
+            .padding(.vertical, PhoneMetrics.modePadV)
+            .padding(.horizontal, PhoneMetrics.modePadH)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: PhoneMetrics.modeHeight, alignment: .topLeading)
+            .background(shape.fill(on ? (destructive ? Theme.Status.errorWash : Theme.Accent.wash) : Theme.Surface.field))
+            .overlay(shape.strokeBorder(on ? (destructive ? Theme.Status.error : Theme.Accent.brandLine) : Theme.Surface.hairline,
+                                        lineWidth: on ? PhoneMetrics.modeRing : Theme.Layout.stroke))
+            .overlay(alignment: .topTrailing) {
+                if destructive {
+                    Text("DESTRUCTIVE")
+                        .font(Theme.Typography.system(Theme.Typography.micro, weight: 700))
+                        .tracking(Theme.Typography.tracking(PhoneMetrics.tagTracking, size: Theme.Typography.micro))
+                        .foregroundStyle(Theme.Status.error)
+                        .padding(.horizontal, PhoneMetrics.tagPad)
+                        .frame(height: PhoneMetrics.tagHeight)
+                        .background(RoundedRectangle(cornerRadius: PhoneMetrics.boxRadius).fill(Theme.Surface.card))
+                        .offset(y: -PhoneMetrics.tagHeight / 2)
+                        .padding(.trailing, PhoneMetrics.tagRight)
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        // Not `.disabled`: that greys the tiles, and the mockup draws the batch's mode at full strength.
+        .allowsHitTesting(!model.offloadRunning)
+        .help(destructive ? "Copy, verify size and MD5, then delete each file from the phone"
+                          : "Copy and verify; the phone keeps its files")
+    }
+}
+
+/// Destination: the folder, filed by shooting day, with a preview of where this batch lands and the rule.
+private struct DestinationCard: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let dest = model.offloadDestinationURL
+        let batch = model.transferBatch.flatMap { $0.serial == model.selectedPhone && $0.running ? $0 : nil }
+        let names = batch?.files.map(\.name) ?? model.phoneSelectedEntries.map(\.name)
+        let plan = model.destinationPlan(for: names)
+        let external = dest.path.hasPrefix("/Volumes/")
+        VStack(alignment: .leading, spacing: 0) {
+            CardHead(title: "Destination") { badge }
+            Button { model.chooseOffloadDestination() } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    Image(systemName: external ? "externaldrive" : "folder")
+                        .font(BrowserMetrics.symbol(InspectorMetrics.fieldGlyph))
+                        .foregroundStyle(Theme.Accent.text)
+                        .frame(width: PhoneMetrics.destPlate, height: PhoneMetrics.destPlate)
+                        .background(RoundedRectangle(cornerRadius: SidebarMetrics.plateRadius, style: .continuous)
+                            .fill(Theme.Accent.wash))
+                    Text(dest.lastPathComponent).foregroundStyle(Theme.Text.primary).lineLimit(1)
+                    Text("\(model.destinationClipCount) clips · \(external ? "external" : "on this Mac")")
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .lineLimit(1)
+                        .padding(.leading, Theme.Space.xxs)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(BrowserMetrics.symbol(InspectorMetrics.fieldGlyph))
+                        .foregroundStyle(Theme.Accent.text)
+                }
+                .font(Theme.Typography.system(Theme.Typography.callout))
+                .padding(.horizontal, InspectorMetrics.fieldPad)
+                .frame(height: PhoneMetrics.destHeight)
+                .fieldWell(radius: Theme.Radius.control)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(!model.offloadRunning)
+            .help("\(dest.path) — click to choose another folder")
+
+            tree(dest: dest, plan: plan, batch: batch)
+                .padding(.top, PhoneMetrics.treeTop)
+            rules.padding(.top, PhoneMetrics.rulesTop)
+        }
+        .inspectorCard()
+    }
+
+    /// `.badge` in the accent: the rule's name.
+    private var badge: some View {
+        Text("Filed by shooting day")
+            .font(Theme.Typography.system(Theme.Typography.micro, weight: 700))
+            .tracking(Theme.Typography.tracking(PhoneMetrics.tagTracking, size: Theme.Typography.micro))
+            .foregroundStyle(Theme.Accent.text)
+            .padding(.horizontal, PhoneMetrics.badgePad)
+            .frame(height: PhoneMetrics.badgeLine)
+            .background(RoundedRectangle(cornerRadius: PhoneMetrics.badgeRadius).fill(Theme.Accent.wash))
+            .overlay(RoundedRectangle(cornerRadius: PhoneMetrics.badgeRadius)
+                .strokeBorder(Theme.Accent.brandLine, lineWidth: Theme.Layout.stroke))
+            .fixedSize()
+    }
+
+    /// `.ftree`: the destination, the latest day already there, and each day this batch files into.
+    private func tree(dest: URL, plan: DestinationPlan, batch: TransferBatch?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            treeRow(glyph: dest.path.hasPrefix("/Volumes/") ? "externaldrive" : "folder", text: dest.lastPathComponent + "/")
+            if let previous = plan.previous {
+                treeRow(glyph: "folder", text: previous + "/", indent: PhoneMetrics.treeIn)
+            }
+            ForEach(plan.folders.prefix(3), id: \.name) { f in
+                hotRow(f, filed: batch?.filed(in: f.name))
+                HStack(spacing: Theme.Space.xxs) {
+                    Text(f.pattern)
+                    Text("× \(f.count) this batch").foregroundStyle(Theme.Text.tertiary)
+                }
+                .padding(.leading, PhoneMetrics.treeIn2)
+                .frame(height: PhoneMetrics.treeRow)
+            }
+            if plan.folders.count > 3 {
+                treeRow(glyph: "ellipsis", text: "\(plan.folders.count - 3) more days", indent: PhoneMetrics.treeIn)
+            }
+            if plan.undated > 0 {
+                treeRow(glyph: "smartphone", text: "phone’s own path × \(plan.undated)", indent: PhoneMetrics.treeIn)
+            }
+            if plan.folders.isEmpty && plan.undated == 0 {
+                Text("Select clips to see where they land")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .padding(.leading, PhoneMetrics.treeIn)
+                    .frame(height: PhoneMetrics.treeRow)
+            }
+        }
+        .font(Theme.Typography.mono(Theme.Typography.caption))
+        .foregroundStyle(Theme.Text.secondary)
+        .lineLimit(1)
+        .padding(.vertical, PhoneMetrics.treePadV)
+        .padding(.horizontal, PhoneMetrics.treePadH)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fieldWell(radius: PhoneMetrics.treeRadius)
+    }
+
+    private func treeRow(glyph: String, text: String, indent: CGFloat = 0) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            Image(systemName: glyph).font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph)).foregroundStyle(Theme.Accent.text)
+            Text(text)
+        }
+        .padding(.leading, indent)
+        .frame(height: PhoneMetrics.treeRow)
+    }
+
+    /// `.ftree .hot`: a day this batch files into, on `--wash` across the tree's width.
+    private func hotRow(_ f: DestinationPlan.Folder, filed: Int?) -> some View {
+        let state = f.exists ? (filed.map { "\($0) of \(f.count) filed" } ?? "adds \(f.count)")
+                             : "new · " + (filed.map { "\($0) of \(f.count) filed" } ?? "\(f.count) to file")
+        return HStack(spacing: Theme.Space.xs) {
+            Image(systemName: f.exists ? "folder" : "folder.badge.plus")
+                .font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph))
+                .foregroundStyle(Theme.Accent.text)
+            Text(f.name + "/").foregroundStyle(Theme.Text.primary)
+            Spacer(minLength: Theme.Space.xs)
+            Text(state)
+                .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+                .foregroundStyle(Theme.Accent.text)
+        }
+        .padding(.leading, PhoneMetrics.treeIn + PhoneMetrics.treePadH)
+        .padding(.trailing, PhoneMetrics.treePadH)
+        .frame(height: PhoneMetrics.treeRow)
+        .background(Theme.Accent.wash)
+        .padding(.horizontal, -PhoneMetrics.treePadH)
+    }
+
+    /// `.rules`: the filing rule in four lines (DateFolder.swift).
+    private var rules: some View {
+        VStack(alignment: .leading, spacing: PhoneMetrics.rulesGap) {
+            rule {
+                Text("260622_143012_VIDEO_23mm.mcraw").font(Theme.Typography.mono(Theme.Typography.micro))
+                    .foregroundStyle(Theme.Text.primary)
+                    + Text(" → ")
+                    + Text("20260622/").font(Theme.Typography.mono(Theme.Typography.micro))
+                    .foregroundStyle(Theme.Text.primary)
+            }
+            rule { Text("Day has a project folder → it keeps collecting") }
+            Text("20260221 - Immersive Experience/")
+                .font(Theme.Typography.mono(Theme.Typography.micro))
+                .padding(.leading, PhoneMetrics.rulesIndent)
+            rule { Text("Two projects on one day → plain date folder") }
+            rule { Text("No date in the name → phone’s own path") }
+        }
+        .font(Theme.Typography.system(Theme.Typography.caption))
+        .foregroundStyle(Theme.Text.secondary)
+        .lineLimit(1)
+    }
+
+    private func rule(@ViewBuilder _ text: () -> Text) -> some View {
+        HStack(spacing: Theme.Space.xs) {
+            Image(systemName: "chevron.right")
+                .font(BrowserMetrics.symbol(PhoneMetrics.rulesGlyph))
+                .foregroundStyle(Theme.Accent.text)
+                .frame(width: PhoneMetrics.rulesGlyph)
+            text()
+        }
+    }
+}
+
+/// The two switches: Verify with MD5 and Index after offload.
+private struct OptionsCard: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let offload = model.transferMode == .offload
+        let verb = offload ? "offload" : "copy"
+        VStack(alignment: .leading, spacing: PhoneMetrics.optSecond) {
+            option(glyph: "checkmark.shield", title: "Verify with MD5",
+                   note: offload ? "after the size check · always on for Offload" : "after the size check, per file",
+                   on: offload || model.copyVerifyHash, locked: offload) {
+                model.copyVerifyHash.toggle()
+            }
+            .help(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
+                          : "Hash both copies after the size check")
+            option(glyph: "text.magnifyingglass", title: "Index after \(verb)",
+                   note: "runs the indexer on \(model.offloadDestinationURL.lastPathComponent)",
+                   on: model.offloadIndexAfter, locked: false) {
+                model.offloadIndexAfter.toggle()
+            }
+            .help("Index the destination when the batch ends, so the clips appear in the library")
+        }
+        .padding(.vertical, PhoneMetrics.optPadV + Theme.Layout.stroke)
+        .padding(.horizontal, InspectorMetrics.padH + Theme.Layout.stroke)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .themeCard()
+    }
+
+    /// `.optrow`
+    private func option(glyph: String, title: String, note: String, on: Bool, locked: Bool,
+                        toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: PhoneMetrics.optGap) {
+                Image(systemName: glyph)
+                    .font(BrowserMetrics.symbol(PhoneMetrics.optGlyph))
+                    .foregroundStyle(Theme.Accent.text)
+                    .frame(width: PhoneMetrics.optGlyph)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(Theme.Typography.system(Theme.Typography.body))
+                        .foregroundStyle(Theme.Text.primary)
+                    Text(note)
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .frame(height: PhoneMetrics.optSmall)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                SwitchKnob(on: on)
+            }
+            .frame(height: PhoneMetrics.optRow)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(!locked)
+    }
+}
+
+/// The batch: in flight with Stop, or the last one's outcome, or with no batch yet, this phone's receipts.
+private struct BatchCard: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let phone = model.selectedDevice.map(LibraryModel.phoneName) ?? "this phone"
+        VStack(alignment: .leading, spacing: 0) {
+            if let b = model.transferBatch, b.serial == model.selectedPhone {
+                batch(b)
+            } else {
+                receiptsOnly
+            }
+            LinkButton(title: "All receipts for \(phone)", trail: "chevron.right",
+                       help: "Open the folder of offload receipts (\(ReceiptStore.directory.path))") {
+                model.revealReceipts()
+            }
+            .padding(.top, PhoneMetrics.linkTop)
+        }
+        .inspectorCard()
+    }
+
+    @ViewBuilder
+    private func batch(_ b: TransferBatch) -> some View {
+        let verb = b.mode == .offload ? "offloaded" : "copied"
+        CardHead(title: b.running ? "In flight" : "Last batch") {
+            if b.running { StopButton(model: model) }
+            else if let r = b.report, r.stopped { HeadNote(text: "stopped") }
+        }
+        HStack {
+            (Text("\(b.running ? b.done : b.landed) of \(b.files.count)").fontWeight(.semibold)
+                .foregroundStyle(Theme.Text.primary) + Text(" \(verb)"))
+            Spacer(minLength: Theme.Space.s)
+            Text(model.bytesPair(b.doneBytes + (b.running ? b.currentBytes : 0), b.totalBytes))
+                .foregroundStyle(Theme.Text.secondary)
+        }
+        .font(Theme.Typography.system(Theme.Typography.body).monospacedDigit())
+        .foregroundStyle(Theme.Text.primary)
+        .lineLimit(1)
+        ProgressTrack(fraction: b.totalBytes > 0
+                      ? Double(b.doneBytes + (b.running ? b.currentBytes : 0)) / Double(b.totalBytes)
+                      : Double(b.done) / Double(max(1, b.files.count)))
+            .padding(.top, PhoneMetrics.barTop)
+        if b.running {
+            Text("→ " + (b.currentName ?? "…"))
+                .font(Theme.Typography.mono(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.tertiary)
+                .lineLimit(1).truncationMode(.middle)
+                .padding(.top, PhoneMetrics.fileTop)
+            caption(b.stopRequested ? "Stopping after this file." : "Stop finishes the current file, then halts.")
+        } else {
+            caption(outcome(b))
+                .padding(.top, PhoneMetrics.fileTop - Theme.Space.hair)
+            if b.failed > 0 {
+                caption(b.mode == .offload ? "\(b.failed) failed and stayed on the phone." : "\(b.failed) failed.",
+                        tone: Theme.Status.error)
+            }
+        }
+        Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
+            .padding(.vertical, PhoneMetrics.ruleGap)
+        receiptRow(count: b.mode == .offload ? b.removed : b.landed,
+                   verb: b.mode == .offload ? "removed from phone" : "copied",
+                   note: b.receiptError.map { "not written: \($0)" } ?? (b.running ? "rewritten after every file" : "written"),
+                   noteTone: b.receiptError == nil ? Theme.Text.tertiary : Theme.Status.error,
+                   url: b.receiptURL)
+        if !b.running, let report = b.report {
+            LinkButton(title: "Batch details", lead: "list.bullet", help: "Every file in the batch and what happened to it") {
+                model.transferSummary = TransferSummary(origin: .browser, mode: b.mode, report: report)
+            }
+            .padding(.top, PhoneMetrics.linkTop)
+        }
+    }
+
+    private func outcome(_ b: TransferBatch) -> String {
+        var parts: [String] = []
+        if let r = b.report, r.stopped { parts.append("Stopped: \(b.files.count - r.results.count) not attempted") }
+        if let n = b.indexed { parts.append("indexed \(n) clip\(n == 1 ? "" : "s")") }
+        else if b.landed > 0 { parts.append("filed under \(b.destination.lastPathComponent)") }
+        return parts.isEmpty ? "Nothing was filed." : parts.joined(separator: " · ").capitalizedFirst
+    }
+
+    @ViewBuilder
+    private var receiptsOnly: some View {
+        let mine = model.selectedPhone.map(model.receipts(for:)) ?? []
+        CardHead(title: "Receipts") {
+            HeadNote(text: mine.isEmpty ? "none yet" : "\(mine.count) for this phone")
+        }
+        if let newest = mine.first {
+            let r = newest.receipt
+            receiptRow(count: r.mode == .offload ? r.deleted : r.copied,
+                       verb: r.mode == .offload ? "removed from phone" : "copied",
+                       note: "\(InspectorFormat.shortDate.string(from: r.createdAt)) · \(r.mode == .offload ? "Offload" : "Copy") to "
+                           + (r.destination as NSString).lastPathComponent,
+                       noteTone: Theme.Text.tertiary, url: newest.url, lead: "Last")
+        } else {
+            caption("No batch from this phone yet. Every batch writes a receipt, rewritten after each file.")
+        }
+    }
+
+    private func receiptRow(count: Int, verb: String, note: String, noteTone: Color, url: URL?,
+                            lead: String = "Receipt") -> some View {
+        HStack(spacing: Theme.Space.s) {
+            Image(systemName: "doc.text")
+                .font(BrowserMetrics.symbol(InspectorMetrics.buttonGlyph))
+                .foregroundStyle(Theme.Accent.text)
+            VStack(alignment: .leading, spacing: 0) {
+                (Text("\(lead) · ") + Text("\(count)").fontWeight(.semibold) + Text(" \(verb)"))
+                    .font(Theme.Typography.system(Theme.Typography.callout))
+                    .foregroundStyle(Theme.Text.primary)
+                Text(note)
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(noteTone)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let url {
+                // `#i-reveal`, drawn as the inspector's Reveal draws it.
+                InspectorButton(title: "Reveal", glyph: "folder", help: "Show the receipt in Finder") {
+                    model.revealReceipts(url)
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private func caption(_ text: String, tone: Color = Theme.Text.tertiary) -> some View {
+        Text(text)
+            .font(Theme.Typography.system(Theme.Typography.caption))
+            .foregroundStyle(tone)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, Theme.Space.hair)
+    }
+}
+
+private extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}

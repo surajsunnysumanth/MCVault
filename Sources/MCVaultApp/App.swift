@@ -1,0 +1,1305 @@
+import AVKit
+import SwiftUI
+import AppKit
+import MCRAWCore
+
+// MARK: - App
+
+@main
+struct MCVaultApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var model = LibraryModel()
+
+    /// `--snapshot <path>` writes a PNG and quits before any window reaches the screen: a change has to
+    /// be *seen*, and opening a window would scramble the user's tiling layout. With `--view` it renders
+    /// the real app offscreen (`AppSnapshot`); without, the sidebar's hand-built states (`SidebarSnapshot`).
+    init() {
+        let argv = CommandLine.arguments
+        guard let i = argv.firstIndex(of: "--snapshot"), i + 1 < argv.count else {
+            Self.refreshOnceIfAsked(argv)
+            return
+        }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        MainActor.assumeIsolated {
+            if argv.contains("--view") { AppSnapshot.run(to: argv[i + 1], argv: argv) }
+            SidebarSnapshot.run(to: argv[i + 1])
+        }
+    }
+
+    /// `--refresh <out.txt>` indexes the mounted volumes once, writes a one-line report and quits
+    /// before any window exists — the same rule as `--snapshot`: a result that has to be *seen*
+    /// without taking over the screen, because the user runs a tiling window manager.
+    private static func refreshOnceIfAsked(_ argv: [String]) {
+        guard let i = argv.firstIndex(of: "--refresh"), i + 1 < argv.count else { return }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        MainActor.assumeIsolated {
+            let model = LibraryModel()
+            let before = model.allClips.count
+            model.refreshLibrary()
+            let deadline = Date().addingTimeInterval(900)
+            while model.refreshing, Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            let line = [
+                model.refreshing ? "refresh: TIMED OUT" : "refresh: done",
+                model.notice ?? "(no notice)",
+                "clips \(before) → \(model.allClips.count)",
+                "folders \(model.visibleFolders.count)",
+            ].joined(separator: " · ")
+            try? line.write(to: URL(fileURLWithPath: argv[i + 1]), atomically: true, encoding: .utf8)
+            print(line)
+            exit(model.refreshing ? 1 : 0)
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup("MCVault") {
+            AppRoot(model: model)
+        }
+        // Wide enough that the table has its natural width with the inspector at its floor; macOS
+        // shrinks it to fit a smaller screen. The floor is `AppRoot`'s minimum frame.
+        .defaultSize(width: AppRoot.defaultSize.width, height: AppRoot.defaultSize.height)
+        .windowResizability(.contentMinSize)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Refresh Library") { model.refreshLibrary() }
+                    .keyboardShortcut("r")
+                    .disabled(model.refreshing)
+                Button("Reload From Catalogue") { model.reload() }
+                    .help("Re-read the catalogue without touching the disks")
+                Divider()
+                Button("Rotate Poster Right") { model.rotateSelection(turns: 1) }
+                    .keyboardShortcut("]", modifiers: .command)
+                Button("Rotate Poster Left") { model.rotateSelection(turns: -1) }
+                    .keyboardShortcut("[", modifiers: .command)
+                Divider()
+                Button("Preview Selected Clip") { if let c = model.selectedClip { model.preview(c) } }
+                    .keyboardShortcut("y", modifiers: .command)
+                Button("Open in mcraw4vulkan") { if let c = model.selectedClip { model.play(c) } }
+                    .keyboardShortcut("e", modifiers: .command)
+                Divider()
+                Button("Select All Clips") { model.selectAllClips() }
+                    .keyboardShortcut("a", modifiers: .command)
+                Button("Deselect All") { model.clearSelection() }
+                    .keyboardShortcut(.escape, modifiers: [])
+                Divider()
+                Button("Move Selection To…") { model.chooseMoveDestination(for: model.actionIds()) }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                    .disabled(model.selection == nil || model.moveProgress != nil)
+                Button("Undo Last Move") { model.undoLastMove() }
+                    .disabled(!model.canUndoMove || model.moveProgress != nil)
+                Divider()
+                Button("Proxy…") { model.showProxy = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                Button("Cache…") { model.showCache = true }
+                    .keyboardShortcut(",", modifiers: .command)
+            }
+        }
+    }
+}
+
+/// The window's content, shared by the `WindowGroup` and `--snapshot --view` so the snapshot renders
+/// exactly what ships.
+struct AppRoot: View {
+    @ObservedObject var model: LibraryModel
+
+    /// The smallest window the layout is drawn for: both panes at their floors (180, 300), the card at
+    /// 504 with the table scrolling sideways, every toolbar control whole. A `WindowGroup` takes its
+    /// minimum size from the content's, so the window cannot be dragged below this.
+    static let minimumSize = CGSize(width: 1020, height: 620)
+    static let defaultSize = CGSize(width: 1440, height: 900)
+
+    /// No `preferredColorScheme`: the window follows the system appearance, now that `Theme` has a light one.
+    var body: some View {
+        LibraryView(model: model)
+            .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
+            .sheet(isPresented: $model.showCache) { CacheSheet(model: model) }
+            .sheet(isPresented: $model.showProxy) { ProxySheet(model: model) }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // A SwiftPM executable has no bundle, so it launches as an accessory by default.
+        NSApp.setActivationPolicy(.regular)
+        // A retired setting is deleted here, not just ignored: leaving `HighlightRecovery` in defaults is
+        // what made an earlier dead transform keep applying after its control was removed.
+        UserDefaults.standard.removeObject(forKey: LivePlayerController.recoveryKey)
+        // Inside MCVault.app this is already the bundle icon; set explicitly so a run from
+        // `swift run` still shows the app's own mark in the Dock and in About.
+        if let icon = AppMark.icon { NSApp.applicationIconImage = icon }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A preview that just looped leaves its decoder writing the audio sidecar for a couple of seconds.
+    /// Quitting must not orphan it with its scratch directory.
+    func applicationWillTerminate(_ notification: Notification) {
+        LiveFrameSource.settleTails(timeout: 0)
+    }
+}
+
+// MARK: - Model
+
+enum ViewMode: String, CaseIterable { case list = "List", grid = "Grid", calendar = "Calendar" }
+
+/// A column in the list view, which doubles as its sort key.
+enum SortKey: String, CaseIterable {
+    case file, shot, duration, fps, resolution, iso, shutter, lens, device
+    /// Not a library column; the phone browser sorts by it.
+    case size
+
+    var title: String {
+        switch self {
+        case .file: "FILE"; case .shot: "SHOT"; case .duration: "DUR"; case .fps: "FPS"
+        case .resolution: "RESOLUTION"; case .iso: "ISO"; case .shutter: "SHUTTER"
+        case .lens: "LENS"; case .device: "DEVICE"; case .size: "SIZE"
+        }
+    }
+}
+
+struct VolumeRow: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let count: Int
+    let bytes: Int64
+}
+
+struct FolderRow: Identifiable, Hashable {
+    var id: String { path }
+    let name: String
+    let path: String
+    let count: Int
+}
+
+@MainActor
+final class LibraryModel: ObservableObject {
+    @Published var clips: [Clip] = []
+    @Published var volumes: [VolumeRow] = []
+    /// Selection lives in the core so ⌘/⇧ rules are tested rather than eyeballed.
+    @Published private(set) var selectionState = SelectionState()
+    @Published var selectedVolume: String?
+    @Published var selectedFolder: String?
+    @Published var drillDown = true
+    @Published var search = ""
+    // MCVAULT_VIEW=grid starts in grid view (handy for screenshots and demos).
+    @Published var mode: ViewMode = ViewMode(rawValue: ProcessInfo.processInfo.environment["MCVAULT_VIEW"] ?? "") ?? .list
+    @Published var problems: [String] = []
+
+    // MARK: filters + sorting
+
+    /// Structured filters sit alongside the free-text search. nil means "any".
+    @Published var filterDevice: String?
+    @Published var filterLens: Double?
+    @Published var filterFPS: Double?
+    @Published var filterResolution: String?
+    /// Set by clicking a day in the calendar view.
+    @Published var filterDay: Date?
+    /// The clips every filter except Day admits. The calendar counts these, so picking a day does not
+    /// empty the rest of the month.
+    @Published private(set) var dayScope: [Clip] = []
+    /// The month the calendar shows. Its header and the day-detail column both read it.
+    @Published var calendarMonth: Date = LibraryModel.monthStart(Date())
+
+    static func monthStart(_ date: Date) -> Date {
+        Calendar.current.date(from: Calendar.current.dateComponents([.year, .month], from: date)) ?? date
+    }
+
+    /// Picks a calendar day (nil clears it), through the same Day filter the filter bar shows.
+    func pickDay(_ day: Date?) {
+        filterDay = day.map { Calendar.current.startOfDay(for: $0) }
+        applyFilters()
+    }
+
+    // Curation filters. These are what a saved view is mostly made of.
+    @Published var filterTag: String?
+    @Published var filterMinRating = 0          // 0 = any, 1...5 = at least this many stars
+    @Published var filterFlag: Int?             // nil = any, 1 = picks only, -1 = rejects only
+    /// Only clips currently mounted as a DNG sequence: the fast path to unmounting a few, since the
+    /// browser then narrows to exactly the rows that hold a mount.
+    @Published var filterMountedOnly = false
+    /// nil = every clip, true = only clips with a proxy, false = only clips without one.
+    @Published var filterProxy: Bool? = nil
+    /// Raw container or a DirectLog movie — the one facet that has to exist once a library holds both.
+    @Published var filterKind: MediaKind? = nil
+
+    @Published var savedViews: [SavedView] = []
+    /// Tag → clip count, for autocomplete and the sidebar.
+    @Published var tagCounts: [(tag: String, count: Int)] = []
+
+    @Published var sortKey: SortKey = .shot
+    @Published var sortAscending = false
+
+    /// Colour settings from earlier builds. Nothing reads them any more; they are cleared so a stale
+    /// value (one machine had `tone3 = custom`, which played raw Apple Log with no LUT) cannot linger.
+    private static let retiredColourKeys = ["tone3", "gamut2", "wb4", "previewSaturation", "wbStrength", "ootf"]
+
+    /// Grid tile width in points, user-adjustable and remembered between launches.
+    @Published var tileWidth: CGFloat = CGFloat(UserDefaults.standard.object(forKey: "tileWidth") as? Double ?? 190) {
+        didSet { UserDefaults.standard.set(Double(tileWidth), forKey: "tileWidth") }
+    }
+
+    func toggleSort(_ key: SortKey) {
+        if sortKey == key { sortAscending.toggle() }
+        else {
+            sortKey = key
+            // Dates and numbers read best newest/largest first; text reads best A-Z.
+            sortAscending = (key == .file || key == .device || key == .resolution)
+        }
+        applyFilters()
+    }
+    /// Expanded directories in the sidebar, by path.
+    @Published var expandedFolders: Set<String> = []
+    /// Preorder list of the folders the sidebar should draw, collapsed subtrees omitted.
+    @Published private(set) var visibleFolders: [FolderNode] = []
+    private(set) var folderIndex: [String: FolderNode] = [:]
+    private(set) var rootFolders: [String] = []
+    /// Bumped whenever a poster file is rewritten, so views reload instead of showing a stale image.
+    @Published var posterVersion = 0
+    /// How many posters a bulk action still has to process, for the status line.
+    @Published var rotatingCount = 0
+    /// The size of the rotation batch `rotatingCount` counts down from, for the dock's "rotating 1/3".
+    @Published var rotatingTotal = 0
+    /// Live in-app preview: frames are rendered as they decode, nothing is written to disk.
+    @Published var livePreview: LivePlayerController?
+    @Published var previewClipId: Int64?
+    /// The DirectLog clip in the hero, and the player showing it. Separate from `livePreview` because the
+    /// file needs no decoder at all — AVFoundation plays it — and the two players share no state.
+    @Published var movieClip: Clip?
+    @Published var moviePlayer: MoviePlayerController?
+
+    /// Log <-> Standard. Standard is the Resolve CST transform and the default; Log shows the decoder's
+    /// own Apple Log output, untransformed, for judging exposure.
+    @Published var showLog: Bool = UserDefaults.standard.bool(forKey: "showLog") {
+        didSet {
+            UserDefaults.standard.set(showLog, forKey: "showLog")
+            // Reopening the preview mutates @Published state; doing it inline inside the button's view
+            // update can wedge the view hierarchy, so it happens on the next runloop turn.
+            if let id = previewClipId {
+                Task { @MainActor in
+                    guard let clip = self.allClips.first(where: { $0.id == id }) else { return }
+                    self.stopPreview()
+                    self.preview(clip)
+                }
+            }
+        }
+    }
+    /// Every clip currently mounted as a DNG sequence, discovered from the filesystem + kernel table so
+    /// it stays true across restarts and for mounts this app did not create.
+    @Published var mounts: [MountedClip] = []
+    /// The catalogue ids behind `mounts`, kept beside it so a tile or a row can ask "is this mounted?"
+    /// in O(1) — the grid draws sixty of them per pass and the filter walks the whole library.
+    @Published private(set) var mountedClipIDs: Set<Int64> = []
+    /// True while a mount-table read is in flight, so a burst of reloads cannot queue several of them.
+    private var mountsBusy = false
+    @Published var mountingCount = 0
+
+    private(set) var catalog: Catalog?
+    private(set) var allClips: [Clip] = []
+
+    // MARK: moving clips (MoveUI.swift)
+
+    /// The batch in flight, for the status bar; nil when idle.
+    @Published var moveProgress: ClipMover.Progress?
+    /// The last move, undo or import, kept after its sheet closes: the dock's done pill and Move summary.
+    @Published var lastMove: MoveSummary?
+    /// The finished batch, shown as a summary sheet.
+    @Published var moveSummary: MoveSummary?
+    @Published var canUndoMove = ClipMover.canUndo()
+
+    // MARK: refreshing the library
+
+    /// A scan walks the disk, so it runs off the main actor and reports only progress back here.
+    @Published var refreshing = false
+    @Published var refreshStatus = ""
+    @Published var refreshProgress: Double = 0
+
+    /// Re-index every mounted volume the catalogue knows, then reload.
+    ///
+    /// `reload()` is a database read. A folder written by an offload, a Finder copy or a card reader
+    /// stays invisible until something walks the disk, and nothing in this app used to do that except
+    /// the hook that runs straight after a phone offload — so footage arriving any other way needed
+    /// `mcindex scan` in a terminal, and relaunching showed the same old list. This is that walk,
+    /// in-process: `Scanner` is the same indexer the CLI uses, so there is no subprocess to find, no
+    /// stale copy of it, and no second catalogue to keep in sync.
+    func refreshLibrary() {
+        guard !refreshing else { return }
+        let roots = refreshRoots()
+        guard !roots.isEmpty else {
+            notice = "Nothing to refresh — no known volume is mounted."
+            return
+        }
+        let url = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+        refreshing = true
+        refreshProgress = 0
+        refreshStatus = roots.count == 1
+            ? "scanning \(roots[0].lastPathComponent)…"
+            : "scanning \(roots.count) locations…"
+        notice = nil
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .utility) { () -> (Int, [(String, String)]) in
+                guard let catalog = try? Catalog(url: url) else {
+                    return (0, [("<catalogue>", "could not be opened")])
+                }
+                let scan = Scanner.scan(roots: roots, catalog: catalog) { progress in
+                    // Six files are indexed at a time; a repaint per file is not worth a main-actor hop.
+                    guard progress.completed == progress.total || progress.completed % 8 == 0 else { return }
+                    let fraction = progress.total == 0
+                        ? 1 : Double(progress.completed) / Double(progress.total)
+                    let done = progress.completed, total = progress.total, current = progress.current
+                    Task { @MainActor in
+                        self.refreshProgress = fraction
+                        self.refreshStatus = "\(done)/\(total) · \(current)"
+                    }
+                }
+                return (scan.ok, scan.failed)
+            }.value
+
+            self.refreshing = false
+            self.refreshProgress = 1
+            self.refreshStatus = ""
+            self.reload()
+            let failed = outcome.1
+            if failed.isEmpty {
+                self.notice = "Refresh: \(outcome.0) clip\(outcome.0 == 1 ? "" : "s") indexed."
+            } else {
+                self.notice = "Refresh: \(outcome.0) indexed, \(failed.count) failed."
+                self.problems = failed.prefix(3).map {
+                    "\(($0.0 as NSString).lastPathComponent): \($0.1)"
+                }
+            }
+        }
+    }
+
+    /// The roots a refresh walks: every mounted volume the catalogue already knows.
+    ///
+    /// A volume holding clips is walked from its root. The boot volume is different — its clips live
+    /// in project folders, not at `/` — so only the folders that already hold indexed clips are
+    /// walked, which is both far faster and less alarming than a recursive pass over the system disk.
+    private func refreshRoots() -> [URL] {
+        let mounted = VolumeCatalog.mountedNames()
+        let boot = (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName)
+            ?? "Macintosh HD"
+        var roots: [URL] = []
+        var seen = Set<String>()
+        for row in volumes where mounted.contains(row.name) {
+            if row.name == boot {
+                let folders = Set(allClips.filter { $0.volume == boot }
+                    .map { ($0.path as NSString).deletingLastPathComponent })
+                for folder in folders.sorted() where seen.insert(folder).inserted {
+                    roots.append(URL(fileURLWithPath: folder))
+                }
+            } else if seen.insert(VolumeCatalog.root(ofVolume: row.name).path).inserted {
+                roots.append(VolumeCatalog.root(ofVolume: row.name))
+            }
+        }
+        return roots
+    }
+
+    init() {
+        for key in Self.retiredColourKeys { UserDefaults.standard.removeObject(forKey: key) }
+        let url = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+        do {
+            catalog = try Catalog(url: url)
+        } catch {
+            problems.append("catalogue: \(error)")
+        }
+        reload()
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            // Plugging a disk in is exactly the moment the app is brought forward, so this is the cheapest
+            // place to notice that a volume came back.
+            Task { @MainActor in self?.refreshVolumeState() }
+        }
+    }
+
+    /// The focused clip — what the inspector describes.
+    var selection: Int64? { selectionState.primary }
+    var selectedIds: Set<Int64> { selectionState.ids }
+    var selectionCount: Int { selectionState.count }
+    var selectedClip: Clip? { clips.first { $0.id == selection } }
+    var selectedClips: [Clip] { clips.filter { selectedIds.contains($0.id) } }
+
+    func click(_ clip: Clip, command: Bool = false, shift: Bool = false) {
+        selectionState.click(clip.id, order: clips.map(\.id), command: command, shift: shift)
+        if let playing = previewClipId, playing != clip.id { stopPreview() }
+    }
+
+    /// Play the clip in the window. The first frame arrives as soon as the decoder starts: no
+    /// transcode, no cache, no intermediate file.
+    func preview(_ clip: Clip) {
+        Self.log("preview(\(clip.id)) enter, currently \(previewClipId.map(String.init) ?? "none")")
+        // A DirectLog movie is not decoded: the file already is a movie, so AVFoundation presents it.
+        if clip.kind == .movie {
+            if movieClip?.id == clip.id {
+                moviePlayer?.togglePlayback()
+                return
+            }
+            stopPreview()
+            let player = MoviePlayerController()
+            player.play(path: clip.path)
+            moviePlayer = player
+            movieClip = clip
+            return
+        }
+        // Same clip already loaded: this is a pause/resume, not a reload. Reloading would drop the very
+        // frame the timeline is sitting on.
+        if previewClipId == clip.id {
+            livePreview?.togglePlayback()
+            return
+        }
+        stopPreview()
+        let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
+        let live = LivePlayerController()
+        live.play(path: clip.path, width: clip.width, height: clip.height,
+                  fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation ?? 0,
+                  log: showLog)
+        livePreview = live
+        previewClipId = clip.id
+        Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), log=\(showLog)")
+    }
+
+    @Published var showCache = false
+    @Published var showProxy = false
+
+    // MARK: - proxies
+
+    /// Clips whose proxy file exists right now, so a view can say Proxied / No Proxy without a stat each.
+    @Published private(set) var proxiedIDs: Set<Int64> = []
+    @Published private(set) var proxyBusy = false
+    @Published private(set) var proxyProgress: Double = 0
+    @Published private(set) var proxyStatus = ""
+
+    /// Bake a proxy for every selected clip (or the focused one), one at a time.
+    ///
+    /// Sequential on purpose: two bakes at once fight for the same encoder and the same FUSE mounts, and
+    /// one progress line is easier to read than four. Each clip gets its own catalogue handle inside the
+    /// detached task — the model's handle is not sent across threads.
+    func refreshProxies() { proxiedIDs = ProxyBuilder.proxiedClipIDs() }
+
+    /// Delete the proxies for the selection (or the focused clip). Footage is untouched.
+    func deleteProxies() {
+        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
+        guard !targets.isEmpty, !proxyBusy else { return }
+        for clip in targets { ProxyBuilder.remove(for: clip) }
+        refreshProxies()
+        proxyStatus = "Deleted \(targets.count) prox\(targets.count == 1 ? "y" : "ies")"
+        Self.log("deleteProxies: \(targets.count)")
+    }
+
+    func bakeProxies(mode: ProxyMode) {
+        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips).map(\.id)
+        guard !targets.isEmpty, !proxyBusy else { return }
+        proxyBusy = true
+        proxyProgress = 0
+        proxyStatus = "Preparing \(targets.count) clip(s)"
+        let catalogURL = URL(fileURLWithPath: NSString(string: "~/.mcvault/prototype.db").expandingTildeInPath)
+
+        Task { @MainActor in
+            var problems: [String] = []
+            var baked = 0
+            for (index, id) in targets.enumerated() {
+                let span = 1.0 / Double(targets.count)
+                let base = Double(index) * span
+                let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ProxyArtifact, Error> in
+                    do {
+                        let catalog = try Catalog(url: catalogURL)
+                        guard let clip = try catalog.find(where: "id = \(id)", limit: 1).first else {
+                            return .failure(ProxyBuilderError.bakeFailed("clip \(id) is not in the catalogue"))
+                        }
+                        let artifact = try ProxyBuilder.build(clip: clip, catalog: catalog, mode: mode,
+                                                              codec: ProxyBuilder.codec()) { fraction, status in
+                            Task { @MainActor [weak self] in
+                                self?.proxyProgress = base + span * fraction
+                                self?.proxyStatus = "\(ProxyBuilder.stem(of: clip)): \(status)"
+                            }
+                        }
+                        return .success(artifact)
+                    } catch {
+                        return .failure(error)
+                    }
+                }.value
+                switch outcome {
+                case .success: baked += 1
+                case let .failure(error): problems.append("\(id): \(error.localizedDescription)")
+                }
+            }
+            proxyBusy = false
+            proxyProgress = 1
+            if problems.isEmpty {
+                proxyStatus = "Baked \(baked) proxy \(baked == 1 ? "file" : "files") · \(mode.title.lowercased())"
+            } else {
+                proxyStatus = "Baked \(baked), \(problems.count) failed — " + problems.joined(separator: "; ")
+            }
+            refreshProxies()
+            Self.log("bakeProxies \(mode.rawValue): \(proxyStatus)")
+        }
+    }
+
+    // MARK: - offline volumes
+
+    /// Volumes the catalogue knows about that are not attached right now. An index row survives a drive
+    /// being unplugged, so without this the app offers to play files that are not on the machine.
+    @Published private(set) var offlineVolumes: Set<String> = []
+
+    func isOffline(_ volume: String) -> Bool { offlineVolumes.contains(volume) }
+
+    /// Snapshot only (`--offline <volume>`): draws a mounted volume as if it were unplugged, so the
+    /// offline tile and the calendar's offline badge can be checked without pulling a disk. Nothing in
+    /// the app calls it, and the next volume refresh undoes it.
+    func simulateOffline(_ names: Set<String>) { offlineVolumes.formUnion(names) }
+
+    func isOffline(_ clip: Clip) -> Bool { offlineVolumes.contains(clip.volume) }
+
+    /// Offline is a property of the volume, so every folder beneath a missing disk is offline too. Without
+    /// this the root dimmed and its children stayed bright, which reads as "the children are fine".
+    func isOfflinePath(_ path: String) -> Bool {
+        guard let v = volumeName(forFolder: path) else { return false }
+        return offlineVolumes.contains(v)
+    }
+
+    /// The volume a folder path lives on, or nil when it is not under /Volumes.
+    func volumeName(forFolder path: String) -> String? {
+        let parts = (path as NSString).pathComponents
+        guard parts.count > 2, parts[1] == "Volumes" else { return nil }
+        return parts[2]
+    }
+
+    var selectedVolumeIsOffline: Bool {
+        if let v = selectedVolume { return offlineVolumes.contains(v) }
+        if let f = selectedFolder, let v = volumeName(forFolder: f) { return offlineVolumes.contains(v) }
+        return false
+    }
+
+    /// Re-reads which volumes are attached. Called on reload and when the app comes forward, which is when a
+    /// disk is usually plugged back in.
+    func refreshVolumeState() {
+        let known = Set(allClips.map(\.volume))
+        offlineVolumes = VolumeCatalog.offline(in: known, mounted: VolumeCatalog.mountedNames())
+    }
+
+    // MARK: - posters
+
+    @Published private(set) var posterBackfillRunning = false
+
+    /// Renders posters for clips that have none — the offloaded, imported and moved-in ones. Posters used to
+    /// come from a decoder that only existed in the research tree, so anything indexed after that had a row
+    /// and no picture. Batched and sequential: each poster is a decode, and thirty at once would stall the
+    /// machine the user is trying to work on.
+    func generateMissingPosters(limit: Int = 40) {
+        // A snapshot only looks: it must not race a running copy of the app writing the same posters.
+        guard let catalog, !posterBackfillRunning, !AppSnapshot.active else { return }
+        // Both checks matter: a row can claim present while its disk is unplugged, and a poster cannot be
+        // rendered from a file that is not there.
+        let missing = allClips.filter {
+            $0.present
+                && !FileManager.default.fileExists(atPath: VaultPaths.posterURL($0.id).path)
+                && FileManager.default.fileExists(atPath: $0.path)
+        }
+        guard !missing.isEmpty else { return }
+        posterBackfillRunning = true
+        let batch = Array(missing.prefix(limit))
+        Task { @MainActor in
+            for clip in batch {
+                let rotation = (try? catalog.appliedRotation(for: clip.id)) ?? 0
+                let request = PosterGenerator.Request(clipId: clip.id, path: clip.path,
+                                                      width: clip.width, height: clip.height,
+                                                      fps: clip.fps ?? 24, rotation: rotation,
+                                                      frameCount: clip.numFrames, kind: clip.kind)
+                let outcome = await Task.detached(priority: .utility) {
+                    PosterGenerator.render(request, to: VaultPaths.posterURL(clip.id))
+                }.value
+                if case .written = outcome {
+                    NotificationCenter.default.post(name: .mcvaultPosterReady, object: clip.id)
+                }
+            }
+            posterBackfillRunning = false
+            if missing.count > batch.count { generateMissingPosters(limit: limit) }
+        }
+    }
+
+    // MARK: - phone offload
+
+    @Published var offloadDevices: [AndroidOffload.Device] = []
+    @Published var offloadSource: String =
+        UserDefaults.standard.string(forKey: "offloadSource") ?? AndroidOffload.defaultSource {
+        didSet { UserDefaults.standard.set(offloadSource, forKey: "offloadSource") }
+    }
+    @Published var offloadDestination: String =
+        UserDefaults.standard.string(forKey: "offloadDestination")
+        ?? NSString(string: "~/Movies/MotionCam Offload").expandingTildeInPath {
+        didSet { UserDefaults.standard.set(offloadDestination, forKey: "offloadDestination") }
+    }
+    @Published var offloadSerial: String?
+    @Published var offloadFiles: [AndroidOffload.RemoteFile] = []
+    @Published var offloadStatus = ""
+    @Published var offloadProgress = 0.0
+    @Published var offloadRunning = false
+    @Published var offloadIndexAfter = true
+
+    // MARK: phones as volumes (PhoneBrowser.swift)
+
+    /// The phone being browsed; when set it replaces the clip views.
+    @Published var selectedPhone: String?
+    @Published var phoneStorage: [String: AndroidOffload.Storage] = [:]
+    @Published var phoneNew: [String: AndroidOffload.NewSince] = [:]
+    @Published var phoneDiscovering = false
+    @Published var phoneDiscoveryError: String?
+    /// No adb on this Mac: the PHONES section is hidden rather than nagging.
+    @Published var adbMissing = false
+    @Published var phoneFolder = ""
+    @Published var phoneEntries: [AndroidOffload.RemoteEntry] = []
+    @Published var phoneLoading = false
+    @Published var phoneError: String?
+    @Published var phoneSelection = SelectionState()
+    @Published var transferMode: AndroidOffload.Mode = .copy
+    /// Copy mode only. Offload always verifies md5 and offers no switch.
+    @Published var copyVerifyHash = false
+    @Published var pendingTransfer: PendingTransfer?
+    @Published var transferSummary: TransferSummary?
+    @Published var receipts: [(url: URL, receipt: OffloadReceipt)] = ReceiptStore.load()
+    var phoneIds: [String: Int64] = [:]
+    var phoneListingToken = 0
+    var lastPhoneDiscovery: Date?
+    var transferStop = StopFlag()
+    /// The batch the phone screen draws: running, or the last one until the next starts.
+    @Published var transferBatch: TransferBatch?
+    /// Each phone's clips under its source folder, from discovery's listing: the sidebar's counts and tree.
+    @Published var phoneClipFiles: [String: [AndroidOffload.RemoteFile]] = [:]
+    var destinationPlanCache: (key: String, plan: DestinationPlan)?
+    /// "name|size" → local clip id, for showing a phone clip with the poster of its local twin.
+    var localByNameSize: [String: Int64] = [:]
+
+    var offloadBytes: Int64 { offloadFiles.reduce(0) { $0 + $1.size } }
+
+    func scanOffloadSource() {
+        guard let serial = offloadSerial else {
+            offloadStatus = "Choose a phone first."
+            return
+        }
+        offloadStatus = "Scanning \(offloadSource)…"
+        offloadFiles = []
+        let source = offloadSource
+        Task { @MainActor in
+            do {
+                let files = try await Task.detached {
+                    try AndroidOffload.list(source: source, serial: serial)
+                }.value
+                self.offloadFiles = files
+                self.offloadStatus = "\(files.count) file(s), \(self.bytes(self.offloadBytes))"
+            } catch {
+                self.offloadStatus = "\(error)"
+            }
+        }
+    }
+
+    // MARK: - mounts
+
+    func selectClip(id: Int64) {
+        if let clip = clips.first(where: { $0.id == id }) { click(clip) }
+    }
+
+    /// Reads the kernel mount table, which is an external call that can wedge: a dead FUSE mount makes
+    /// `/sbin/mount` unkillable, and this used to run on the main thread during launch — the app sat in
+    /// `applicationWillFinishLaunching` and never drew a window. It now runs off the main thread, keeps the
+    /// previous list until the fresh one lands, and cannot overlap itself.
+    func refreshMounts() {
+        guard !mountsBusy else { return }
+        mountsBusy = true
+        let refs = allClips.compactMap {
+            MountRegistry.ClipRef(clipPath: $0.path, id: $0.id, frames: $0.numFrames)
+        }
+        Task { @MainActor in
+            let points = await Task.detached(priority: .userInitiated) { MountRegistry.points() }.value
+            mounts = MountRegistry.rows(points: points, clips: refs)
+            mountedClipIDs = Set(mounts.compactMap(\.clipID))
+            mountsBusy = false
+        }
+    }
+
+    /// True when this clip is mounted as a DNG sequence right now — what the tile badge and the
+    /// Mounted filter both read.
+    func isMounted(_ clip: Clip) -> Bool { mountedClipIDs.contains(clip.id) }
+
+    func mount(for clip: Clip) -> MountedClip? {
+        mounts.first { $0.clipPath == clip.path }
+    }
+
+    /// Mount everything selected. Sequential by design: FUSE mounts that race each other time out and
+    /// look like failures.
+    func mountSelection() {
+        Self.log("\(#function) enter, selection=\(selectedIds.count)")
+        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
+            .map { (id: $0.id, path: $0.path) }
+        guard !targets.isEmpty else { return }
+        mountingCount = targets.count
+        Task { @MainActor in
+            let results = await Task.detached(priority: .userInitiated) {
+                MountRegistry.mountAll(clipIDs: targets)
+            }.value
+            for r in results where !r.ok { problems.append("mount \(r.id): \(r.note)") }
+            mountingCount = 0
+            refreshMounts()
+        }
+    }
+
+    func unmountSelection() {
+        Self.log("\(#function) enter, selection=\(selectedIds.count)")
+        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
+        for clip in targets { try? MountRegistry.unmount(clipPath: clip.path) }
+        refreshMounts()
+    }
+
+    func unmountEverything() {
+        MountRegistry.unmountAll()
+        refreshMounts()
+    }
+
+    func revealMount(_ mount: MountedClip) {
+        NSWorkspace.shared.activateFileViewerSelecting([mount.mountPoint])
+    }
+
+    func stopPreview() {
+        Self.log("stopPreview(\(previewClipId.map(String.init) ?? "none"))")
+        livePreview?.stop()
+        livePreview = nil
+        previewClipId = nil
+        moviePlayer?.stop()
+        moviePlayer = nil
+        movieClip = nil
+    }
+
+    func selectAllClips() {
+        if selectedPhone != nil { phoneSelection.selectAll(phoneVisibleClips.map { phoneId($0.path) }) }
+        else { selectionState.selectAll(clips.map(\.id)) }
+    }
+    func clearSelection() {
+        if selectedPhone != nil { phoneSelection.clear() } else { selectionState.clear() }
+    }
+
+    /// Folders that directly contain clips under the current volume.
+    var folders: [FolderRow] {
+        var counts: [String: Int] = [:]
+        for c in allClips where selectedVolume == nil || c.volume == selectedVolume {
+            let dir = (c.path as NSString).deletingLastPathComponent
+            counts[dir, default: 0] += 1
+        }
+        return counts
+            .map { FolderRow(name: ($0.key as NSString).lastPathComponent, path: $0.key, count: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Nudge every selected poster a quarter turn. Yields between clips so a bulk action over a
+    /// hundred assets does not freeze the window, and so each tile updates as it lands.
+    func rotateSelection(turns: Int = 1) {
+        guard let catalog else { return }
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard !ids.isEmpty else { return }
+        let thumbs = VaultPaths.posters
+        rotatingCount = ids.count
+        rotatingTotal = ids.count
+        Task { @MainActor in
+            for id in ids {
+                do { _ = try PosterStore.rotate(catalog: catalog, clipId: id, thumbsDir: thumbs, turns: turns) }
+                catch { problems.append("rotate \(id): \(error)") }
+                posterVersion += 1
+                rotatingCount -= 1
+                await Task.yield()
+            }
+            problems.removeAll { $0.hasPrefix("rotate") }
+        }
+    }
+
+    func reload() {
+        refreshProxies()
+        guard let catalog else { return }
+        problems = []
+        do {
+            allClips = try catalog.find(order: "shot_at DESC", limit: 20_000)
+
+            var byVolume: [String: (Int, Int64)] = [:]
+            for c in allClips {
+                var e = byVolume[c.volume] ?? (0, 0)
+                e.0 += 1; e.1 += c.fileSize
+                byVolume[c.volume] = e
+            }
+            refreshTags()
+            refreshSavedViews()
+            localByNameSize = Dictionary(allClips.map { ("\(($0.path as NSString).lastPathComponent)|\($0.fileSize)", $0.id) },
+                                         uniquingKeysWith: { a, _ in a })
+            volumes = byVolume
+                .map { VolumeRow(name: $0.key, count: $0.value.0, bytes: $0.value.1) }
+                .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            offlineVolumes = VolumeCatalog.offline(in: Set(byVolume.keys),
+                                                   mounted: VolumeCatalog.mountedNames())
+        } catch {
+            problems.append("read: \(error)")
+        }
+        rebuildFolderTree()
+        refreshMounts()
+        applyFilters()
+        generateMissingPosters()
+    }
+
+    /// Rebuilds the location hierarchy from the clips currently in scope. The tree itself lives in
+    /// MCRAWCore so it can be tested without a window.
+    func rebuildFolderTree() {
+        let scoped = allClips.filter { selectedVolume == nil || $0.volume == selectedVolume }
+        let built = LocationTree.build(paths: scoped.map(\.path), volumes: scoped.map(\.volume))
+        folderIndex = built.index
+        rootFolders = built.roots
+
+        // Open the roots and their immediate children on first build, so the shape is visible.
+        if expandedFolders.isEmpty {
+            var seed = Set(rootFolders)
+            for root in rootFolders { seed.formUnion(built.index[root]?.children ?? []) }
+            expandedFolders = seed
+        }
+        flattenFolders()
+    }
+
+    private func flattenFolders() {
+        visibleFolders = LocationTree.visible(roots: rootFolders, index: folderIndex, expanded: expandedFolders)
+    }
+
+    func toggleFolder(_ path: String) {
+        if expandedFolders.contains(path) { expandedFolders.remove(path) }
+        else { expandedFolders.insert(path) }
+        flattenFolders()
+    }
+
+    func selectVolume(_ name: String?) {
+        selectedPhone = nil
+        selectedVolume = name
+        selectedFolder = nil
+        expandedFolders = []
+        folderIndex = [:]
+        rebuildFolderTree()
+        refreshMounts()
+        applyFilters()
+    }
+
+    /// The whole library: no volume, folder or phone picked. The sidebar's LIBRARY rows are selected
+    /// only in this state.
+    var showingLibrary: Bool { selectedPhone == nil && selectedVolume == nil && selectedFolder == nil }
+
+    var picksCount: Int { allClips.reduce(0) { $0 + ($1.flag == 1 ? 1 : 0) } }
+
+    /// The sidebar's All clips and Picks. Picks is the Flag filter set to picks over the whole library,
+    /// so the sidebar and the filter bar cannot disagree about what is showing; All clips clears that
+    /// one filter (and only that one) so the two rows toggle.
+    func showLibrary(picksOnly: Bool) {
+        if picksOnly { filterFlag = 1 } else if filterFlag == 1 { filterFlag = nil }
+        selectVolume(nil)
+    }
+
+    func applyFilters() {
+        var rows = allClips
+
+        if let v = selectedVolume {
+            rows = rows.filter { $0.volume == v }
+        }
+
+        if let folder = selectedFolder {
+            if drillDown {
+                // Recursive: everything beneath the folder, at any depth.
+                rows = rows.filter { $0.path.hasPrefix(folder + "/") && $0.path != folder }
+            } else {
+                // Direct children only.
+                rows = rows.filter { ($0.path as NSString).deletingLastPathComponent == folder }
+            }
+        }
+
+        if let d = filterDevice { rows = rows.filter { ($0.deviceModel ?? "") == d } }
+        if let l = filterLens { rows = rows.filter { abs(($0.lensMM ?? -1) - l) < 0.51 } }
+        if let f = filterFPS { rows = rows.filter { abs(($0.fps ?? -1) - f) < 0.05 } }
+        if let r = filterResolution { rows = rows.filter { "\($0.width)×\($0.height)" == r } }
+
+        if let tag = filterTag {
+            rows = rows.filter { TagList.contains($0.tags, tag: tag) }
+        }
+        if filterMinRating > 0 {
+            rows = rows.filter { $0.rating >= filterMinRating }
+        }
+        if let flag = filterFlag {
+            rows = rows.filter { $0.flag == flag }
+        }
+        // Mounted is a property of the file on disk, not of the row, so it reads the registry rather
+        // than a column: a mount can appear or vanish without the catalogue changing.
+        if let wantProxy = filterProxy {
+            // `rows`, not `clips`: the rows being narrowed are the local array, and assigning to
+            // `clips` here wrote to the previous result — which the sort below then discarded — so the
+            // chip lit up and the list did not move.
+            rows = rows.filter { proxiedIDs.contains($0.id) == wantProxy }
+        }
+        if let kind = filterKind {
+            rows = rows.filter { $0.kind == kind }
+        }
+        if filterMountedOnly {
+            let ids = mountedClipIDs
+            rows = rows.filter { ids.contains($0.id) }
+        }
+
+        if !search.isEmpty {
+            let q = search.lowercased()
+            rows = rows.filter {
+                $0.path.lowercased().contains(q)
+                    || ($0.deviceModel ?? "").lowercased().contains(q)
+                    || $0.volume.lowercased().contains(q)
+            }
+        }
+
+        // Day last: the filters are an intersection, so the order does not change the result, and the
+        // rows before it are what the calendar draws.
+        dayScope = rows
+        if let day = filterDay {
+            let cal = Calendar.current
+            rows = rows.filter {
+                guard let t = $0.shotAt else { return false }
+                return cal.isDate(Date(timeIntervalSince1970: t), inSameDayAs: day)
+            }
+        }
+
+        clips = sorted(rows)
+        selectionState.reconcile(with: clips.map(\.id))
+        if selectedPhone != nil {
+            phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
+        }
+    }
+
+    private func sorted(_ rows: [Clip]) -> [Clip] {
+        let ordered: [Clip]
+        switch sortKey {
+        case .file:      ordered = rows.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        case .shot:      ordered = rows.sorted { ($0.shotAt ?? 0) < ($1.shotAt ?? 0) }
+        case .duration:  ordered = rows.sorted { ($0.durationS ?? 0) < ($1.durationS ?? 0) }
+        case .fps:       ordered = rows.sorted { ($0.fps ?? 0) < ($1.fps ?? 0) }
+        case .resolution: ordered = rows.sorted { ($0.width * $0.height) < ($1.width * $1.height) }
+        case .iso:       ordered = rows.sorted { ($0.iso ?? 0) < ($1.iso ?? 0) }
+        case .shutter:   ordered = rows.sorted { ($0.exposureNs ?? 0) < ($1.exposureNs ?? 0) }
+        case .lens:      ordered = rows.sorted { ($0.lensMM ?? 0) < ($1.lensMM ?? 0) }
+        case .device:    ordered = rows.sorted { ($0.deviceModel ?? "").localizedStandardCompare($1.deviceModel ?? "") == .orderedAscending }
+        case .size:      ordered = rows.sorted { $0.fileSize < $1.fileSize }
+        }
+        return sortAscending ? ordered : ordered.reversed()
+    }
+
+    /// Distinct values for the filter menus, from the clips in the current volume/folder scope.
+    var deviceOptions: [String] {
+        Array(Set(allClips.compactMap(\.deviceModel))).sorted()
+    }
+    var lensOptions: [Double] {
+        Array(Set(allClips.compactMap(\.lensMM).map { ($0 * 10).rounded() / 10 })).sorted()
+    }
+    var fpsOptions: [Double] {
+        Array(Set(allClips.compactMap(\.fps).map { ($0 * 100).rounded() / 100 })).sorted()
+    }
+    var resolutionOptions: [String] {
+        Array(Set(allClips.map { "\($0.width)×\($0.height)" })).sorted()
+    }
+
+    // MARK: annotations
+
+    /// The .mcraw is never rewritten; ratings, labels, tags and notes live in the catalogue.
+    func setRating(_ rating: Int) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        for id in ids {
+            try? catalog.updateMeta(clipId: id, rating: rating)
+            patchClip(id) { $0.rating = rating }
+        }
+        objectWillChange.send()
+    }
+
+    func setLabel(_ label: String?) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        for id in ids {
+            try? catalog.updateMeta(clipId: id, label: .some(label))
+            patchClip(id) { $0.label = label }
+        }
+        objectWillChange.send()
+    }
+
+    func setFlag(_ flag: Int) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        for id in ids {
+            try? catalog.updateMeta(clipId: id, flag: flag)
+            patchClip(id) { $0.flag = flag }
+        }
+        objectWillChange.send()
+    }
+
+    /// Tags are stored comma-separated on the clip and toggled from the inspector, so the vocabulary
+    /// stays consistent instead of drifting into "interview", "Interview", "int".
+    func toggleTag(_ tag: String) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        let wanted = tag.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !wanted.isEmpty else { return }
+        for id in ids {
+            guard let clip = allClips.first(where: { $0.id == id }) else { continue }
+            let value = TagList.contains(clip.tags, tag: wanted)
+                ? TagList.removing(wanted, from: clip.tags)
+                : TagList.adding(wanted, to: clip.tags)
+            try? catalog.updateMeta(clipId: id, tags: .some(value))
+            patchClip(id) { $0.tags = value }
+        }
+        refreshTags()
+        objectWillChange.send()
+    }
+
+    func addTag(_ tag: String) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        for id in ids {
+            guard let clip = allClips.first(where: { $0.id == id }) else { continue }
+            let value = TagList.adding(tag, to: clip.tags)
+            guard value != clip.tags else { continue }
+            try? catalog.updateMeta(clipId: id, tags: .some(value))
+            patchClip(id) { $0.tags = value }
+        }
+        refreshTags()
+        objectWillChange.send()
+    }
+
+    func removeTag(_ tag: String) {
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard let catalog, !ids.isEmpty else { return }
+        for id in ids {
+            guard let clip = allClips.first(where: { $0.id == id }) else { continue }
+            let value = TagList.removing(tag, from: clip.tags)
+            try? catalog.updateMeta(clipId: id, tags: .some(value))
+            patchClip(id) { $0.tags = value }
+        }
+        refreshTags()
+        objectWillChange.send()
+    }
+
+    func refreshTags() {
+        tagCounts = (try? catalog?.tagCounts()) ?? []
+    }
+
+    // MARK: saved views
+
+    /// Everything that decides which clips are on screen, and in what order.
+    struct ViewState: Codable, Equatable {
+        var volume: String?
+        var folder: String?
+        var drillDown = false
+        var search = ""
+        var device: String?
+        var lens: Double?
+        var fps: Double?
+        var resolution: String?
+        var day: Date?
+        var tag: String?
+        var minRating = 0
+        var flag: Int?
+        var sortKey = SortKey.shot.rawValue
+        var ascending = false
+        var mode = ViewMode.list.rawValue
+    }
+
+    func snapshotView() -> ViewState {
+        ViewState(volume: selectedVolume, folder: selectedFolder, drillDown: drillDown,
+                  search: search, device: filterDevice, lens: filterLens, fps: filterFPS,
+                  resolution: filterResolution, day: filterDay, tag: filterTag,
+                  minRating: filterMinRating, flag: filterFlag,
+                  sortKey: sortKey.rawValue, ascending: sortAscending, mode: mode.rawValue)
+    }
+
+    func apply(_ view: ViewState) {
+        selectedVolume = view.volume
+        selectedFolder = view.folder
+        drillDown = view.drillDown
+        search = view.search
+        filterDevice = view.device
+        filterLens = view.lens
+        filterFPS = view.fps
+        filterResolution = view.resolution
+        filterDay = view.day
+        filterTag = view.tag
+        filterMinRating = view.minRating
+        filterFlag = view.flag
+        sortKey = SortKey(rawValue: view.sortKey) ?? .shot
+        sortAscending = view.ascending
+        mode = ViewMode(rawValue: view.mode) ?? .list
+        applyFilters()
+    }
+
+    func saveCurrentView(named name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, let catalog else { return }
+        guard let data = try? JSONEncoder().encode(snapshotView()),
+              let json = String(data: data, encoding: .utf8) else { return }
+        _ = try? catalog.saveView(name: trimmed, payload: json)
+        refreshSavedViews()
+        notice = "Saved view \"\(trimmed)\""
+    }
+
+    func applySavedView(_ view: SavedView) {
+        guard let data = view.payload.data(using: .utf8),
+              let state = try? JSONDecoder().decode(ViewState.self, from: data) else { return }
+        apply(state)
+    }
+
+    func deleteSavedView(_ view: SavedView) {
+        try? catalog?.deleteView(id: view.id)
+        refreshSavedViews()
+    }
+
+    func refreshSavedViews() {
+        savedViews = (try? catalog?.savedViews()) ?? []
+    }
+
+    func setNotes(_ notes: String) {
+        guard let id = selection, let catalog else { return }
+        try? catalog.updateMeta(clipId: id, notes: .some(notes.isEmpty ? nil : notes))
+        patchClip(id) { $0.notes = notes.isEmpty ? nil : notes }
+        objectWillChange.send()
+    }
+
+    private func patchClip(_ id: Int64, _ mutate: (inout Clip) -> Void) {
+        if let i = allClips.firstIndex(where: { $0.id == id }) { mutate(&allClips[i]) }
+        if let i = clips.firstIndex(where: { $0.id == id }) { mutate(&clips[i]) }
+    }
+
+    // MARK: actions
+
+    /// Append-only trace of what the pane is asked to do. When a control appears dead, this answers the
+    /// only question that matters: did the click arrive, or is something sitting on top of the button.
+    static func log(_ message: String) {
+        let path = VaultPaths.cacheRoot.appendingPathComponent("ui-log.txt").path
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss.SSS"
+        let line = "\(f.string(from: Date()))  \(message)\n"
+        if let h = FileHandle(forWritingAtPath: path) {
+            h.seekToEndOfFile(); h.write(Data(line.utf8)); h.closeFile()
+        } else {
+            try? line.write(toFile: path, atomically: true, encoding: .utf8)
+        }
+    }
+
+    func play(_ clip: Clip) {
+        guard playable(clip) else { return }
+        let providers = Providers.ordered(for: .interactiveDisplay)
+        guard let p = providers.first else { problems = ["no engine available"]; return }
+        do { try p.openInteractive(clip: URL(fileURLWithPath: clip.path)) }
+        catch { problems = ["play: \(error)"] }
+    }
+
+    /// Reports the real reason a clip will not play: an unplugged disk looks identical to a decode failure
+    /// otherwise, and the user has no way to tell which one they are looking at.
+    func playable(_ clip: Clip) -> Bool {
+        if FileManager.default.fileExists(atPath: clip.path) { return true }
+        if isOffline(clip) {
+            notice = "\(clip.volume) is not connected — plug the disk back in to play this clip."
+        } else {
+            notice = "File missing: \(clip.path)"
+        }
+        return false
+    }
+
+    /// Guard for the actions that only exist for a container of raw frames. Says why rather than doing
+    /// nothing: a DirectLog file has no sensor data left in it, so mount, DNG export and a raw proxy bake
+    /// are not "not yet" — they are impossible.
+    func needsRawFrames(_ clip: Clip, for action: String) -> Bool {
+        guard clip.kind == .movie else { return true }
+        notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
+        return false
+    }
+
+    /// Full-resolution player in its own window. Same colour pipeline; only the scale differs.
+    func openPlayerWindow(_ clip: Clip) {
+        guard playable(clip) else { return }
+        let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
+        PlayerWindowController.shared.show(clip: clip, rotation: rotation ?? 0, log: showLog)
+    }
+
+    /// Last transient message, shown in the status bar. Separate from `problems`, which reads as errors.
+    @Published var notice: String?
+
+    /// Export the frame on screen (or the first frame) as a DNG for a stills grade.
+    func exportDNG(_ clip: Clip) {
+        guard playable(clip), needsRawFrames(clip, for: "export a DNG from") else { return }
+        let frame = (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0) + 1
+        let catalog = self.catalog
+        Task { @MainActor in
+            do {
+                let url = try await Task.detached(priority: .userInitiated) {
+                    try DNGExport.export(clipID: clip.id, path: clip.path, frame: frame, catalog: catalog)
+                }.value
+                self.notice = "DNG → \(url.lastPathComponent)"
+            } catch {
+                self.notice = "DNG export failed: \(error)"
+            }
+        }
+    }
+
+    func reveal(_ clip: Clip) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: clip.path)])
+    }
+
+    /// Single-clip mount from a context menu. Goes through the registry so the sidebar list and the
+    /// duplicate check behave the same as the inspector button.
+    func mount(_ clip: Clip) {
+        guard playable(clip), needsRawFrames(clip, for: "mount") else { return }
+        Task { @MainActor in
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try MountRegistry.mount(clipID: clip.id, path: clip.path)
+                }.value
+            } catch {
+                problems.append("mount: \(error)")
+            }
+            refreshMounts()
+        }
+    }
+
+    // MARK: formatting helpers
+
+    static let dateFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM HH:mm"
+        return f
+    }()
+
+    func shot(_ c: Clip) -> String {
+        guard let t = c.shotAt else { return "—" }
+        return Self.dateFmt.string(from: Date(timeIntervalSince1970: t))
+    }
+
+    func duration(_ c: Clip) -> String {
+        guard let d = c.durationS else { return "—" }
+        return String(format: "%.1fs", d)
+    }
+
+    func lens(_ c: Clip) -> String {
+        guard let l = c.lensMM else { return "—" }
+        return String(format: "%.0f mm", l)
+    }
+
+    func shutter(_ c: Clip) -> String {
+        guard let ns = c.exposureNs, ns > 0 else { return "—" }
+        let s = ns / 1_000_000_000
+        if s >= 1 { return String(format: "%.1f s", s) }
+        return "1/\(Int((1 / s).rounded()))"
+    }
+
+    func res(_ c: Clip) -> String { "\(c.width)×\(c.height)" }
+
+    func bytes(_ b: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
+    }
+}
+
+extension Notification.Name {
+    static let mcvaultOffloadProgress = Notification.Name("mcvaultOffloadProgress")
+}
+
+extension Notification.Name {
+    /// Posted with the clip id as the object once a poster has been written, so the grid can swap in the
+    /// image without a full reload.
+    static let mcvaultPosterReady = Notification.Name("mcvaultPosterReady")
+}

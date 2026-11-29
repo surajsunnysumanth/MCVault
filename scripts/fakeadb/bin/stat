@@ -1,0 +1,11 @@
+#!/bin/bash
+# toybox `stat -c FORMAT [--] FILE...`, for the format letters MCVault uses, on top of BSD stat.
+# Logs one line per process so a test can prove a folder was listed by a single stat.
+[ "${1:-}" = "-c" ] || { echo "fake stat: only -c is emulated" >&2; exit 1; }
+fmt="$2"; shift 2
+[ "${1:-}" = "--" ] && shift
+bsd="${fmt//%f/%Xp}"; bsd="${bsd//%s/%z}"; bsd="${bsd//%Y/%m}"; bsd="${bsd//%n/%N}"
+[ -n "${FAKE_ADB_LOG:-}" ] && echo "stat-process files=$#" >> "$FAKE_ADB_LOG"
+st=0
+for f in "$@"; do /usr/bin/stat -f "$bsd" "$f" || st=1; done
+exit $st

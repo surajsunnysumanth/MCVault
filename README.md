@@ -1,0 +1,107 @@
+# MCVault
+
+A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
+
+Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
+editor.
+
+MotionCam is a phone app that records video straight from the camera sensor, before the phone applies its
+own sharpening, smoothing and compression. The pictures are remarkable, but the files are large, the names
+are just numbers, and an ordinary video player often cannot open them at all. MCVault is for filmmakers,
+content creators and curious beginners who have started shooting this way and now have a drive full of
+clips they cannot easily look through. It turns that drive into a library you can browse, rate and search,
+and it helps you hand the good takes to DaVinci Resolve.
+
+## Two ways to shoot, one library
+
+MotionCam records in two ways, and MCVault understands both.
+
+**RAW video (`.mcraw`)** keeps the untouched data from the sensor for every frame, much like a digital
+negative for each moment of a recording. It gives you the most freedom to change colour and brightness
+later — what editors call grading — at the cost of very large files and a picture that has to be
+"developed", the way a negative is, before it looks normal. Because the original data is kept, you can
+return to it and develop the image differently later.
+
+**DirectLog (`.mov`)** takes another route: MotionCam develops and encodes the picture while you record, so
+you get an ordinary movie file. It is saved as a flat-looking "log" image, which holds on to far more
+detail in bright skies and dark shadows than the phone's normal video. The files are smaller and play
+instantly, but the original sensor data is gone — you cannot re-develop the image afterwards.
+
+Both kinds sit side by side in the same library, and every clip is labelled so you can tell which is which
+without remembering a file extension.
+
+## What you can do
+
+**Look through your footage**
+
+- Browse a whole drive as a list, a grid of thumbnails, or a calendar of the days you shot.
+- Every clip gets a cover picture made automatically, so a folder of numbered files becomes something you
+  can actually recognise.
+- Play clips in the app with sound and a scrubber — the bar you drag to move through a recording. RAW clips
+  play through the free decoder described below; DirectLog files play directly.
+
+**Judge and sort it**
+
+- Rate clips, mark picks and rejects, and add colour labels, tags and notes.
+- Search and filter by camera, lens, frame rate, resolution, tag, rating, pick or reject, shooting day,
+  media type (RAW or DirectLog), and whether a proxy exists. Save any combination as a view to come back to.
+- Find duplicate recordings, even when the copies are on different drives.
+
+**Keep it organised**
+
+- Move clips into folders, with an optional rule that files each one under the day it was shot.
+- Copy clips off an Android phone over a USB cable, filed by date as they come off.
+- Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
+  disappearing.
+- Use `mcindex`, a command-line tool that does the same cataloguing without the app, for scripts and large
+  batches.
+
+## How it fits your edit
+
+RAW files are heavy to edit with, so MCVault can make a proxy — a smaller stand-in copy of a clip — in two
+flavours: "ready to post", with the app's own look already applied, or "matches the raw", made so that
+Resolve can switch between the proxy and the original without the picture jumping. Proxies can live next to
+your footage or in MCVault's own folder. When you want to grade the original sensor data, MCVault can
+present a RAW clip to Resolve as a DNG sequence — a series of standard raw photo files, one per frame —
+and it can export a single frame as a DNG still. DirectLog files are ordinary movies, so they go into
+Resolve as they are.
+
+## Getting started
+
+You will need:
+
+- A Mac with Apple silicon, running macOS 14 or newer.
+- MotionCam on an Android phone or an iPhone, to shoot the footage.
+- The free `mcraw4vulkan` playback engine, installed separately, to play RAW clips and make proxies from
+  them. DirectLog files play without it.
+- Apple's developer tools for Swift, because MCVault is currently built from its source code.
+
+There is no ready-made installer yet, so you build the app yourself. From a copy of this repository:
+
+```sh
+./scripts/bundle-app.sh
+```
+
+The script builds MCVault and installs it into your Applications folder. Add `--no-install` if you would
+rather keep the built app in the project's `build` folder.
+
+## What it does not do yet
+
+- There is no signed, notarised installer; for now you build it from source.
+- It runs on macOS only, not Windows or Linux.
+- Copying clips straight off a phone works with Android phones.
+- DirectLog clips play as recorded, in their flat log look. There is no colour conversion yet to show them
+  as a finished, normal-looking picture.
+- Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
+  be played.
+
+## Feedback, licence and credits
+
+MCVault is young, and the most useful thing you can do is tell us how it works with your footage: what
+helped, what confused you, and what you reached for and could not find. Please open an issue.
+
+Licence: MIT. See [LICENSE](LICENSE).
+
+Credits: MotionCam is a separate app made by its own developers; MCVault is an independent tool for
+organising the footage it records. RAW playback and proxies use the free
+[`mcraw4vulkan`](https://github.com/mirsadm/mcraw4vulkan) engine.

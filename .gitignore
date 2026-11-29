@@ -1,0 +1,9 @@
+.build/
+.swiftpm/
+build/
+out/
+.DS_Store
+*.db
+*.db-shm
+*.db-wal
+*.log
