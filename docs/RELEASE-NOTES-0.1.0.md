@@ -50,6 +50,12 @@ The full source is in this repository for anyone who would rather read it or bui
 - Without the `mcraw4vulkan` engine, RAW clips are catalogued but cannot be played.
 - Not notarised: the first launch needs right-click → Open.
 
+## Credits
+
+MCVault is MIT-licensed and independent. It is not affiliated with MotionCam or with
+[mcraw4vulkan](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh** (GPL-3.0), the separate decoder it
+installs and calls. See `THIRD-PARTY-NOTICES.md` in the repository for the full attribution.
+
 ## Feedback
 
 This is young software, built against a real library of several hundred clips. If something confuses you
