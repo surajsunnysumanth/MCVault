@@ -5,6 +5,8 @@ The first release of MCVault: a Mac app for cataloguing, reviewing and organisin
 
 Your phone shoots cinema-grade footage; MCVault is where you sort it, judge it and hand it to your editor.
 
+![MCVault's grid view, with a library of clips from one shooting day](https://raw.githubusercontent.com/surajsunnysumanth/MCVault/main/docs/screenshots/grid.png)
+
 ## What it does
 
 - **One library for both capture modes.** RAW video (`.mcraw`) and DirectLog (`.mov`) side by side, each
@@ -22,6 +24,10 @@ Your phone shoots cinema-grade footage; MCVault is where you sort it, judge it a
   detection across drives, Android phone offload over USB, and offline handling that keeps unplugged disks'
   clips listed rather than losing them.
 - **`mcindex`**, a command-line tool over the same catalogue, for scripts and large batches.
+
+- **The decoder installs itself.** RAW playback needs the free `mcraw4vulkan` engine; MCVault downloads it
+  from the engine's own releases, checks it against the published SHA-256 sums, and unpacks it into its own
+  folder — no administrator password, and Settings → Decoder engine tells you when a newer one exists.
 
 ## Installing
 
