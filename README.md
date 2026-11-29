@@ -88,6 +88,12 @@ There is no ready-made installer yet, so you build the app yourself. From a copy
 The script builds MCVault and installs it into your Applications folder. Add `--no-install` if you would
 rather keep the built app in the project's `build` folder.
 
+## More ways to look at it
+
+![The gallery: larger tiles for judging a day's coverage](docs/screenshots/gallery.png)
+
+![The calendar: how many clips were shot on each day, and what they were shot on](docs/screenshots/calendar.png)
+
 ## In the inspector
 
 ![A clip playing in the inspector, with its metadata and review panel](docs/screenshots/inspector.png)
