@@ -16,3 +16,5 @@ proxy-assess-*.log
 
 # research frame dumps — ~860 MB of PPM, kept local
 research/*.ppm
+out/
+*.log
