@@ -3,163 +3,122 @@ import AppKit
 import MCRAWCore
 import SwiftUI
 
-/// Plays a DirectLog movie. No engine, no decode chain: the file already is a movie, so AVFoundation
-/// presents it straight from disk at whatever size the view gives it.
+/// Sound for a preview whose frames come from `MovieFrameStrip`.
+///
+/// The frame pipeline decodes video only, so the audio track that `AVPlayer` used to play beside it would
+/// simply be gone — and a director's take without the words in it is not a preview. The track is extracted
+/// once per clip into a small AAC file beside the app's cache and played alongside, started at the same
+/// offset as the frames.
+///
+/// Fail-soft by design: a clip with no audio, or an extraction that fails, leaves the picture playing.
 @MainActor
-final class MoviePlayerController: NSObject, ObservableObject {
-    let player = AVPlayer()
-    let displayLayer = AVPlayerLayer()
+final class MovieSound: ObservableObject {
+    private var player: AVAudioPlayer?
+    private var owner = ""
 
-    @Published private(set) var isPlaying = false
-    @Published private(set) var currentSeconds: Double = 0
-    @Published private(set) var duration: Double = 0
-    @Published private(set) var error: String?
-
-    var isMuted: Bool = UserDefaults.standard.bool(forKey: LivePlayerController.mutedKey) {
-        didSet { player.isMuted = isMuted }
+    @Published var isMuted: Bool = UserDefaults.standard.bool(forKey: LivePlayerController.mutedKey) {
+        didSet { player?.volume = isMuted ? 0 : 1 }
     }
 
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
-    private var path = ""
-
-    override init() {
-        displayLayer.videoGravity = .resizeAspect
-        displayLayer.backgroundColor = NSColor.black.cgColor
-        super.init()
-        displayLayer.player = player
-        player.isMuted = isMuted
-        // 20 Hz is enough for a scrubber that moves once per frame at 24 fps, and cheap.
-        timeObserver = player.addPeriodicTimeObserver(
-            forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main
-        ) { [weak self] time in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.currentSeconds = time.seconds.isFinite ? time.seconds : 0
-                if let item = self.player.currentItem {
-                    let d = item.duration.seconds
-                    self.duration = d.isFinite ? d : 0
-                }
-            }
-        }
-    }
-
-    deinit {
-        if let timeObserver { player.removeTimeObserver(timeObserver) }
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-    }
-
-    func play(path: String) {
+    /// Extract (or reuse) the clip's audio and start it at `seconds`. `offset` matches the frames, so a
+    /// resumed preview keeps picture and sound together.
+    func play(path: String, seconds: Double) {
         stop()
-        self.path = path
-        error = nil
-        let item = AVPlayerItem(url: URL(fileURLWithPath: path))
-        player.replaceCurrentItem(with: item)
-        // A six-second take is easier to judge repeating than stopped, the same as the raw preview.
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isPlaying else { return }
-                self.player.seek(to: .zero)
-                self.player.play()
-            }
+        owner = path
+        guard MovieSound.fileSize(at: path) > 0 else { return }
+        let wanted = path
+        Task { @MainActor in
+            let audio = await Task.detached(priority: .utility) { MovieSound.extract(from: wanted) }.value
+            // The preview moved on while the track was being made: do not start a stale one.
+            guard let audio, owner == wanted else { return }
+            guard let player = try? AVAudioPlayer(contentsOf: audio) else { return }
+            self.player = player
+            player.volume = isMuted ? 0 : 1
+            player.currentTime = max(0, min(seconds, player.duration))
+            player.play()
         }
-        player.play()
-        isPlaying = true
     }
 
-    func togglePlayback() {
-        isPlaying ? pause() : resume()
-    }
-
-    func pause() {
-        guard isPlaying else { return }
-        player.pause()
-        isPlaying = false
-    }
-
-    func resume() {
-        guard !isPlaying else { return }
-        if duration > 0, currentSeconds >= duration - 0.05 { player.seek(to: .zero) }
-        player.play()
-        isPlaying = true
-    }
-
+    func pause() { player?.pause() }
+    func resume() { player?.play() }
     func seek(to seconds: Double) {
-        let target = min(max(0, seconds), max(0, duration))
-        currentSeconds = target
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        guard let player else { return }
+        player.currentTime = max(0, min(seconds, player.duration))
     }
-
     func stop() {
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-        endObserver = nil
-        isPlaying = false
-        currentSeconds = 0
-        duration = 0
+        player?.stop()
+        player = nil
+    }
+
+    nonisolated private static func fileSize(at path: String) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// The clip's audio as an AAC file, cached by path, size and mtime so an edited file is not served stale.
+    nonisolated static func extract(from path: String) -> URL? {
+        let fm = FileManager.default
+        let size = fileSize(at: path)
+        guard size > 0 else { return nil }
+        let mtime = ((try? fm.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in path.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
+        let folder = VaultPaths.dataRoot.appendingPathComponent("preview-audio", isDirectory: true)
+        let file = folder.appendingPathComponent(String(format: "%016llx-%lld-%lld.m4a", hash, size, Int64(mtime)))
+        if fm.fileExists(atPath: file.path) { return file }
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
+        process.arguments = ["-v", "error", "-y", "-i", path, "-vn", "-ac", "2", "-c:a", "aac", "-b:a", "128k",
+                             file.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0, fileSize(at: file.path) > 0 else {
+            try? fm.removeItem(at: file)
+            return nil
+        }
+        return file
     }
 }
 
-/// Hosts an `AVPlayerLayer`. Same rules as the raw preview's host: the view must not eat clicks aimed at
-/// the transport above it, and the layer is resized in `layout`.
-struct MovieLayerView: NSViewRepresentable {
-    let displayLayer: AVPlayerLayer
-
-    func makeNSView(context: Context) -> Host { Host(displayLayer: displayLayer) }
-    func updateNSView(_ nsView: Host, context: Context) {}
-
-    final class Host: NSView {
-        private let playerLayer: AVPlayerLayer
-
-        init(displayLayer: AVPlayerLayer) {
-            self.playerLayer = displayLayer
-            super.init(frame: .zero)
-            wantsLayer = true
-            layer = CALayer()
-            layer?.masksToBounds = true
-            layer?.backgroundColor = NSColor.black.cgColor
-            displayLayer.removeFromSuperlayer()
-            layer?.addSublayer(displayLayer)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) { fatalError("not used") }
-
-        override var isFlipped: Bool { true }
-        /// Transparent to the pointer, like the raw preview's host.
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func layout() {
-            super.layout()
-            playerLayer.frame = bounds
-        }
-    }
-}
-
-/// The hero for a DirectLog clip: the movie at the card's width, a scrubber, and the transport the raw
-/// preview carries minus everything that only makes sense for a container — there is no LOG/REC709 split to
-/// offer, because the development is already baked into the file. Instead the chip names what was recorded,
-/// which is the only thing about its colour that is permanently true.
-struct MoviePlayerBlock: View {
+/// The hero for a DirectLog clip: the movie at the card's width, a scrubber, and the transport — over the
+/// same frame pipeline the phone column uses, so CineForm and APV play here too, and the CST is available.
+///
+/// This replaced an `AVPlayerLayer`, which showed black for two of the four codecs and could not be captured
+/// by a snapshot, and with it the "DirectLog bakes its development in" note — that note is now the
+/// LOG/REC709 switch it promised could not exist.
+struct MovieHero: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
-    @ObservedObject var player: MoviePlayerController
-    @AppStorage(LivePlayerController.mutedKey) private var muted = false
-    @State private var scrub: Double?
+    @StateObject private var player = MovieFrameStrip()
+    @StateObject private var sound = MovieSound()
+    @State private var scrubbing: Double?
+    /// The display matrix, read once when the hero appears: a metadata read, not a decode.
+    @State private var rotation = 0
+
+    private var look: DirectLogCST.Profile? {
+        guard !model.showLog else { return nil }
+        return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
+                                    colorSpace: clip.colorSpace, transfer: clip.transfer)
+    }
+    private var duration: Double { clip.durationS ?? max(0, Double(clip.numFrames) / max(1, clip.fps ?? 24)) }
+    private var fps: Double { clip.fps ?? 24 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: InspectorMetrics.previewRadius, style: .continuous)
         VStack(alignment: .leading, spacing: InspectorMetrics.stripTop) {
             ZStack {
                 Theme.Surface.art
-                MovieLayerView(displayLayer: player.displayLayer)
-                    .allowsHitTesting(false)
-                if let err = player.error {
-                    DecoderFailureCard(message: err).padding(Theme.Space.m).allowsHitTesting(false)
+                if let image = player.frame {
+                    Image(nsImage: image)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .allowsHitTesting(false)
+                } else if let failure = player.failure {
+                    DecoderFailureCard(message: failure).padding(Theme.Space.m)
+                } else {
+                    ProgressView().controlSize(.small)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -167,62 +126,107 @@ struct MoviePlayerBlock: View {
             .clipShape(shape)
             .overlay(shape.strokeBorder(Theme.Surface.edge, lineWidth: Theme.Layout.stroke))
 
-            HStack(spacing: 8) {
-                Text(timecode(player.currentSeconds))
-                    .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                    .foregroundStyle(Theme.Text.secondary)
-                    .frame(width: 46, alignment: .leading)
-                Slider(value: Binding(get: { scrub ?? player.currentSeconds },
-                                      set: { scrub = $0 })) { editing in
-                    if !editing, let target = scrub {
-                        player.seek(to: target)
-                        scrub = nil
-                    }
-                }
-                .controlSize(.mini)
-                .tint(Theme.Accent.text)
-                Text(timecode(player.duration))
-                    .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .frame(width: 46, alignment: .trailing)
-                Text("f \(Int((player.currentSeconds * (clip.fps ?? 24)).rounded())) / \(max(1, clip.numFrames))")
-                    .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .frame(width: 78, alignment: .trailing)
-            }
+            rail
+            transport
+        }
+        .onAppear {
+            rotation = (try? Scanner.indexOne(url: URL(fileURLWithPath: clip.path)))?.rotation ?? 0
+            player.open(path: clip.path, width: clip.width, height: clip.height, rotation: rotation,
+                        fps: fps, duration: duration, look: look)
+            sound.play(path: clip.path, seconds: 0)
+        }
+        .onChange(of: model.showLog) { _, _ in
+            player.open(path: clip.path, width: clip.width, height: clip.height, rotation: rotation,
+                        fps: fps, duration: duration, look: look)
+        }
+        // ⌘Y on a clip that is already loaded (App.swift bumps this): the model cannot reach this player.
+        .onChange(of: model.movieToggleToken) { _, _ in togglePlayback() }
+        .onDisappear {
+            player.stop()
+            sound.stop()
+        }
+    }
 
-            HStack(spacing: InspectorMetrics.stripGap) {
-                InspectorButton(glyph: player.isPlaying ? "pause.fill" : "play.fill", keys: nil, dim: false,
-                                help: player.isPlaying ? "Pause (⌘Y)" : "Play from here (⌘Y)") {
-                    player.togglePlayback()
-                }
-                .frame(width: InspectorMetrics.squareButton)
-                InspectorButton(glyph: "stop.fill", help: "Close the player and go back to the still") {
-                    model.stopPreview()
-                }
-                .frame(width: InspectorMetrics.squareButton)
-                Spacer(minLength: 0)
-                // Not a button: nothing here converts a baked development back to 709, and a control that
-                // cannot act is worse than a label that tells the truth.
-                if let badge = clip.colourBadge {
-                    Text(badge)
-                        .font(Theme.Typography.mono(Theme.Typography.micro))
-                        .foregroundStyle(Theme.Text.secondary)
-                        .padding(.horizontal, Theme.Space.s)
-                        .frame(height: InspectorMetrics.squareButton - 10)
-                        .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                            .fill(Theme.Surface.field))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                            .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-                        .help("Recorded as \(clip.colorSpace ?? "?") / \(clip.transfer ?? "?"). DirectLog bakes the development in at capture, so this app cannot re-develop it.")
-                }
-                InspectorButton(glyph: muted ? "speaker.slash" : "speaker.wave.2",
-                                help: muted ? "Sound off for previews" : "Click to mute") {
-                    muted.toggle()
-                }
-                .frame(width: InspectorMetrics.squareButton)
-                .onChange(of: muted) { _, new in player.isMuted = new }
+    private func togglePlayback() {
+        player.toggle()
+        if player.playing {
+            sound.play(path: clip.path, seconds: player.position)
+        } else {
+            sound.pause()
+        }
+    }
+
+    /// `.rail`: timecode, scrubber, duration, frame number — as the AVPlayer block had.
+    private var rail: some View {
+        HStack(spacing: 8) {
+            Text(timecode(scrubbing ?? player.position))
+                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
+                .foregroundStyle(Theme.Text.secondary)
+                .frame(width: 46, alignment: .leading)
+            Slider(value: Binding(get: { scrubbing ?? player.position },
+                                  set: { scrubbing = $0 }), in: 0 ... max(0.1, duration)) { editing in
+                guard !editing, let target = scrubbing else { return }
+                player.seek(to: target)
+                sound.seek(to: target)
+                if player.playing { sound.resume() }
+                scrubbing = nil
             }
+            .controlSize(.mini)
+            .tint(Theme.Accent.text)
+            .disabled(duration <= 0)
+            Text(timecode(duration))
+                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: 46, alignment: .trailing)
+            Text("f \(Int(((scrubbing ?? player.position) * fps).rounded())) / \(max(1, clip.numFrames))")
+                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
+                .foregroundStyle(Theme.Text.tertiary)
+                .frame(width: 78, alignment: .trailing)
+        }
+    }
+
+    private var transport: some View {
+        HStack(spacing: InspectorMetrics.stripGap) {
+            InspectorButton(glyph: player.playing ? "pause.fill" : (player.finished ? "arrow.clockwise" : "play.fill"),
+                            keys: nil, dim: false,
+                            help: player.playing ? "Pause (⌘Y)" : (player.finished ? "Play again (⌘Y)"
+                                                                               : "Play from here (⌘Y)")) {
+                togglePlayback()
+            }
+            .frame(width: InspectorMetrics.squareButton)
+            InspectorButton(glyph: "stop.fill", dim: player.frame == nil,
+                            help: "Close the player and go back to the still") {
+                model.stopPreview()
+            }
+            .frame(width: InspectorMetrics.squareButton)
+            Spacer(minLength: 0)
+            // The switch the old note said could not exist: the file is baked, but the transform is not.
+            if DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
+                                    colorSpace: clip.colorSpace, transfer: clip.transfer) != nil {
+                InspectorButton(title: model.showLog ? "LOG" : "REC709", glyph: "circle.lefthalf.filled",
+                                help: model.showLog
+                                    ? "LOG: the flat image as recorded. Press to develop it."
+                                    : "REC709: the CST for this recording. Press for the flat image.") {
+                    model.showLog.toggle()
+                }
+                .frame(width: 86)
+            } else if let badge = clip.colourBadge {
+                Text(badge)
+                    .font(Theme.Typography.mono(Theme.Typography.micro))
+                    .foregroundStyle(Theme.Text.secondary)
+                    .padding(.horizontal, Theme.Space.s)
+                    .frame(height: InspectorMetrics.squareButton - 10)
+                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .fill(Theme.Surface.field))
+                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
+                        .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
+                    .help("Recorded as \(clip.colorSpace ?? "?") / \(clip.transfer ?? "?") — no transform is written for this one.")
+            }
+            InspectorButton(glyph: sound.isMuted ? "speaker.slash" : "speaker.wave.2",
+                            help: sound.isMuted ? "Sound off for previews" : "Click to mute") {
+                sound.isMuted.toggle()
+            }
+            .frame(width: InspectorMetrics.squareButton)
         }
     }
 

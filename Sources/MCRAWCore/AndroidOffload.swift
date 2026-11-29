@@ -14,7 +14,27 @@ import Foundation
 ///   with spaces and the phone's `sh` re-parses them, so passing a path as its own argument breaks on the
 ///   first space in a filename.
 public enum AndroidOffload {
-    public static let defaultSource = "/sdcard/Documents/MotionCam"
+    /// MotionCam's own folder on Android 11 and later. Older builds — and some people's own choice —
+    /// use `Documents/MotionCam` or `MotionCam`, so the app looks for the one that exists rather than
+    /// trusting a constant. An empty browser was the price of trusting it.
+    public static let defaultSource = "/sdcard/DCIM/MotionCam"
+
+    /// In order of likelihood. The first that exists and holds something wins.
+    public static let candidateSources = [
+        "/sdcard/DCIM/MotionCam",
+        "/sdcard/Documents/MotionCam",
+        "/sdcard/MotionCam",
+    ]
+
+    /// Where this phone actually keeps its recordings, or nil if none of the candidates has anything.
+    public static func discoverSource(serial: String? = nil) -> String? {
+        for candidate in candidateSources {
+            if let entries = try? listFolder(candidate, serial: serial), !entries.isEmpty {
+                return candidate
+            }
+        }
+        return nil
+    }
 
     public struct Device: Sendable, Equatable {
         public let serial: String
@@ -146,7 +166,7 @@ public enum AndroidOffload {
             guard let space = trimmed.firstIndex(of: " ") else { return nil }
             guard let size = Int64(trimmed[trimmed.startIndex ..< space]) else { return nil }
             let path = String(trimmed[trimmed.index(after: space)...])
-            guard path.lowercased().hasSuffix(".mcraw") else { return nil }
+            guard AndroidOffload.isRecording(named: (path as NSString).lastPathComponent) else { return nil }
             return RemoteFile(path: path, size: size)
         }
     }
@@ -160,7 +180,8 @@ public enum AndroidOffload {
         output.split(separator: "\n", omittingEmptySubsequences: true).compactMap { line -> RemoteFile? in
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3, let size = Int64(parts[0]), let mtime = Int64(parts[1]),
-                  !parts[2].isEmpty, parts[2].lowercased().hasSuffix(".mcraw") else { return nil }
+                  !parts[2].isEmpty,
+                  AndroidOffload.isRecording(named: (String(parts[2]) as NSString).lastPathComponent) else { return nil }
             return RemoteFile(path: String(parts[2]), size: size, mtime: mtime)
         }
     }
@@ -257,17 +278,17 @@ public enum AndroidOffload {
     public static func list(source: String = defaultSource, serial: String? = nil,
                             timeout: TimeInterval? = nil) throws -> [RemoteFile] {
         let q = shQuote(trimSlash(source))
-        if let out = try? shell("find \(q) -type f -name '*.mcraw' -exec stat -c '%s %Y %n' {} +",
+        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) -exec stat -c '%s %Y %n' {} +",
                                 serial: serial, timeout: timeout) {
             let parsed = parseStat(out)
             if !parsed.isEmpty { return parsed }
         }
-        if let out = try? shell("find \(q) -type f -name '*.mcraw' -printf '%s %p\\n'",
+        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) -printf '%s %p\\n'",
                                 serial: serial, timeout: timeout) {
             let parsed = parseFind(out)
             if !parsed.isEmpty { return parsed }
         }
-        let script = "find \(q) -type f -name '*.mcraw' | while read -r f; do echo \"$(stat -c %s \"$f\") $f\"; done"
+        let script = "find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) | while read -r f; do echo \"$(stat -c %s \"$f\") $f\"; done"
         let parsed = parseSized(try shell(script, serial: serial, timeout: timeout))
         if parsed.isEmpty { throw Failure.nothingFound(trimSlash(source)) }
         return parsed

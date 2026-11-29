@@ -1,0 +1,379 @@
+import AppKit
+import MCRAWCore
+import SwiftUI
+
+/// Delete, restore, and rename: the file-level operations a library needs once the arranging is done.
+///
+/// Trash is the default. Permanent deletion is a separate, typed-confirmation action, limited to explicit
+/// files (or the exact destinations of the last trashed batch), never the entire system Trash. Rename ensures
+/// the catalogue's paths are rewritten in the same breath as the folder moves, so a renamed folder does not
+/// leave rows pointing at nothing.
+
+// MARK: - State
+
+/// A delete the person has asked for and not confirmed.
+struct PendingDelete: Identifiable {
+    let id = UUID()
+    let ids: [Int64]
+    let names: [String]
+    let bytes: Int64
+    /// Where the batch was drawn from, in words: the view, and the filters in force. A culling delete under a
+    /// filter is the one that most needs to say what it is *not* touching.
+    var view: String?
+    var filters: String?
+    var mode: Mode = .trash
+    var urls: [URL] = []
+    var identities: [URL: FileOps.Identity] = [:]
+    enum Mode { case trash, permanent, purge }
+    var permanent: Bool { mode != .trash }
+    func canConfirm(_ text: String) -> Bool { !permanent || text == "DELETE" }
+}
+
+/// A folder about to be renamed, and the name it has now.
+struct RenameTarget: Identifiable {
+    let id = UUID()
+    let path: String
+    var name: String
+}
+
+/// The last folder rename, so it can be undone.
+struct RenameChange: Equatable {
+    let from: String
+    let to: String
+}
+
+// MARK: - Model
+
+extension LibraryModel {
+
+    // MARK: delete to the Trash
+
+    func requestDelete(_ ids: [Int64], permanently: Bool = false) {
+        // A stale selection from before a filter change must never expand this batch.
+        let chosen = clips.filter { ids.contains($0.id) }
+        guard !chosen.isEmpty, moveProgress == nil, !offloadRunning else { return }
+        pendingDelete = PendingDelete(ids: chosen.map(\.id),
+                                      names: chosen.map { ($0.path as NSString).lastPathComponent },
+                                      bytes: chosen.reduce(0) { $0 + $1.fileSize },
+                                      view: viewName,
+                                      filters: filterSummary,
+                                      mode: permanently ? .permanent : .trash,
+                                      urls: chosen.map { URL(fileURLWithPath: $0.path) },
+                                      identities: FileOps.identities(for: chosen.map { URL(fileURLWithPath: $0.path) }))
+    }
+
+    /// Only this session's last tracked batch; never enumerate or empty the system Trash.
+    func requestPurgeLastDelete() {
+        guard !lastDelete.isEmpty, moveProgress == nil, !offloadRunning else { return }
+        let urls = lastDelete.compactMap(\.destination)
+        guard !urls.isEmpty else { return }
+        let size = urls.reduce(Int64(0)) { total, url in
+            let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            return total + ((attrs?[.size] as? NSNumber)?.int64Value ?? 0)
+        }
+        pendingDelete = PendingDelete(ids: [], names: urls.map(\.lastPathComponent), bytes: size,
+                                      view: "the last trashed batch (this session)", filters: nil,
+                                      mode: .purge, urls: urls, identities: FileOps.identities(for: urls))
+    }
+
+    /// The rejects in the view on screen — what a culling pass ends on.
+    var rejectedInView: [Clip] { clips.filter { $0.flag == -1 } }
+
+    /// One step from the reject flag to the Trash: the filter says which clips, this says "those".
+    func requestDeleteRejected() {
+        requestDelete(rejectedInView.map(\.id))
+    }
+
+    /// The place the browser is showing, for a sentence about what a batch is drawn from.
+    var viewName: String {
+        if let folder = selectedFolder { return (folder as NSString).lastPathComponent }
+        if let volume = selectedVolume { return displayVolume(volume) }
+        if filterFlag == 1 { return "Picks" }
+        return "the library"
+    }
+
+    /// The filters in force, in words. Nil when there are none, which is what lets a sheet say "everything in
+    /// this view" honestly.
+    var filterSummary: String? {
+        var parts: [String] = []
+        if !search.isEmpty { parts.append("“\(search)”") }
+        if let flag = filterFlag { parts.append(flag == 1 ? "Picks" : "Rejects") }
+        if filterMinRating > 0 { parts.append("\(filterMinRating)★ and up") }
+        if let tag = filterTag { parts.append("#\(tag)") }
+        if let device = filterDevice { parts.append(device) }
+        if let lens = filterLens { parts.append("\(Int(lens.rounded())) mm") }
+        if let fps = filterFPS { parts.append(String(format: "%.2f fps", fps)) }
+        if let resolution = filterResolution { parts.append(resolution) }
+        if let proxy = filterProxy { parts.append(proxy ? "with proxy" : "without proxy") }
+        if let kind = filterKind { parts.append(kind == .movie ? "DirectLog" : "MCRAW") }
+        if filterMountedOnly { parts.append("mounted") }
+        if let day = filterDay {
+            parts.append(Self.dayFmt.string(from: day))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static let dayFmt: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
+    /// Execute the frozen batch: Trash by default, or irreversible removal after exact typed confirmation.
+    func confirmDelete(confirmation: String = "") {
+        guard let pending = pendingDelete, pending.canConfirm(confirmation),
+              moveProgress == nil, !offloadRunning else { return }
+        pendingDelete = nil
+        if pending.permanent {
+            permanentlyDelete(pending)
+            return
+        }
+        let clips = allClips.filter { pending.ids.contains($0.id) }
+        guard !clips.isEmpty else { return }
+        if let playing = previewClipId, pending.ids.contains(playing) { stopPreview() }
+        if let playing = movieClip?.id, pending.ids.contains(playing) { stopPreview() }
+
+        let moved = FileOps.trash(clips.map { URL(fileURLWithPath: $0.path) })
+        var trashed: [FileOps.Moved] = []
+        for (index, result) in moved.enumerated() where index < clips.count {
+            if result.ok {
+                try? catalog?.forget(clipId: clips[index].id)
+                trashed.append(result)
+            } else {
+                problems.append("Could not delete \(result.source.lastPathComponent): "
+                                + (result.error ?? "unknown error"))
+            }
+        }
+        lastDelete = trashed
+        clearSelection()
+        if trashed.isEmpty {
+            notice = "Nothing was deleted."
+        } else {
+            notice = "Moved \(trashed.count) clip\(trashed.count == 1 ? "" : "s") to the Trash — "
+                + "“Put Back Last Deletion” restores \(trashed.count == 1 ? "it" : "them")."
+        }
+        reload()
+    }
+
+    private func permanentlyDelete(_ pending: PendingDelete) {
+        if let playing = previewClipId, pending.ids.contains(playing) { stopPreview() }
+        if let playing = movieClip?.id, pending.ids.contains(playing) { stopPreview() }
+        let results = FileOps.deletePermanently(pending.urls, expected: pending.identities)
+        let removed = results.filter(\.ok)
+        let removedPaths = Set(removed.map { $0.source.path })
+        if pending.mode == .purge {
+            lastDelete.removeAll { $0.destination.map { removedPaths.contains($0.path) } ?? false }
+        } else {
+            // Forget only rows whose exact confirmed path was successfully removed.
+            for clip in allClips where pending.ids.contains(clip.id) && removedPaths.contains(clip.path) {
+                do { try catalog?.forget(clipId: clip.id) }
+                catch { problems.append("File deleted, but catalogue update failed: \(error)") }
+            }
+            clearSelection()
+        }
+        for result in results where !result.ok {
+            problems.append("Could not permanently delete \(result.source.lastPathComponent): "
+                            + (result.error ?? "unknown error"))
+        }
+        notice = "Permanently deleted \(removed.count) of \(results.count) files · "
+            + "\(bytes(removed.reduce(0) { $0 + $1.bytes })) removed. This cannot be undone."
+            + (removed.count < results.count ? " Some files could not be deleted; see Problems." : "")
+        reload()
+    }
+
+    /// Put the last batch back and re-index it. The poster is regenerated: the row that owned it was removed
+    /// with the clip, and a restored file gets a new id.
+    func restoreLastDelete() {
+        guard !lastDelete.isEmpty else { return }
+        let back = FileOps.restore(lastDelete)
+        var restored = 0
+        for result in back where result.ok {
+            guard let url = result.destination, let indexed = try? Scanner.indexOne(url: url),
+                  let catalog else { continue }
+            try? catalog.upsert(indexed)
+            restored += 1
+        }
+        let failed = back.filter { !$0.ok }
+        for result in failed {
+            problems.append("Could not restore \(result.source.lastPathComponent): "
+                            + (result.error ?? "unknown error"))
+        }
+        lastDelete = []
+        notice = restored == 0 ? "Nothing came back from the Trash."
+                               : "Put \(restored) clip\(restored == 1 ? "" : "s") back."
+        if restored > 0 { generateMissingPosters() }
+        reload()
+    }
+
+    /// Reveal whatever is selected, or a folder, in the Finder: the escape hatch for everything not here yet.
+    func revealInFinder(_ paths: [String]) {
+        let urls = paths.map { URL(fileURLWithPath: $0) }
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
+
+    // MARK: rename a folder
+
+    func requestRenameFolder(_ path: String? = nil) {
+        guard let target = path ?? selectedFolder else { return }
+        renameTarget = RenameTarget(path: target, name: (target as NSString).lastPathComponent)
+    }
+
+    /// Rename the folder on disk, then move every row under it. The order matters: the file system goes first,
+    /// because a catalogue that lies about where a file is worse than a folder that briefly is not indexed.
+    func renameFolder(_ path: String, to name: String) {
+        renameTarget = nil
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != (path as NSString).lastPathComponent else { return }
+        let newURL: URL
+        do {
+            newURL = try FileOps.rename(URL(fileURLWithPath: path), to: trimmed)
+        } catch {
+            notice = "Could not rename “\((path as NSString).lastPathComponent)”: \(error)"
+            return
+        }
+        let map = FileOps.rewrittenPaths(afterRenaming: path, to: newURL.path, among: allClips.map(\.path))
+        for (old, new) in map {
+            guard let clip = allClips.first(where: { $0.path == old }) else { continue }
+            try? catalog?.relocate(clipId: clip.id, to: new, volume: clip.volume,
+                                   fileSize: clip.fileSize, mtime: clip.mtime)
+        }
+        lastRename = RenameChange(from: path, to: newURL.path)
+        if selectedFolder == path { selectedFolder = newURL.path }
+        if expandedFolders.contains(path) {
+            expandedFolders.remove(path)
+            expandedFolders.insert(newURL.path)
+        }
+        notice = map.isEmpty ? "Renamed “\(newURL.lastPathComponent)”."
+                             : "Renamed “\(newURL.lastPathComponent)” — \(map.count) clip\(map.count == 1 ? "" : "s") moved with it."
+        reload()
+    }
+
+    func undoFolderRename() {
+        guard let change = lastRename else { return }
+        lastRename = nil
+        renameFolder(change.to, to: (change.from as NSString).lastPathComponent)
+    }
+}
+
+// MARK: - Sheets
+
+/// The only door to deleting anything. Cancel is the default button, the destructive one says what it does and
+/// where the files go, and the batch is spelled out: a count and a name, not "some clips".
+struct DeleteConfirmSheet: View {
+    let pending: PendingDelete
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmation = ""
+
+    var body: some View {
+        let n = pending.names.count
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "trash")
+                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(pending.permanent ? "Permanently delete \(n) file\(n == 1 ? "" : "s")?"
+                         : "Move \(n) clip\(n == 1 ? "" : "s") to the Trash?")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let view = pending.view {
+                        Text("From \(view)" + (pending.filters.map { " — filtered to \($0)" } ?? "")
+                             + (pending.mode == .purge ? "" : " · \(model.clips.count) in view"))
+                            .font(Theme.Typography.system(Theme.Typography.caption))
+                            .foregroundStyle(Theme.Accent.text)
+                            .lineLimit(2)
+                    }
+                    Text("\(model.bytes(pending.bytes)) · \(pending.names.prefix(3).joined(separator: ", "))"
+                         + (n > 3 ? ", and \(n - 3) more" : ""))
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .lineLimit(3)
+                    if pending.filters != nil {
+                        Text("Clips this filter hides are not touched.")
+                            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
+                            .foregroundStyle(Theme.Text.secondary)
+                    }
+                    Text(pending.permanent
+                         ? "These files will be removed from disk, not kept in the Trash. This cannot be undone."
+                         : "The files go to the Trash. “Put Back Last Deletion” restores this batch during this session.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if pending.permanent {
+                Text(pending.mode == .purge
+                     ? "Only this batch is deleted. Other items in the Mac’s Trash are untouched."
+                     : "Only the listed original files are deleted; separate proxies and exports are untouched.")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("File size: \(model.bytes(pending.bytes)). Space recovered may be lower if snapshots or clones retain data.")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextField("Type DELETE to confirm", text: $confirmation)
+                    .textFieldStyle(.roundedBorder)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { model.pendingDelete = nil; dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                Button(pending.permanent ? "Delete Permanently" : "Move to Trash", role: .destructive) {
+                    model.confirmDelete(confirmation: confirmation)
+                    dismiss()
+                }
+                .disabled(!pending.canConfirm(confirmation))
+            }
+        }
+        .padding(20)
+        .frame(width: 430)
+    }
+}
+
+/// Rename a folder: one field, the old name in the message, and the catalogue's paths follow the file system.
+struct RenameSheet: View {
+    let target: RenameTarget
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(target: RenameTarget, model: LibraryModel) {
+        self.target = target
+        self.model = model
+        _name = State(initialValue: target.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename folder")
+                .font(.system(size: 13, weight: .semibold))
+            Text((target.path as NSString).deletingLastPathComponent)
+                .font(Theme.Typography.mono(Theme.Typography.micro))
+                .foregroundStyle(Theme.Text.tertiary)
+                .lineLimit(1).truncationMode(.middle)
+            TextField("Name", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { commit() }
+            Text("Every clip inside moves with it, and the catalogue's paths are rewritten.")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                Button("Rename") { commit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!FileOps.isValidName(name) || name == target.name)
+            }
+        }
+        .padding(20)
+        .frame(width: 420)
+    }
+
+    private func commit() {
+        guard FileOps.isValidName(name) else { return }
+        dismiss()
+        model.renameFolder(target.path, to: name)
+    }
+}

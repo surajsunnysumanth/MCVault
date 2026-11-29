@@ -1,9 +1,18 @@
 .build/
 .swiftpm/
-build/
-out/
 .DS_Store
 *.db
 *.db-shm
 *.db-wal
-*.log
+
+# upstream checkouts, cloned for research — not ours to commit
+research/motioncam-decoder/
+research/RawPreamp/
+research/mcraw-mounter-fuse/
+research/mcraw4vulkan/
+build/
+port-*.log
+proxy-assess-*.log
+
+# research frame dumps — ~860 MB of PPM, kept local
+research/*.ppm

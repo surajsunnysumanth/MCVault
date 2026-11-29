@@ -87,9 +87,10 @@ public enum ProxyBuilder {
 
     // MARK: paths
 
-    public static var vault: URL {
-        URL(fileURLWithPath: NSString(string: "~/.mcvault").expandingTildeInPath)
-    }
+    /// The app's data folder. Via `VaultPaths`, so `MCVAULT_HOME` moves the proxy store with the catalogue —
+    /// until this pointed at `~/.mcvault` directly, a demo or second install scanned the real store and its
+    /// Proxies column was simply empty.
+    public static var vault: URL { VaultPaths.dataRoot }
     public static var store: URL { vault.appendingPathComponent("proxies", isDirectory: true) }
     public static var handoff: URL { vault.appendingPathComponent("resolve", isDirectory: true) }
     public static var published: URL { handoff.appendingPathComponent("proxies", isDirectory: true) }

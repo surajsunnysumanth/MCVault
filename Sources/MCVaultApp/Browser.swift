@@ -221,8 +221,10 @@ struct Toolbar: View {
 
             Spacer(minLength: 0)
 
-            // Describes the one fixed look; there is nothing to adjust, by design.
-            Button { showColour.toggle() } label: {
+            // The chip is the switch it always looked like: LOG on, REC709 off — for the clip in front, whose
+            // transfer it names (an ARRI file is not "Apple Log"). The explanation lives on its context menu,
+            // so the primary click does something.
+            Button { model.showLog.toggle() } label: {
                 HStack(spacing: BrowserMetrics.tbtnGap) {
                     Image(systemName: "circle.lefthalf.filled")
                         .font(BrowserMetrics.symbol(BrowserMetrics.glyph))
@@ -237,7 +239,12 @@ struct Toolbar: View {
             .buttonStyle(.plain)
             .fixedSize()
             .popover(isPresented: $showColour, arrowEdge: .bottom) { ColourPanel(model: model) }
-            .help(fit == .full ? "Preview colour transform" : "Preview colour transform: \(lookName)")
+            .contextMenu {
+                Button("About the colour transform…") { showColour = true }
+            }
+            .help(fit == .full
+                  ? "Colour: \(lookName). Click for \(model.showLog ? "Rec.709" : "the flat image")."
+                  : "Preview colour transform: \(lookName)")
 
             RefreshButton(model: model, compact: fit == .noRefreshHint || fit == .viewGlyphs)
                 .fixedSize()
@@ -248,7 +255,7 @@ struct Toolbar: View {
         }
     }
 
-    private var lookName: String { model.showLog ? "Apple Log" : "Apple Log → Rec.709" }
+    private var lookName: String { model.colourLookName }
 }
 
 private extension View {
@@ -597,7 +604,7 @@ struct BrowserCard: View {
                 // The calendar draws every clip but the Day filter's, so a picked day with nothing on it
                 // still shows the month to pick another from.
                 if model.mode == .calendar ? model.dayScope.isEmpty : model.clips.isEmpty {
-                    EmptyState()
+                    EmptyState(onChooseFolder: { model.catalogueFolder() })
                 } else {
                     switch model.mode {
                     case .list: ClipTable(model: model, pager: pager)
@@ -1359,8 +1366,9 @@ struct ClipTable: View {
                 .frame(width: BrowserMetrics.grip)
                 .help("Drag onto a volume or folder to move")
 
-            Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art,
-                   badge: model.proxiedIDs.contains(clip.id) ? "PROXY" : nil)
+            // No chip on the poster: at a 36 pt row it is three pixels of mush. The marker lives beside the
+            // name, where there is room for a word.
+            Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art, badge: nil)
                 .frame(width: Theme.Layout.rowPosterWidth, height: BrowserMetrics.posterHeight)
                 .overlay {
                     if offline {
@@ -1376,11 +1384,28 @@ struct ClipTable: View {
                 .overlay(thumb.strokeBorder(Theme.Surface.edge, lineWidth: Theme.Layout.stroke))
 
             VStack(alignment: .leading, spacing: 1) {
-                Text((clip.path as NSString).lastPathComponent)
-                    .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightMedium))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
-                    .foregroundStyle(Theme.Text.primary)
-                    .lineLimit(1).truncationMode(.middle)
+                HStack(spacing: Theme.Space.xs) {
+                    // Leading, not trailing: the name truncates to fill the column, so a chip after it
+                    // gets pushed out of the cell entirely.
+                    if model.proxiedIDs.contains(clip.id) {
+                        Text("PROXY")
+                            .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+                            .foregroundStyle(Theme.Status.badgeInk)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Theme.Status.badgeWash))
+                            .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(Theme.Status.badgeEdge, lineWidth: Theme.Layout.stroke))
+                            .fixedSize()
+                            .help("A proxy is ready for this clip")
+                    }
+                    Text((clip.path as NSString).lastPathComponent)
+                        .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightMedium))
+                        .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
+                        .foregroundStyle(Theme.Text.primary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
                 if clip.kind == .movie, let badge = clip.colourBadge {
                     // DirectLog: say what it was recorded as, in the row, because the file's own tags say
                     // something else entirely.

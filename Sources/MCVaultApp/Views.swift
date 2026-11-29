@@ -84,6 +84,8 @@ struct LibraryView: View {
         .background(Theme.Field.Backdrop())
         .foregroundStyle(Theme.Text.primary)
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model) }
+        .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model) }
+        .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model) }
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -633,6 +635,14 @@ struct Sidebar: View {
                     model.toggleFolder(node.path)
                 }
                 .clipDropTarget { model.drop($0, ontoFolder: node.path) }
+                // A folder can be renamed where it is named. The volume root (depth 0) is not a folder the app
+                // owns, so the menu is offered for the ones under it only.
+                .contextMenu {
+                    if node.depth > 0 {
+                        Button("Rename Folder…") { model.requestRenameFolder(node.path) }
+                    }
+                    Button("Reveal in Finder") { model.revealInFinder([node.path]) }
+                }
             }
         }
     }
@@ -864,10 +874,26 @@ struct ClipContextMenu: View {
         Button("Reveal in Finder") { model.reveal(clip) }
         Divider()
         let ids = model.actionIds(for: clip)
+        // Culling from the thumbnail: mark it here, and the delete follows without a trip to the inspector.
+        Button("Pick · keep") { model.setFlag(1, on: ids) }
+        Button("Reject · drop") { model.setFlag(-1, on: ids) }
+        Button("Clear flag") { model.setFlag(0, on: ids) }
+        Divider()
         Button(ids.count > 1 ? "Move \(ids.count) Clips To…" : "Move To…") {
             model.chooseMoveDestination(for: ids)
         }
         .disabled(model.moveProgress != nil)
+        Button(ids.count > 1 ? "Move \(ids.count) to Trash…" : "Move to Trash…") {
+            model.requestDelete(ids)
+        }
+        .disabled(model.moveProgress != nil || model.offloadRunning)
+        Button(ids.count > 1 ? "Delete \(ids.count) Permanently…" : "Delete Permanently…") {
+            model.requestDelete(ids, permanently: true)
+        }
+        .disabled(model.moveProgress != nil || model.offloadRunning)
+        if !model.lastDelete.isEmpty {
+            Button("Put Back Last Deletion") { model.restoreLastDelete() }
+        }
         if model.canUndoMove {
             Button("Undo Last Move") { model.undoLastMove() }.disabled(model.moveProgress != nil)
         }
@@ -966,6 +992,9 @@ struct DecoderFailureCard: View {
 // MARK: - Chrome
 
 struct EmptyState: View {
+    /// What to do when there is nothing to show. Nil in the sidebar preview, where there is no model.
+    var onChooseFolder: (() -> Void)? = nil
+
     var body: some View {
         VStack(spacing: 12) {
             if let mark = AppMark.mark {
@@ -983,7 +1012,19 @@ struct EmptyState: View {
             Text("No clips in this view")
                 .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
                 .foregroundStyle(Theme.Text.primary)
-            Text("Index a volume with ⌘R, or move a folder of .mcraw files onto a connected disk.")
+            Text("Point MCVault at a folder of clips and it will catalogue what it finds — nothing is moved or changed.")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Theme.Text.secondary)
+                .frame(maxWidth: 340)
+            if let onChooseFolder {
+                Button("Choose a Folder…") { onChooseFolder() }
+                    .keyboardShortcut(.defaultAction)
+                    .padding(.top, 2)
+            }
+            Text("Or press ⌘R to index every mounted volume.")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.tertiary)
                 .font(Theme.Typography.system(Theme.Typography.caption))
                 .multilineTextAlignment(.center)
                 .foregroundStyle(Theme.Text.secondary)

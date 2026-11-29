@@ -52,6 +52,10 @@ without remembering a file extension.
 **Keep it organised**
 
 - Move clips into folders, with an optional rule that files each one under the day it was shot.
+- Rename a folder and the library follows: the clips inside keep their ratings, labels, tags and notes.
+- Cull a shoot. Mark the takes you do not want as rejects, filter to them, and send the batch to the Trash —
+  or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
+  ever removes the files you picked; anything the filter is hiding stays where it is.
 - Copy clips off an Android phone over a USB cable, filed by date as they come off.
 - Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
   disappearing.
@@ -99,8 +103,9 @@ cd MCVault
 - It is not notarised by Apple, so the first launch needs right-click → Open.
 - It runs on macOS only, not Windows or Linux.
 - Copying clips straight off a phone works with Android phones.
-- DirectLog clips play as recorded, in their flat log look. There is no colour conversion yet to show them
-  as a finished, normal-looking picture.
+- DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
+  Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
+  straight technical conversion, not a creative grade, so there is no tone mapping and no look beyond it.
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 

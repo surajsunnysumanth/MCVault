@@ -240,18 +240,171 @@ extension LibraryModel {
 
     func selectPhone(_ serial: String) {
         let changed = selectedPhone != serial
+        // A preview belongs to the phone page it was opened from: a different phone must not inherit
+        // a strip playing a clip from the last one.
+        if changed { closePhonePreview() }
         selectedPhone = serial
         if changed || phoneEntries.isEmpty {
             phoneEntries = []
-            openPhoneFolder(phoneRoot(for: serial))
+            // A root the person has chosen is respected. Otherwise ask the phone where it keeps its
+            // recordings: a folder that no longer exists (or never did on this Android version) used to
+            // leave the browser empty with no explanation.
+            if savedPhoneRoot(for: serial) != nil {
+                openPhoneFolder(phoneRoot(for: serial))
+            } else {
+                resolvePhoneRoot(for: serial)
+            }
         }
     }
 
-    func leavePhone() { selectedPhone = nil }
+    /// One adb round trip, off the main thread, to find MotionCam's folder on this phone.
+    func resolvePhoneRoot(for serial: String) {
+        phoneLoading = true
+        phoneFolder = phoneRoot(for: serial)
+        Task { @MainActor in
+            let found = await Task.detached(priority: .userInitiated) {
+                AndroidOffload.discoverSource(serial: serial)
+            }.value
+            guard selectedPhone == serial else { return }
+            if let found {
+                setPhoneRoot(found, for: serial)
+                offloadSource = found
+            } else {
+                openPhoneFolder(phoneRoot(for: serial))
+            }
+        }
+    }
+
+    private func savedPhoneRoot(for serial: String) -> String? {
+        let saved = UserDefaults.standard.dictionary(forKey: "phoneSources") as? [String: String]
+        return saved?[serial]
+    }
+
+    /// Leaving the phone page stops the preview. The strip used to vanish while its decoder kept
+    /// running, and the clip stayed in the model — so the next visit drew a strip that was already
+    /// playing a file nobody had asked for again.
+    func leavePhone() {
+        closePhonePreview()
+        phoneFocus = nil
+        selectedPhone = nil
+    }
+
+    // MARK: previewing a phone clip
+
+    /// Play a phone clip before copying it. The decoder needs a file it can seek, so the clip is pulled into
+    /// a capped cache first — a preview is not an offload: the phone keeps its file and gets no receipt.
+    ///
+    /// Asking for another clip takes the strip over immediately: the pending name goes up, the previous
+    /// decoder is torn down with its view, and only the copy that is still wanted is allowed to open. Every
+    /// click takes a new ticket; a fetch that lands on an old ticket clears the way for the queued one
+    /// instead of returning — that early return left `phonePreviewFetching` stuck and every later click
+    /// quietly queued forever, which is what "clicking another file does nothing" was.
+    func previewPhone(_ entry: AndroidOffload.RemoteEntry) {
+        guard !entry.isDirectory, let serial = selectedPhone else { return }
+        if phonePreviewRemote == entry.path, phonePreviewClip != nil, phonePreviewPending == nil { return }
+        previewTicket += 1
+        let ticket = previewTicket
+        pendingPreview = nil
+        takeOverStrip(with: entry)
+        if let cached = AndroidOffload.cachedPreview(remote: entry.path, size: entry.size, serial: serial) {
+            openPreviewCopy(cached, entry: entry)
+            return
+        }
+        guard phonePreviewFetching == nil else {
+            // Already pulling something: the newest wish waits behind it. The strip already says its name.
+            pendingPreview = entry
+            notice = "Fetching \(entry.name) once the clip already on its way has arrived."
+            return
+        }
+        phonePreviewFetching = entry.name
+        notice = "Fetching \(entry.name) (\(bytes(entry.size))) for preview — a temporary copy; the phone keeps the original."
+        let remote = entry.path, size = entry.size
+        Task { @MainActor in
+            let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try AndroidOffload.fetchForPreview(remote, size: size, serial: serial) }
+            }.value
+            self.phonePreviewFetching = nil
+            guard ticket == self.previewTicket else {
+                // Superseded while the copy was on its way: drop it, and pull what was asked for since.
+                if let next = self.pendingPreview {
+                    self.pendingPreview = nil
+                    self.previewPhone(next)
+                }
+                return
+            }
+            switch result {
+            case .success(let url):
+                self.openPreviewCopy(url, entry: entry)
+                if let next = self.pendingPreview {
+                    self.pendingPreview = nil
+                    self.previewPhone(next)
+                }
+            case .failure(let error):
+                self.pendingPreview = nil
+                self.phonePreviewPending = nil
+                self.phonePreviewRemote = nil
+                self.notice = "Could not preview \(entry.name): \(error)"
+            }
+        }
+    }
+
+    /// The strip becomes about `entry` now, before its copy exists.
+    private func takeOverStrip(with entry: AndroidOffload.RemoteEntry) {
+        phonePreviewClip = nil          // stops the old player: its view goes away with the clip
+        phonePreviewRotation = 0
+        phonePreviewRemote = entry.path
+        phonePreviewPending = entry
+        phoneFocus = entry.path         // the column describes what it is showing
+    }
+
+    private func openPreviewCopy(_ url: URL, entry: AndroidOffload.RemoteEntry?) {
+        guard let indexed = try? Scanner.indexOne(url: url) else {
+            phonePreviewPending = nil
+            phonePreviewRemote = nil
+            notice = "The preview copy of \(url.lastPathComponent) could not be read."
+            return
+        }
+        phonePreviewClip = indexed.clip
+        phonePreviewRotation = indexed.rotation
+        phonePreviewRemote = entry?.path
+        phonePreviewPending = nil
+        notice = "Previewing a temporary copy — the phone still has the original."
+        // The copy is on disk now, so the tile can have a picture. One decode, off the main thread.
+        if let entry {
+            let serial = selectedPhone, mid = (indexed.clip.durationS ?? 1) / 2
+            Task { @MainActor in
+                let made = await Task.detached(priority: .utility) {
+                    AndroidOffload.renderThumb(from: url, remote: entry.path, size: entry.size,
+                                               serial: serial, at: mid)
+                }.value
+                if made != nil { phoneThumbVersion += 1 }
+            }
+        }
+    }
+
+    func closePhonePreview() {
+        phonePreviewClip = nil
+        phonePreviewRotation = 0
+        phonePreviewRemote = nil
+        phonePreviewPending = nil
+        pendingPreview = nil
+        previewTicket += 1                // a fetch in flight is no longer wanted
+        phonePreviewFetching = nil
+    }
+
+    /// Escape, from anywhere. Back out of what is on top and nothing more: closing a preview must not
+    /// also throw away the batch the person was assembling, and clearing a selection must not leave a
+    /// decoder running behind a panel they can no longer see.
+    func escape() {
+        if phonePreviewClip != nil || phonePreviewPending != nil { closePhonePreview(); return }
+        if previewClipId != nil { stopPreview(); return }
+        clearSelection()
+    }
 
     func openPhoneFolder(_ path: String) {
         phoneFolder = path
         phoneSelection.clear()
+        phoneFocus = nil
         reloadPhoneFolder()
     }
 
@@ -299,6 +452,7 @@ extension LibraryModel {
             case .success(let entries):
                 phoneEntries = entries
                 phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
+                fillPhoneThumbs()
             case .failure(let error):
                 phoneEntries = []
                 phoneError = "\(error)"
@@ -334,8 +488,87 @@ extension LibraryModel {
     }
 
     func phoneClick(_ entry: AndroidOffload.RemoteEntry, command: Bool = false, shift: Bool = false) {
+        phoneFocus = entry.path
         phoneSelection.click(phoneId(entry.path), order: phoneVisibleClips.map { phoneId($0.path) },
                              command: command, shift: shift)
+        // With a preview open, picking another clip shows that clip: the preview follows the click, the
+        // way a contact sheet does, instead of making the person close the first one to look at the next.
+        // ⌘ and ⇧ are selection and stay selection.
+        if !command, !shift, let showing = phonePreviewRemote, showing != entry.path {
+            previewPhone(entry)
+        }
+    }
+
+    /// The clip the right column describes: the one last clicked, whether or not it is playing.
+    var phoneFocusEntry: AndroidOffload.RemoteEntry? {
+        guard let phoneFocus else { return nil }
+        return phoneEntries.first { !$0.isDirectory && $0.path == phoneFocus }
+    }
+
+    /// The transform the phone preview bakes into its frames, or nil to show them as recorded.
+    var phonePreviewLook: DirectLogCST.Profile? {
+        guard !showLog, let clip = phonePreviewClip else { return nil }
+        return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
+                                    colorSpace: clip.colorSpace, transfer: clip.transfer)
+    }
+
+    /// What the colour chip names: the transfer of the clip in front — a phone clip's own, when the phone page
+    /// is open, because "Apple Log" is the wrong word for an ARRI file. The name is read before the catalogue's
+    /// colour columns, which carry whatever the container claimed.
+    var colourLookName: String {
+        func named(_ path: String, _ fallback: String?) -> String? {
+            DirectLog.recognise(filename: (path as NSString).lastPathComponent)?.transfer ?? fallback
+        }
+        var transfer: String?
+        if let entry = phoneFocusEntry {
+            transfer = named(entry.path, nil)
+        } else if let clip = phonePreviewClip {
+            transfer = named(clip.path, clip.transfer)
+        } else if let clip = selectedClip {
+            transfer = named(clip.path, clip.transfer)
+        }
+        let name = transfer ?? "Apple Log"
+        return showLog ? name : "\(name) → Rec.709"
+    }
+
+    /// The tile's own picture once the clip has been previewed: the frame ffmpeg took of the copy in the
+    /// cache. The library's poster is preferred when the clip is already on disk, because that is the same
+    /// picture the library grid shows.
+    func phoneThumbURL(for entry: AndroidOffload.RemoteEntry) -> URL? {
+        guard let serial = selectedPhone else { return nil }
+        return AndroidOffload.cachedThumb(remote: entry.path, size: entry.size, serial: serial)
+    }
+
+    func posterExists(_ id: Int64) -> Bool {
+        FileManager.default.fileExists(atPath: VaultPaths.posterURL(id).path)
+    }
+
+    /// Fill in the tiles for clips whose preview copy is already in the cache — no adb round trip, just a
+    /// decode of a file that is already here. Sequential: each one is an ffmpeg run.
+    func fillPhoneThumbs() {
+        guard let serial = selectedPhone, !phoneThumbsRunning else { return }
+        let pending = phoneEntries.filter { entry in
+            guard !entry.isDirectory else { return false }
+            return AndroidOffload.cachedThumb(remote: entry.path, size: entry.size, serial: serial) == nil
+                && AndroidOffload.cachedPreview(remote: entry.path, size: entry.size, serial: serial) != nil
+        }
+        guard !pending.isEmpty else { return }
+        phoneThumbsRunning = true
+        Task { @MainActor in
+            for entry in pending.prefix(40) {
+                guard selectedPhone == serial else { break }
+                guard let copy = AndroidOffload.cachedPreview(remote: entry.path, size: entry.size,
+                                                              serial: serial) else { continue }
+                let made = await Task.detached(priority: .utility) { () -> URL? in
+                    guard let indexed = try? Scanner.indexOne(url: copy) else { return nil }
+                    let mid = (indexed.clip.durationS ?? 1) / 2
+                    return AndroidOffload.renderThumb(from: copy, remote: entry.path, size: entry.size,
+                                                      serial: serial, at: mid)
+                }.value
+                if made != nil { phoneThumbVersion += 1 }
+            }
+            phoneThumbsRunning = false
+        }
     }
 
     var phoneSelectedEntries: [AndroidOffload.RemoteEntry] {
@@ -923,6 +1156,13 @@ private struct PhoneTile: View {
     @ObservedObject var model: LibraryModel
     let small: Bool
     @State private var landscape = false
+    @State private var hovering = false
+
+    private var fetching: Bool { model.phonePreviewFetching == entry.name }
+    /// Hover, a real fetch in flight, or `--hover` in a snapshot: the states that show the pill.
+    private var previewShown: Bool {
+        hovering || fetching || (AppSnapshot.hoveredPhoneTile.map(entry.name.contains) ?? false)
+    }
 
     var body: some View {
         let selected = model.phoneSelection.contains(model.phoneId(entry.path))
@@ -941,12 +1181,47 @@ private struct PhoneTile: View {
         .contentShape(Rectangle())
         .onTapGesture { model.phoneClick(entry, command: NSEvent.modifierFlags.contains(.command),
                                          shift: NSEvent.modifierFlags.contains(.shift)) }
-        .help(entry.name)
+        // The list rows have had a double-click since they were written; the tiles did not, so the same
+        // gesture did nothing here. Both now preview: one click selects, two clicks play.
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewPhone(entry) })
+        // The affordance the tile can actually be hit: a word, over the middle of the artwork, on hover —
+        // and left up, greyed and unclickable, while the copy is being fetched.
+        .overlay { previewPill }
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.1), value: hovering)
+        .help("\(entry.name) — double-click or hover to preview")
+    }
+
+    /// Centred rather than in a corner: in a 108 pt tile the corners belong to the badges, and a
+    /// circular 11 pt glyph there was a target the owner could not hit (and nobody was told about).
+    @ViewBuilder private var previewPill: some View {
+        if previewShown {
+            Button { model.previewPhone(entry) } label: {
+                HStack(spacing: small ? 3 : 5) {
+                    if fetching {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "play.fill").font(.system(size: small ? 7 : 8, weight: .bold))
+                    }
+                    Text(fetching ? "Fetching…" : "Preview")
+                        .font(.system(size: small ? 9 : 10.5, weight: .semibold))
+                }
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, small ? 8 : 11)
+                .padding(.vertical, small ? 3 : 5)
+                .background(Capsule().fill(Color.black.opacity(0.66)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(fetching)
+            .help("Preview this clip — fetches a temporary copy; the phone keeps the original")
+        }
     }
 }
 
-/// What a phone clip looks like without pulling it: the poster of an identical local clip, else a
-/// sidecar preview the phone wrote, else an honest placeholder with the name, size and date.
+/// What a phone clip looks like: the library's poster when the clip is already on disk (the same picture
+/// the library grid shows), else the frame ffmpeg took of its preview copy, else a sidecar preview the
+/// phone wrote, else an honest placeholder with the name, size and date.
 struct PhoneThumb: View {
     let entry: AndroidOffload.RemoteEntry
     @ObservedObject var model: LibraryModel
@@ -955,33 +1230,42 @@ struct PhoneThumb: View {
     /// Called with the picture's size once there is one; the contact sheet uses it to tell landscape.
     var onLoad: ((CGSize) -> Void)? = nil
     @State private var sidecarImage: NSImage?
+    @State private var thumbImage: NSImage?
 
     var body: some View {
-        if let id = model.localClipId(for: entry) {
-            Poster(id: id, version: model.posterVersion, fit: large, matte: large ? .clear : Theme.Surface.field, onLoad: onLoad)
-                .background(large ? Theme.Surface.art : Theme.Surface.page)
-        } else if let image = sidecarImage {
-            ZStack {
-                large ? Theme.Surface.art : Theme.Surface.page
-                Image(nsImage: image).resizable().aspectRatio(contentMode: large ? .fit : .fill)
-            }
-        } else {
-            ZStack {
-                if large {
-                    // No picture to show: the tile's caption already gives the name, size and date.
-                    Theme.Surface.art
-                    Image(systemName: "film").font(.system(size: 18, weight: .light))
-                        .foregroundStyle(Theme.Surface.artMeta)
-                } else {
-                    Theme.Surface.field
-                    Image(systemName: "iphone").font(.system(size: 10)).foregroundStyle(Theme.Text.tertiary.opacity(0.6))
+        Group {
+            if let id = model.localClipId(for: entry), model.posterExists(id) {
+                Poster(id: id, version: model.posterVersion, fit: large, matte: large ? .clear : Theme.Surface.field, onLoad: onLoad)
+                    .background(large ? Theme.Surface.art : Theme.Surface.page)
+            } else if let image = thumbImage ?? sidecarImage {
+                ZStack {
+                    large ? Theme.Surface.art : Theme.Surface.page
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: large ? .fit : .fill)
+                }
+            } else {
+                ZStack {
+                    if large {
+                        // No picture to show: the tile's caption already gives the name, size and date.
+                        Theme.Surface.art
+                        Image(systemName: "film").font(.system(size: 18, weight: .light))
+                            .foregroundStyle(Theme.Surface.artMeta)
+                    } else {
+                        Theme.Surface.field
+                        Image(systemName: "iphone").font(.system(size: 10)).foregroundStyle(Theme.Text.tertiary.opacity(0.6))
+                    }
                 }
             }
-            .task(id: entry) {
-                if let sidecar = model.phoneSidecar(for: entry) {
-                    sidecarImage = await model.phoneSidecarImage(sidecar)
-                    if let sidecarImage { onLoad?(sidecarImage.size) }
-                }
+        }
+        // Keyed on the thumbnail counter as well as the entry: a picture written after the tile was drawn
+        // (a preview that just finished, a poster backfilled in the background) arrives here.
+        .task(id: "\(entry.path)#\(entry.size)#\(model.phoneThumbVersion)#\(model.posterVersion)") {
+            if let url = model.phoneThumbURL(for: entry) {
+                thumbImage = NSImage(contentsOf: url)
+                if let thumbImage, (thumbImage.size.width > 0) { onLoad?(thumbImage.size) }
+            }
+            if thumbImage == nil, let sidecar = model.phoneSidecar(for: entry) {
+                sidecarImage = await model.phoneSidecarImage(sidecar)
+                if let sidecarImage { onLoad?(sidecarImage.size) }
             }
         }
     }
