@@ -19,7 +19,7 @@ import SwiftUI
 /// Without `--view`, `--snapshot` keeps its old meaning: `SidebarSnapshot`'s hand-built sidebar states.
 @MainActor
 enum AppSnapshot {
-    enum Target: String, CaseIterable { case list, grid, calendar, phone, sidebar, proxy }
+    enum Target: String, CaseIterable { case list, grid, calendar, phone, sidebar, proxy, cache }
 
     static let size = CGSize(width: 1600, height: 1000)
     /// The sidebar's width in the design (`--sidebar-width`), which is also its ideal width in `LibraryView`.
@@ -90,6 +90,18 @@ enum AppSnapshot {
         }
         // `--proxies with|without` sets the Proxies filter the chip sets, for the same reason: the
         // answer is a row count that can be read against `mcindex proxy status`.
+        // `--alias VOLUME=NAME` (repeatable) changes what a location is *called* — used for the public
+        // screenshots, where the real drive names are nobody's business. The stored key is untouched, so the
+        // online/offline state still comes from the mount table.
+        var i = 1
+        while i < argv.count - 1 {
+            if argv[i] == "--alias", let eq = argv[i + 1].firstIndex(of: "=") {
+                let key = String(argv[i + 1][..<eq])
+                let name = String(argv[i + 1][argv[i + 1].index(after: eq)...])
+                if !key.isEmpty, !name.isEmpty { model.volumeAliases[key] = name }
+            }
+            i += 1
+        }
         // `--media raw|directlog` sets the Media facet, so a mixed library can be counted offscreen.
         switch value("--media") {
         case "raw": model.filterKind = .mcraw; model.applyFilters()
@@ -114,11 +126,14 @@ enum AppSnapshot {
         case .proxy: AnyView(ProxySheet(model: model)
             .frame(width: 430)
             .background(Theme.Surface.card))
+        case .cache: AnyView(CacheSheet(model: model)
+            .background(Theme.Surface.card))
         default: AnyView(AppRoot(model: model))
         }
         let canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 430, height: 470)
+        case .cache: CGSize(width: 520, height: 560)
         default: size
         }
 
@@ -174,7 +189,7 @@ enum AppSnapshot {
     /// change what the app does, only which screen it is showing.
     private static func prepare(_ model: LibraryModel, for target: Target) {
         switch target {
-        case .list, .sidebar, .proxy: model.mode = .list
+        case .list, .sidebar, .proxy, .cache: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone:

@@ -25,7 +25,8 @@ public struct MountedClip: Identifiable, Sendable, Equatable {
 }
 
 public enum MountRegistry {
-    public static let engine = "/usr/local/bin/mcraw4vulkan"
+    /// Resolved rather than fixed, so a copy installed by this app is the one used for mounts too.
+    public static var engine: String { Engine.resolve()?.executable.path ?? "/usr/local/bin/mcraw4vulkan" }
 
     public static func root() -> URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("mcraw4vulkan")
