@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+- DirectLog clips can be shown developed: ARRI Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to
+  Rec.709, toggled in the player and the inspector. A straight technical conversion — no tone mapping and no
+  creative look beyond it. Fixes HEVC clips that silently skipped it because the stream's container gamut
+  outranked the file name.
+- DirectLog previews play through the frame pipeline, so CineForm and APV clips show a picture instead of black.
+- Rename a folder and the library follows: the clips inside keep their ratings, labels, tags, notes and cover
+  pictures. A file keeps its extension when the new name has none, so it does not stop being a movie.
+- Delete to the Trash, with **Put Back Last Deletion**. Culling from the thumbnail — pick, reject, clear — plus
+  **Move N Rejected to Trash…** acting on the view you are looking at, with the confirmation sheet naming the
+  view and the filters and saying that hidden clips are not touched.
+- Permanent deletion, for when the space is the point: **Delete Selection Permanently…** and **Permanently
+  Delete Last Trashed Batch…**. It asks you to type DELETE, rechecks that every file is the one you confirmed,
+  only ever removes the files you picked (never the Mac's Trash), and says plainly that it cannot be undone.
+  On the command line: `mcindex delete <id>… --permanent --confirm DELETE`.
+- Phone browser: cover pictures are cached alongside the preview cache, clicking another thumbnail switches the
+  preview without closing the first, and the preview lives in the inspector column.
+- 243 tests.
+
 ## 0.1.0 — first release
 
 A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
