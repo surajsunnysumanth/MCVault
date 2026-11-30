@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — 30 November 2026
+
+- A renamed location now reads the same everywhere: the browser's breadcrumb and the empty inspector's
+  "Where the clips live" rows pass the volume name through `displayVolume`, so an alias set on a drive holds
+  in the header and the chart as well as the sidebar.
+- Screenshots regenerated from a demo library — one shooting day, three disks and a phone in the sidebar —
+  with the snapshot harness gaining `--volume`, `--folder` and a phone fixture so a picture can be taken from
+  where a person would have clicked.
+
 ## 0.3.0 — 30 November 2026
 
 - Culling from the keyboard: `X` rejects the clip under the cursor and advances, `⇧X` picks, `U` clears the

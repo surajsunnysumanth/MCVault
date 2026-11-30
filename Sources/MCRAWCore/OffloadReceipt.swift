@@ -131,6 +131,14 @@ extension AndroidOffload {
         public let since: Date
         /// Remote paths of the new clips, for marking rows in the browser.
         public let paths: Set<String>
+
+        /// Public so a caller that *knows* what it holds (a fixture, a test, the snapshot harness) can stand one
+        /// up without going through `OffloadReceipt`: the receipt path is for clips that were really compared.
+        public init(count: Int, since: Date, paths: Set<String>) {
+            self.count = count
+            self.since = since
+            self.paths = paths
+        }
     }
 
     /// Clips on the phone that arrived after the newest receipt.

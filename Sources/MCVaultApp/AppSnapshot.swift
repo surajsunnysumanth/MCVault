@@ -63,6 +63,20 @@ enum AppSnapshot {
         if let tile = Double(value("--tile") ?? "180") { model.tileWidth = CGFloat(tile) }
         // `--hover <name>` leaves that phone tile's Preview pill up (see `hoveredPhoneTile`).
         if let clip = value("--hover") { hoveredPhoneTile = clip }
+        // `--volume Vault` and `--folder <path>` land where a person would have clicked, so the screenshots
+        // show a folder selection — breadcrumb, sidebar highlight and all — instead of a search result.
+        if let volume = value("--volume") { model.selectVolume(volume) }
+        if let folder = value("--folder") {
+            var ancestor = (folder as NSString).deletingLastPathComponent
+            while ancestor.count > 1 {
+                model.expandedFolders.insert(ancestor)
+                ancestor = (ancestor as NSString).deletingLastPathComponent
+            }
+            model.selectedFolder = folder
+            model.rebuildFolderTree()
+            model.applyFilters()
+            print("snapshot: folder=\(folder) rows=\(model.clips.count)")
+        }
         if target == .calendar { pickDay(model, value("--day")) }
         // Draws a mounted volume as unplugged, for the offline tile and day badge (no disk is touched).
         if let volume = value("--offline") { model.simulateOffline([volume]) }
@@ -88,6 +102,11 @@ enum AppSnapshot {
             model.preview(clip)
         }
         if let jobs = value("--jobs") { simulateJobs(model, Set(jobs.split(separator: ",").map(String.init))) }
+        // `--phone "Samsung S25"` puts a phone in the sidebar with no cable and no adb. It is a fixture for the
+        // public screenshots — the storage and the clip count are made up and the row behaves like a real one,
+        // so it must never be read as a claim about a device that was actually attached.
+        let phoneFixture = value("--phone")
+        if let name = phoneFixture { applyPhoneFixture(model, name: name) }
         // `--mounted 1` leaves only clips that currently hold a DNG mount, as the Mounted filter does,
         // so the badge and the narrowed list can both be checked against the live registry.
         if value("--mounted") != nil {
@@ -162,6 +181,12 @@ enum AppSnapshot {
         // Let onAppear, the poster loads and any adb round-trip land before the picture is taken.
         // A playing hero needs a little longer: the decoder has to fail (or deliver a frame) first.
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
+        // The window's own `onAppear` runs a real adb discovery inside the settle above and would replace the
+        // fixture with "no phone attached". Put it back, then let the sidebar redraw before the picture.
+        if let name = phoneFixture {
+            applyPhoneFixture(model, name: name)
+            settle(model, seconds: 0.6)
+        }
         host.layoutSubtreeIfNeeded()
 
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
@@ -468,6 +493,37 @@ enum AppSnapshot {
         }
         model.filterFlag = nil
         model.applyFilters()
+    }
+
+    /// A phone row for the screenshots: no cable, no adb, and the numbers chosen rather than measured. The
+    /// sidebar row is the only thing it feeds, so it must never be read as a device that was attached.
+    private static func applyPhoneFixture(_ model: LibraryModel, name: String) {
+        let serial = "SNAPSHOTPHONE"
+        model.offloadDevices = [AndroidOffload.Device(serial: serial, model: name, state: "device")]
+        model.phoneStorage = [serial: AndroidOffload.Storage(total: 512_000_000_000,
+                                                            free: 87_400_000_000)]
+        // The count only: the "N new since …" pill is wider than the sidebar and clips, which reads as a
+        // layout bug in a still. A real receipt still draws it.
+        simulatePhoneClips(model, serial: serial, count: 148, markNew: false)
+    }
+
+    /// A phone row for the screenshots: no cable, no adb, and the numbers are chosen rather than measured. The
+    /// sidebar row is the only thing it feeds, so it must never be read as a device that was attached.
+    private static func simulatePhoneClips(_ model: LibraryModel, serial: String, count: Int,
+                                           markNew: Bool = true) {
+        let folder = "/storage/emulated/0/DCIM/MotionCamPro"
+        let files = (0..<count).map { i in
+            AndroidOffload.RemoteFile(path: String(format: "%@/2601%02d_%02d%02d%02d_VIDEO_117mm.mcraw",
+                                                   folder, 1 + i % 28, 9 + i % 12, i % 60, i % 60),
+                                      size: 1_310_000_000 + Int64(i) * 7_000_000,
+                                      mtime: 1_767_000_000 + Int64(i) * 600)
+        }
+        model.phoneClipFiles[serial] = files
+        if markNew {
+            model.phoneNew[serial] = AndroidOffload.NewSince(count: count,
+                                                             since: Date(timeIntervalSince1970: 1_767_000_000),
+                                                             paths: Set(files.map(\.path)))
+        }
     }
 
     /// The dock's job pills, drawn without running the jobs (screen 1's Refresh 18/27 and Posters 1/1, and

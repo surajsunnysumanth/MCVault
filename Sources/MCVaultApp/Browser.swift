@@ -627,10 +627,12 @@ struct BrowserCard: View {
 
     /// The eyebrow names where the clips come from; the title names what they are.
     private var scope: (eyebrow: String, title: String) {
+        // Alias first: a renamed location must read the same in the eyebrow as it does in the sidebar.
         if let folder = model.selectedFolder {
-            return (model.volumeName(forFolder: folder) ?? "Folder", (folder as NSString).lastPathComponent)
+            return (model.volumeName(forFolder: folder).map(model.displayVolume) ?? "Folder",
+                    (folder as NSString).lastPathComponent)
         }
-        if let volume = model.selectedVolume { return ("Location", volume) }
+        if let volume = model.selectedVolume { return ("Location", model.displayVolume(volume)) }
         return ("Library", model.filterFlag == 1 ? "Picks" : "All clips")
     }
 
