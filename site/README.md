@@ -32,8 +32,13 @@ The images ship at that 3200 px and the figures display at up to 1600 CSS px, so
 is 1:1 with the app's own type size. Below ~1630 px viewport it scales down with the layout; do not otherwise
 resize it. Encode with `cwebp -q 74` (q 78–80 for the lighter views).
 
+**Capture with the bundled app, never the bare binary.** `AppMark` reads `Contents/Resources/AppIcon.icns`
+from beside the executable, so `.build/release/MCVaultApp` has no icon and every screenshot loses the mark in
+the sidebar header. Build first (`./scripts/bundle-app.sh --no-install`) and run the binary inside
+`build/MCVault.app`:
+
 ```sh
-MCVAULT_HOME=~/scratch/demo-home ~/Developer/MCVault/.build/release/MCVaultApp \
+MCVAULT_HOME=~/scratch/demo-home ~/Developer/MCVault/build/MCVault.app/Contents/MacOS/MCVault \
   --snapshot hero.png --view grid --appearance dark --size 1600x1000 --scale 2 \
   --alias VAULT=Vault --alias "Macintosh HD=Local" --volume VAULT \
   --folder "/Volumes/VAULT/Raw Footage/20260101" --phone "Samsung S25" --select 1 --tile 230

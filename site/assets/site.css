@@ -177,9 +177,20 @@ a:hover { text-decoration-thickness: 2px; }
   color: var(--accent-text);
 }
 
+/* The name and the mark come first: this is the app, not a feature. */
+.app-mark { width: 104px; height: 104px; }
+.hero h1 { margin-top: 18px; }
+.hero .hero-pitch {
+  margin: 12px 0 0;
+  font-size: clamp(19px, 2.3vw, 27px); line-height: 1.25;
+  letter-spacing: -.017em; font-weight: 620;
+  max-width: 30ch;
+}
+
 h1 {
   margin: 0;
-  font-size: clamp(34px, 4.6vw, 58px);
+  font-size: clamp(44px, 6.2vw, 76px);
+  letter-spacing: -.035em;
   line-height: 1.06; letter-spacing: -.028em; font-weight: 700;
   text-wrap: balance;
   max-width: 24ch;
