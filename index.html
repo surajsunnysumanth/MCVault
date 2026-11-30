@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCVault — your MotionCam footage, finally browsable</title>
+<meta name="description" content="A Mac app that turns a drive of numbered MotionCam clips into a library you can browse, cull and hand to DaVinci Resolve. RAW .mcraw and DirectLog .mov, side by side.">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#061320" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)">
+<link rel="canonical" href="https://surajsunnysumanth.github.io/MCVault/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="MCVault">
+<meta property="og:title" content="MCVault — your MotionCam footage, finally browsable">
+<meta property="og:description" content="Browse a whole drive of MotionCam clips, cull the shoot from the keyboard, and hand the good takes to DaVinci Resolve.">
+<meta property="og:url" content="https://surajsunnysumanth.github.io/MCVault/">
+<meta property="og:image" content="https://surajsunnysumanth.github.io/MCVault/assets/images/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MCVault — your MotionCam footage, finally browsable">
+<meta name="twitter:description" content="A Mac app for browsing, culling and organising MotionCam raw video.">
+<meta name="twitter:image" content="https://surajsunnysumanth.github.io/MCVault/assets/images/social.jpg">
+<link rel="icon" href="assets/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="assets/site.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header class="site-header"><div class="container">
+  <a class="brand" href="./"><img src="assets/favicon.png" alt="" width="30" height="30">MCVault</a>
+  <nav aria-label="Main">
+    <ul>
+      <li><a href="#library">The library</a></li>
+      <li><a href="#culling">Culling</a></li>
+      <li><a href="#disks">Drives</a></li>
+      <li><a href="#edit">Your edit</a></li>
+      <li><a href="https://github.com/surajsunnysumanth/MCVault">GitHub</a></li>
+    </ul>
+  </nav>
+  <button class="theme-toggle" type="button" aria-label="Switch to the light appearance">
+    <svg data-icon-moon width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z" stroke-linejoin="round"/></svg>
+    <svg data-icon-sun width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.2v1.8M10 16v1.8M2.2 10H4M16 10h1.8M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M15.5 4.5l-1.3 1.3M5.8 14.2l-1.3 1.3" stroke-linecap="round"/></svg>
+  </button>
+  <a class="button" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault.dmg">Download</a>
+</div></header>
+
+<main id="main" tabindex="-1">
+
+<section class="hero"><div class="container">
+  <p class="eyebrow">For MotionCam · macOS</p>
+  <h1>Your MotionCam footage, finally something you can look through.</h1>
+  <p class="lead">MotionCam gives your phone a cinema camera's sensor, and then hands you a drive of files named
+    <code>260101_182640_HighTea_23mm.mcraw</code>. MCVault turns that drive into a library: cover pictures,
+    ratings, filters, and a keyboard that gets a whole shoot sorted in an evening.</p>
+  <ul class="meta">
+    <li>macOS 14 or newer</li>
+    <li>Apple silicon</li>
+    <li>4.2 MB download</li>
+    <li>MIT licence</li>
+  </ul>
+  <div class="hero-actions">
+    <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault.dmg">Download for Mac</a>
+    <a class="button button--large button--ghost" href="https://github.com/surajsunnysumanth/MCVault">Read the source</a>
+  </div>
+
+  <figure class="shot">
+    <img src="assets/images/hero.webp" srcset="assets/images/hero-1120.webp 1120w, assets/images/hero.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's window: a sidebar listing three drives and an attached phone, a grid of thumbnails from one shooting day, and an inspector showing a clip's rating, tags and technical details." fetchpriority="high" decoding="async">
+    <figcaption>One shooting day, 102 clips, 147 GB — the sidebar holds three drives and a phone; the
+      inspector on the right is where each clip gets judged.</figcaption>
+  </figure>
+</div></section>
+
+<section id="formats"><div class="container">
+  <div class="section-head">
+    <p class="eyebrow">Two ways to shoot</p>
+    <h2>RAW and DirectLog, in one library.</h2>
+    <p>MotionCam records two ways, and they are not the same thing. MCVault understands both, labels every
+      clip so you never have to remember which is which, and treats them the way each one needs.</p>
+  </div>
+  <div class="formats">
+    <article class="card">
+      <span class="tag">RAW · .mcraw</span>
+      <h3>The negative</h3>
+      <p>Every frame's untouched sensor data is kept, so you can develop the picture differently later — the
+        most freedom to grade, at the cost of very large files.</p>
+      <ul>
+        <li>Played in the app through a free decoder that MCVault installs for you</li>
+        <li>Can be handed to Resolve as a DNG sequence, or a single frame exported as a DNG still</li>
+        <li>Proxies can be made so the edit stays quick</li>
+      </ul>
+    </article>
+    <article class="card">
+      <span class="tag">DirectLog · .mov</span>
+      <h3>The print</h3>
+      <p>The phone develops and encodes while you record, so you get an ordinary movie file in a flat "log"
+        look that holds detail in bright skies and dark shadows. Smaller, and it plays instantly.</p>
+      <ul>
+        <li>Plays as recorded, with a switch that shows it developed — ARRI Log C3 and Panasonic V-Log to Rec.709</li>
+        <li>Goes straight into Resolve as it is</li>
+        <li>The sensor data is gone, so there is nothing left to re-develop</li>
+      </ul>
+    </article>
+  </div>
+</div></section>
+
+<section id="library"><div class="container">
+  <div class="section-head">
+    <p class="eyebrow">The library</p>
+    <h2>Numbered files become things you recognise.</h2>
+    <p>A cover picture is made for every clip from its own frames, so a folder of timestamps turns into a wall
+      of pictures you can read at a glance.</p>
+  </div>
+
+  <div class="feature">
+    <div class="feature-copy">
+      <h3>List, grid, or the days you actually shot</h3>
+      <p>Three ways to look at the same library: a dense list when you want the numbers, a grid when you want
+        the pictures, and a calendar that shows which days have footage on them.</p>
+      <ul>
+        <li><strong>Search and filter</strong> by camera, lens, frame rate, resolution, tag, rating, pick or
+          reject, shooting day, media type, and whether a proxy exists.</li>
+        <li><strong>Save any combination</strong> as a view to come back to.</li>
+        <li><strong>Find duplicate recordings</strong>, even when the copies are on different drives.</li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <img src="assets/images/list.webp" srcset="assets/images/list-1120.webp 1120w, assets/images/list.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's list view: rows of clips with filename, shot time, duration, frame rate, resolution, ISO, shutter, lens, device and size, with the inspector open on the right." loading="lazy" decoding="async">
+    </figure>
+  </div>
+
+  <div class="feature feature--flip">
+    <div class="feature-copy">
+      <h3>Judged in the inspector, not in a text file</h3>
+      <p>Every clip carries a rating, a colour label, tags and a note — and the same metadata survives every
+        move you make, because MCVault tracks the clip rather than the path.</p>
+      <ul>
+        <li>Play with sound and a scrubber, without leaving the library</li>
+        <li>Select several clips and act on all of them at once</li>
+        <li>Notes and labels are searchable, so last month's good take is findable</li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <img src="assets/images/bulk.webp" srcset="assets/images/bulk-1120.webp 1120w, assets/images/bulk.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault with three clips selected: the inspector shows a bulk panel that applies a rating, a label, picks or a tag to all three at once." loading="lazy" decoding="async">
+    </figure>
+  </div>
+</div></section>
+
+<section id="culling"><div class="container">
+  <div class="section-head">
+    <p class="eyebrow">Culling</p>
+    <h2>Sort a whole shoot without touching the mouse.</h2>
+    <p>This is the part photographers already have in their fingers from Lightroom, and it is the reason to
+      open MCVault the evening after a shoot rather than the week after.</p>
+  </div>
+
+  <div class="feature">
+    <div class="feature-copy">
+      <div class="keys">
+        <span class="key-item"><kbd>X</kbd> reject and move on</span>
+        <span class="key-item"><kbd>⇧</kbd><kbd>X</kbd> pick</span>
+        <span class="key-item"><kbd>U</kbd> clear the flag</span>
+      </div>
+      <ul>
+        <li><strong>Filter to Rejects, then cull the rejects.</strong> The sheet names the view and the
+          filters, and says plainly that clips the filter is hiding are not touched.</li>
+        <li><strong>Nothing is destroyed by accident.</strong> The batch goes to the Trash first, and comes
+          back with Put Back. Permanent deletion is a separate command that asks you to type
+          <code>DELETE</code>.</li>
+        <li><strong>The cursor stops at the last clip</strong> rather than wrapping to the top of the shoot.</li>
+        <li><strong>The keys never fire while you type</strong> — searching or naming a clip cannot reject
+          anything.</li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <img src="assets/images/cull.webp" srcset="assets/images/cull-1120.webp 1120w, assets/images/cull.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's grid with nothing selected: the empty inspector explains the three culling keys and shows a bar chart of how the clips are spread across three drives." loading="lazy" decoding="async">
+    </figure>
+  </div>
+</div></section>
+
+<section id="disks"><div class="container">
+  <div class="section-head">
+    <p class="eyebrow">Drives</p>
+    <h2>A library that spans every disk you own.</h2>
+    <p>Footage ends up spread across cards, SSDs and a big archive drive. MCVault keeps one library over all
+      of them, and tells you per disk how much is where.</p>
+  </div>
+
+  <div class="feature feature--flip">
+    <div class="feature-copy">
+      <h3>Unplug a drive and nothing disappears</h3>
+      <p>A clip on a disk that is not connected stays in the library, marked offline and readable: you can
+        still see what is on it, still rate it, and it is there the moment the disk comes back.</p>
+      <ul>
+        <li><strong>Copy off an Android phone</strong> over a USB cable, filed by date as it comes off</li>
+        <li><strong>Move clips between drives</strong> with the annotations travelling with them</li>
+        <li><strong>Rename a folder</strong> and the library follows — ratings, labels, tags and notes intact</li>
+        <li><strong>Delete a folder</strong> with a sheet that counts what goes with it, and put it back
+          re-indexed if you change your mind</li>
+      </ul>
+    </div>
+    <figure class="shot">
+      <img src="assets/images/calendar.webp" srcset="assets/images/calendar-1120.webp 1120w, assets/images/calendar.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's calendar view for one month: eight days carry clips, the busiest with 73, and the right-hand panel totals a day's time range, size, lenses and ratings." loading="lazy" decoding="async">
+    </figure>
+  </div>
+</div></section>
+
+<section id="edit"><div class="container">
+  <div class="section-head">
+    <p class="eyebrow">Your edit</p>
+    <h2>Then it has to open in Resolve.</h2>
+    <p>RAW is heavy to edit with, and log footage looks wrong everywhere except Resolve. MCVault does the
+      awkward middle part.</p>
+  </div>
+  <div class="formats">
+    <article class="card">
+      <span class="tag">Proxies</span>
+      <h3>A stand-in that cuts fast</h3>
+      <p>Make a smaller copy of a clip in one of two flavours: ready to post, with the app's own look already
+        applied, or matched to the raw so Resolve can swap between them without the picture jumping. Keep them
+        next to your footage or in MCVault's own folder.</p>
+    </article>
+    <article class="card">
+      <span class="tag">DNG</span>
+      <h3>The original sensor data, in Resolve</h3>
+      <p>Present a RAW clip as a DNG sequence — one standard raw photo per frame — and grade what the sensor
+        actually recorded. A single frame can be exported as a DNG still.</p>
+    </article>
+  </div>
+</div></section>
+
+<section id="limits"><div class="container">
+  <div class="limits">
+    <h2>What it does not do</h2>
+    <p class="sub">Worth knowing before you download, rather than after.</p>
+    <ul>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>Not notarised by Apple.</strong> The first launch needs right-click → Open, once.</span></li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>Mac only.</strong> Apple silicon, macOS 14 or newer — no Windows or Linux build.</span></li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>Phone copy-in is Android.</strong> Nothing comes off an iPhone over the cable.</span></li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>Log conversion is technical, not creative.</strong> Log C3 and V-Log to a normal Rec.709
+          picture: no tone mapping, and no look beyond it.</span></li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>RAW playback needs the free decoder.</strong> Without it, clips are catalogued and
+          described but cannot be played — Settings → Decoder engine installs it.</span></li>
+      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
+        <span><strong>Young software.</strong> One person builds it between shoots, in the open — issues and
+          pull requests are read.</span></li>
+    </ul>
+  </div>
+</div></section>
+
+<section id="download" class="download"><div class="container">
+  <div class="inner">
+    <div>
+      <h2>Download MCVault</h2>
+      <p class="lead">Drag it into Applications and open it. Replacing an older copy is all an update needs —
+        your library, ratings, flags and saved views carry across.</p>
+      <div class="actions">
+        <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault.dmg">Download MCVault.dmg</a>
+        <a class="button button--large button--ghost" href="https://github.com/surajsunnysumanth/MCVault/releases/latest">Release notes</a>
+      </div>
+      <p class="fineprint">The first launch will say macOS cannot check the app for malicious software, because
+        MCVault is signed locally but not notarised — that needs a paid Apple developer account. Open it once
+        with <strong>right-click → Open</strong> (or System Settings → Privacy &amp; Security → Open Anyway)
+        and it launches normally from then on.</p>
+      <details class="source">
+        <summary>Build it from source instead</summary>
+        <pre><code>git clone https://github.com/surajsunnysumanth/MCVault.git
+cd MCVault
+./scripts/bundle-app.sh</code></pre>
+      </details>
+    </div>
+    <aside class="spec">
+      <dl>
+        <dt>Version</dt><dd>0.3.1</dd>
+        <dt>Download</dt><dd>4.2 MB</dd>
+        <dt>Requires</dt><dd>macOS 14+</dd>
+        <dt>Runs on</dt><dd>Apple silicon</dd>
+        <dt>Licence</dt><dd>MIT</dd>
+        <dt>Price</dt><dd>Free</dd>
+      </dl>
+      <p class="note">Checksums sit beside the download on the
+        <a href="https://github.com/surajsunnysumanth/MCVault/releases/latest">release page</a>.</p>
+    </aside>
+  </div>
+</div></section>
+
+</main>
+
+<footer class="site-footer"><div class="container">
+  <div class="cols">
+    <div>
+      <div class="brandline"><img src="assets/favicon.png" alt="" width="28" height="28"><strong>MCVault</strong></div>
+      <p>A Mac app for cataloguing, reviewing and culling video shot with MotionCam.</p>
+    </div>
+    <div>
+      <h3>The app</h3>
+      <ul>
+        <li><a href="#library">The library</a></li>
+        <li><a href="#culling">Culling</a></li>
+        <li><a href="#edit">Proxies and DNG</a></li>
+        <li><a href="#download">Download</a></li>
+      </ul>
+    </div>
+    <div>
+      <h3>Elsewhere</h3>
+      <ul>
+        <li><a href="https://github.com/surajsunnysumanth/MCVault">Source on GitHub</a></li>
+        <li><a href="https://github.com/surajsunnysumanth/MCVault/releases">Releases</a></li>
+        <li><a href="https://github.com/surajsunnysumanth/MCVault/issues">Issues</a></li>
+        <li><a href="https://www.motioncamapp.com/">MotionCam</a></li>
+      </ul>
+    </div>
+  </div>
+  <p class="legal">MIT-licensed. Independent: not affiliated with MotionCam, and not with
+    <a href="https://github.com/nate808-gh/mcraw4vulkan">mcraw4vulkan</a> by nate808-gh (GPL-3.0), the separate
+    decoder MCVault installs and calls. The screenshots show a demo library.</p>
+</div></footer>
+
+</body>
+</html>
