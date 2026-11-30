@@ -45,6 +45,8 @@ without remembering a file extension.
 **Judge and sort it**
 
 - Rate clips, mark picks and rejects, and add colour labels, tags and notes.
+- Cull from the keyboard: `X` rejects the clip under the cursor and moves to the next one, `⇧X` picks, `U`
+  clears. With a Picks or Rejects filter on, the view updates underneath you as you go.
 - Search and filter by camera, lens, frame rate, resolution, tag, rating, pick or reject, shooting day,
   media type (RAW or DirectLog), and whether a proxy exists. Save any combination as a view to come back to.
 - Find duplicate recordings, even when the copies are on different drives.
@@ -53,6 +55,8 @@ without remembering a file extension.
 
 - Move clips into folders, with an optional rule that files each one under the day it was shot.
 - Rename a folder and the library follows: the clips inside keep their ratings, labels, tags and notes.
+- Move a whole folder to the Trash, with the sheet counting the clips and bytes that go with it, and put it
+  back — re-indexed — if you change your mind.
 - Cull a shoot. Mark the takes you do not want as rejects, filter to them, and send the batch to the Trash —
   or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
   ever removes the files you picked; anything the filter is hiding stays where it is.

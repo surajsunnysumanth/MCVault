@@ -29,6 +29,16 @@ struct PendingDelete: Identifiable {
     func canConfirm(_ text: String) -> Bool { !permanent || text == "DELETE" }
 }
 
+/// A folder about to go to the Trash. It takes whatever is inside it, so the sheet says how much that is and
+/// which clips will leave the library with it.
+struct PendingFolderDelete: Identifiable {
+    let id = UUID()
+    let path: String
+    let name: String
+    let clips: Int
+    let bytes: Int64
+}
+
 /// A folder about to be renamed, and the name it has now.
 struct RenameTarget: Identifiable {
     let id = UUID()
@@ -74,6 +84,89 @@ extension LibraryModel {
         pendingDelete = PendingDelete(ids: [], names: urls.map(\.lastPathComponent), bytes: size,
                                       view: "the last trashed batch (this session)", filters: nil,
                                       mode: .purge, urls: urls, identities: FileOps.identities(for: urls))
+    }
+
+    // MARK: delete a folder
+
+    /// A whole folder, from the sidebar or the File menu. A mounted volume's root is refused: it is not a folder
+    /// the app owns, and moving a disk into the Trash is not a library operation.
+    func requestDeleteFolder(_ path: String? = nil) {
+        guard let folder = path ?? selectedFolder, moveProgress == nil, !offloadRunning else { return }
+        guard !Self.isVolumeRoot(folder) else { return }
+        let inside = allClips.filter { $0.path.hasPrefix(folder + "/") }
+        pendingFolderDelete = PendingFolderDelete(path: folder,
+                                                  name: (folder as NSString).lastPathComponent,
+                                                  clips: inside.count,
+                                                  bytes: inside.reduce(0) { $0 + $1.fileSize })
+    }
+
+    /// The filesystem step first, the catalogue second — a catalogue that lists clips inside a folder that is
+    /// gone is worse than a folder briefly missing from the sidebar.
+    func confirmDeleteFolder() {
+        guard let pending = pendingFolderDelete, moveProgress == nil else { return }
+        pendingFolderDelete = nil
+        if let playing = previewClipId, allClips.contains(where: {
+            $0.id == playing && $0.path.hasPrefix(pending.path + "/")
+        }) { stopPreview() }
+        let moved = FileOps.trash([URL(fileURLWithPath: pending.path)])
+        lastFolderDelete = moved
+        guard moved.allSatisfy(\.ok) else {
+            for result in moved where !result.ok {
+                problems.append("Could not move “\(pending.name)” to the Trash: "
+                                + (result.error ?? "unknown error"))
+            }
+            notice = "“\(pending.name)” was not moved."
+            return
+        }
+        let prefix = pending.path + "/"
+        for clip in allClips where clip.path.hasPrefix(prefix) {
+            try? catalog?.forget(clipId: clip.id)
+        }
+        if let chosen = selectedFolder, chosen == pending.path || chosen.hasPrefix(prefix) {
+            selectedFolder = nil
+        }
+        clearSelection()
+        notice = "Moved “\(pending.name)” to the Trash — \(pending.clips) clip\(pending.clips == 1 ? "" : "s"), "
+            + "\(bytes(pending.bytes)). Put it back from the Trash, or with Put Back Last Folder."
+        reload()
+    }
+
+    /// Bring the folder back and index what is inside it: the rows were forgotten, so they have to be read
+    /// again rather than restored, and each arrives with a new id and a new poster.
+    func restoreLastFolderDelete() {
+        guard !lastFolderDelete.isEmpty else { return }
+        let back = FileOps.restore(lastFolderDelete)
+        lastFolderDelete = []
+        guard let restored = back.first(where: \.ok)?.destination else {
+            for result in back where !result.ok {
+                problems.append("Could not put the folder back: \(result.error ?? "unknown error")")
+            }
+            notice = "The folder did not come back from the Trash."
+            return
+        }
+        let url = VaultPaths.catalogue
+        notice = "Put “\(restored.lastPathComponent)” back — indexing it…"
+        Task.detached(priority: .utility) {
+            guard let catalog = try? Catalog(url: url) else { return }
+            let scan = Scanner.scan(roots: [restored], catalog: catalog)
+            await MainActor.run {
+                self.notice = "Put “\(restored.lastPathComponent)” back — \(scan.ok) clip(s) indexed."
+                self.generateMissingPosters()
+                self.reload()
+            }
+        }
+    }
+
+    /// Is this path a mount point (or `/`)? Compares file-system identity with the parent, which is what
+    /// "a different disk starts here" actually means — a `/Volumes/…` name is only one of the ways to get one.
+    static func isVolumeRoot(_ path: String) -> Bool {
+        let folder = (path as NSString).standardizingPath
+        guard folder != "/", !folder.isEmpty else { return true }
+        let parent = (folder as NSString).deletingLastPathComponent
+        guard let here = try? FileManager.default.attributesOfFileSystem(forPath: folder)[.systemNumber] as? NSNumber,
+              let above = try? FileManager.default.attributesOfFileSystem(forPath: parent)[.systemNumber] as? NSNumber
+        else { return false }
+        return here != above
     }
 
     /// The rejects in the view on screen — what a culling pass ends on.
@@ -324,6 +417,49 @@ struct DeleteConfirmSheet: View {
                     dismiss()
                 }
                 .disabled(!pending.canConfirm(confirmation))
+            }
+        }
+        .padding(20)
+        .frame(width: 430)
+    }
+}
+
+/// Deleting a folder is the one file operation that takes more than it names, so the sheet counts it out.
+struct DeleteFolderSheet: View {
+    let pending: PendingFolderDelete
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "folder.badge.minus")
+                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Move the folder “\(pending.name)” to the Trash?")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(pending.clips == 0
+                         ? "\(model.bytes(pending.bytes)) of files the library does not index."
+                         : "\(pending.clips) clip\(pending.clips == 1 ? "" : "s") inside it leave the library, "
+                           + "\(model.bytes(pending.bytes)).")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("The folder and everything in it go to the Trash together. Put Back Last Folder moves "
+                         + "the folder back and re-indexes it.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { model.pendingFolderDelete = nil; dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                Button("Move Folder to Trash", role: .destructive) {
+                    model.confirmDeleteFolder()
+                    dismiss()
+                }
             }
         }
         .padding(20)

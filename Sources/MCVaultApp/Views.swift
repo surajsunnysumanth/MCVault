@@ -86,6 +86,8 @@ struct LibraryView: View {
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model) }
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model) }
         .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model) }
+        .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model) }
+        .cullingKeys(for: model)
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -640,6 +642,8 @@ struct Sidebar: View {
                 .contextMenu {
                     if node.depth > 0 {
                         Button("Rename Folder…") { model.requestRenameFolder(node.path) }
+                        Button("Move Folder to Trash…") { model.requestDeleteFolder(node.path) }
+                            .disabled(model.moveProgress != nil || model.offloadRunning)
                     }
                     Button("Reveal in Finder") { model.revealInFinder([node.path]) }
                 }

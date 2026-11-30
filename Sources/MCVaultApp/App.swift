@@ -114,6 +114,10 @@ struct MCVaultApp: App {
                     .disabled(model.selectedFolder == nil)
                 Button("Undo Folder Rename") { model.undoFolderRename() }
                     .disabled(model.lastRename == nil)
+                Button("Move Folder to Trash…") { model.requestDeleteFolder() }
+                    .disabled(model.selectedFolder == nil || model.moveProgress != nil || model.offloadRunning)
+                Button("Put Back Last Folder") { model.restoreLastFolderDelete() }
+                    .disabled(model.lastFolderDelete.isEmpty)
                 Button("Reveal in Finder") { model.revealInFinder(model.actionIds().compactMap { id in
                     model.allClips.first { $0.id == id }?.path
                 }) }
@@ -292,6 +296,9 @@ final class LibraryModel: ObservableObject {
     @Published var lastDelete: [FileOps.Moved] = []
     /// A folder rename waiting for its sheet, and the last one done (so it can be undone).
     @Published var renameTarget: RenameTarget?
+    @Published var pendingFolderDelete: PendingFolderDelete?
+    /// The last folder moved to the Trash, so it can be put back.
+    @Published var lastFolderDelete: [FileOps.Moved] = []
     @Published var lastRename: RenameChange?
     /// Preorder list of the folders the sidebar should draw, collapsed subtrees omitted.
     @Published private(set) var visibleFolders: [FolderNode] = []
@@ -472,6 +479,35 @@ final class LibraryModel: ObservableObject {
         if let playing = previewClipId, playing != clip.id { stopPreview() }
     }
 
+    /// Select one clip without stopping a preview that is playing it. `click` deliberately stops any other
+    /// preview; a culling pass moves the cursor constantly and must not tear the player down on every keystroke.
+    func selectOnly(_ id: Int64) {
+        guard clips.contains(where: { $0.id == id }) else { return }
+        selectionState.click(id, order: clips.map(\.id))
+    }
+
+    /// One keystroke of a culling pass: flag what the cursor is on, then stand on the next clip.
+    ///
+    /// The view may be filtered on the flag itself (`Picks`, `Rejects`), in which case flagging changes what is
+    /// on screen underneath the cursor — so the filter is re-applied *first*, and the cursor lands on whatever
+    /// now occupies that row rather than skipping a clip or jumping to the top.
+    func flagAndAdvance(_ action: Culling.Action) {
+        guard moveProgress == nil, !offloadRunning else { return }
+        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        guard !ids.isEmpty, let anchor = selection ?? ids.first,
+              let index = clips.firstIndex(where: { $0.id == anchor }) else { return }
+        setFlag(action.flag, on: ids)
+        if filterFlag != nil { applyFilters() }
+        guard action.advances else { return }
+        guard let next = Culling.nextIndex(after: index, count: clips.count) else {
+            clearSelection()
+            return
+        }
+        let clip = clips[next]
+        selectOnly(clip.id)
+        scrollRequest = clip.id
+    }
+
     /// Play the clip in the window. The first frame arrives as soon as the decoder starts: no
     /// transcode, no cache, no intermediate file.
     func preview(_ clip: Clip) {
@@ -505,6 +541,9 @@ final class LibraryModel: ObservableObject {
         Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), log=\(showLog)")
     }
 
+    /// A clip the browser should scroll into view (a culling keystroke moved the cursor). Cleared by the view
+    /// that honours it, so it cannot re-scroll on an unrelated redraw.
+    @Published var scrollRequest: Int64?
     @Published var showCache = false
     @Published var showProxy = false
 

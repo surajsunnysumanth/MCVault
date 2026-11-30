@@ -1288,6 +1288,12 @@ struct ClipTable: View {
                     proxy.scrollTo(model.clips[target].id, anchor: .top)
                     pager.target = nil
                 }
+                // A culling keystroke moves the cursor; keep the row it lands on in view.
+                .onChange(of: model.scrollRequest) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                    model.scrollRequest = nil
+                }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in model.dropImport(urls) }

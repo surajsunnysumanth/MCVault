@@ -80,6 +80,15 @@ struct EmptyInspector: View {
                 }
             }
             .padding(.top, EmptyMetrics.buttonsTop)
+            if n > 0 {
+                // The culling loop is keyboard-first (CullingKeys.swift); say so where a new user looks.
+                Text("Culling: X rejects the clip and moves on · ⇧X picks · U clears the flag")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
         }
         .padding(.top, EmptyMetrics.padTop)
         .padding(.horizontal, EmptyMetrics.padH)

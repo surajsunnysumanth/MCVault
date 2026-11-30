@@ -219,6 +219,14 @@ enum AppSnapshot {
         if ProcessInfo.processInfo.environment["SNAPSHOT_PERMANENT"] == "1" {
             selfCheckPermanent(model)
         }
+        // `SNAPSHOT_DELFOLDER=1`: move the clips' folder to the Trash, check the rows and the disk, put it back.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_DELFOLDER"] == "1" {
+            selfCheckFolderDelete(model)
+        }
+        // `SNAPSHOT_CULLKEYS=1`: run the culling pass the letters drive, and print where the cursor lands.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_CULLKEYS"] == "1" {
+            selfCheckCullingKeys(model)
+        }
         switch target {
         case .list, .sidebar, .proxy, .cache: model.mode = .list
         case .grid: model.mode = .grid
@@ -399,6 +407,67 @@ enum AppSnapshot {
               !fm.fileExists(atPath: trash.appendingPathComponent((b.path as NSString).lastPathComponent).path),
               model.allClips.count == initial.count - 3 else { fail("purge/failure isolation failed") }
         print("permanent-check: purge removed 1; 1 failure retained; unrelated Trash and replacement original intact")
+    }
+
+    /// Folder → Trash → back, against the scratch catalogue. Refuses anything that is not a disposable home.
+    private static func selfCheckFolderDelete(_ model: LibraryModel) {
+        guard VaultPaths.catalogue.path.contains("/.hermes/cache/scratch/") else {
+            fail("SNAPSHOT_DELFOLDER only runs on a scratch MCVAULT_HOME")
+        }
+        guard let clip = model.allClips.first else { fail("SNAPSHOT_DELFOLDER: no clips") }
+        let folder = (clip.path as NSString).deletingLastPathComponent
+        let files = model.allClips.filter { $0.path.hasPrefix(folder + "/") }.count
+        print("delfolder before: rows=\(model.allClips.count) inFolder=\(files) "
+              + "dir=\(FileManager.default.fileExists(atPath: folder))")
+        model.requestDeleteFolder(folder)
+        guard let pending = model.pendingFolderDelete, pending.clips == files else {
+            fail("SNAPSHOT_DELFOLDER: sheet did not count the folder")
+        }
+        print("delfolder sheet: “\(pending.name)” \(pending.clips) clips, \(model.bytes(pending.bytes))")
+        model.confirmDeleteFolder()
+        settle(model, seconds: 1)
+        print("delfolder after: rows=\(model.allClips.count) "
+              + "dir=\(FileManager.default.fileExists(atPath: folder)) "
+              + "putBack=\(model.lastFolderDelete.count)")
+        model.restoreLastFolderDelete()
+        pump(until: { model.allClips.count == files }, timeout: 60)
+        settle(model, seconds: 1)
+        print("delfolder restored: rows=\(model.allClips.count) "
+              + "dir=\(FileManager.default.fileExists(atPath: folder))")
+    }
+
+    /// The culling pass, keystroke by keystroke, against the scratch catalogue.
+    private static func selfCheckCullingKeys(_ model: LibraryModel) {
+        func state(_ label: String) {
+            let index = model.selection.flatMap { id in model.clips.firstIndex { $0.id == id } }
+            let flag = model.selection.flatMap { id in model.clips.first { $0.id == id }?.flag }
+            print("cullkeys \(label): cursor=\(index.map(String.init) ?? "none")/\(model.clips.count) "
+                  + "flag=\(flag.map(String.init) ?? "-") scroll=\(model.scrollRequest.map(String.init) ?? "-")")
+        }
+        guard let first = model.clips.first else { fail("SNAPSHOT_CULLKEYS: no clips") }
+        model.selectOnly(first.id)
+        state("start")
+        model.flagAndAdvance(.reject)
+        state("after X")
+        model.flagAndAdvance(.pick)
+        state("after ⇧X")
+        model.flagAndAdvance(.clear)
+        state("after U")
+        // Walk to the end: the cursor must stop on the last row, not wrap.
+        for _ in 0..<(model.clips.count + 1) { model.flagAndAdvance(.reject) }
+        state("after walking past the end")
+        // Filtered to rejects, picking the clip under the cursor removes the row it was standing on.
+        model.filterFlag = -1
+        model.applyFilters()
+        if let reject = model.clips.first {
+            model.selectOnly(reject.id)
+            print("cullkeys filtered-to-rejects: \(model.clips.count) rows, flags \(model.clips.map(\.flag))")
+            model.flagAndAdvance(.pick)
+            print("cullkeys after picking inside the reject filter: \(model.clips.count) rows, "
+                  + "cursor=\(model.selection.map(String.init) ?? "none")")
+        }
+        model.filterFlag = nil
+        model.applyFilters()
     }
 
     /// The dock's job pills, drawn without running the jobs (screen 1's Refresh 18/27 and Posters 1/1, and

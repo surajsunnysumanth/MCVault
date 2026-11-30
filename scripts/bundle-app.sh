@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 APP_NAME="MCVault"
 BUNDLE_ID="co.nocturnalsun.mcvault"
-VERSION="0.2.0"
+VERSION="0.3.0"
 BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 DEST="$ROOT/build/$APP_NAME.app"
 

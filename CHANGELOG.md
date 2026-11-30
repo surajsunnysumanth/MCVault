@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — 30 November 2026
+
+- Culling from the keyboard: `X` rejects the clip under the cursor and advances, `⇧X` picks, `U` clears the
+  flag. Bare letters are handled by a local monitor that stands down while a text field has focus, so typing
+  in the search box or a tag cannot reject anything. The cursor stops at the last row rather than wrapping,
+  both browsers scroll it into view, and a flag filter is re-applied before the cursor moves on.
+- Move a folder to the Trash, from the File menu or the folder's context menu, with a sheet that counts the
+  clips and bytes inside it. Put Back Last Folder restores it and re-indexes its contents. A mounted volume's
+  root is refused, judged by file-system identity rather than by a `/Volumes/` prefix.
+- `Culling.nextIndex` and the key table live in the core with tests: advance, clamp, and the empty-view case.
+- 249 tests.
+
 ## 0.2.0 — 29 November 2026
 
 - DirectLog clips can be shown developed: ARRI Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to
