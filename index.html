@@ -48,22 +48,26 @@
 
 <main id="main" tabindex="-1">
 
-<section class="hero"><div class="container">
-  <h1>Find the MotionCam clips worth keeping.</h1>
-  <p class="lead">MotionCam leaves you a drive of files like
-    <code>260101_182640_HighTea_23mm.mcraw</code>. MCVault gives each one a cover picture and a rating, and
-    puts them in a library you can search — RAW <code>.mcraw</code> and DirectLog <code>.mov</code> together.</p>
-  <p class="facts">Free · MIT · Apple silicon · macOS 14+ · first launch: <strong>right-click → Open</strong></p>
-  <div class="hero-actions">
-    <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault.dmg">Download for Mac</a>
-    <a class="text" href="https://github.com/surajsunnysumanth/MCVault">Read the source</a>
+<section class="hero">
+  <div class="container">
+    <h1>Find the MotionCam clips worth keeping.</h1>
+    <p class="lead">MotionCam leaves you a drive of files like
+      <code>260101_182640_HighTea_23mm.mcraw</code>. MCVault gives each one a cover picture and a rating, and
+      puts them in a library you can search — RAW <code>.mcraw</code> and DirectLog <code>.mov</code>
+      together.</p>
+    <p class="facts">Free · MIT · Apple silicon · macOS 14+ · first launch:
+      <strong>right-click → Open</strong></p>
+    <div class="hero-actions">
+      <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault.dmg">Download for Mac</a>
+      <a class="text" href="https://github.com/surajsunnysumanth/MCVault">Read the source</a>
+    </div>
   </div>
 
-  <figure class="shot">
-    <img src="assets/images/hero.webp" srcset="assets/images/hero-1120.webp 1120w, assets/images/hero.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's window: a sidebar listing three drives and an attached phone, a grid of thumbnails from one shooting day, and an inspector showing a clip's rating, tags and technical details." fetchpriority="high" decoding="async">
+  <figure class="shot shot--wide">
+    <img src="assets/images/hero.webp" width="1600" height="1000" alt="MCVault's window: a sidebar listing three drives and an attached phone, a grid of thumbnails from one shooting day, and an inspector showing a clip's rating, tags and technical details." fetchpriority="high" decoding="async">
     <figcaption>A demo library: one shooting day, three drives, and a phone on the cable.</figcaption>
   </figure>
-</div></section>
+</section>
 
 <section id="formats"><div class="container">
   <div class="section-head">
@@ -95,14 +99,13 @@
   </div>
 </div></section>
 
-<section id="library"><div class="container">
-  <div class="section-head">
-    <h2>Recognise clips by their frames.</h2>
-    <p>Each cover picture is made from the clip itself, so a folder of timestamps becomes something you can
-      read.</p>
-  </div>
-
-  <div class="feature">
+<section id="library">
+  <div class="container">
+    <div class="section-head">
+      <h2>Recognise clips by their frames.</h2>
+      <p>Each cover picture is made from the clip itself, so a folder of timestamps becomes something you can
+        read.</p>
+    </div>
     <div class="feature-copy">
       <h3>Read the details. Browse the pictures.</h3>
       <p>The list for clip details, the grid for pictures, the calendar for the days you shot.</p>
@@ -113,12 +116,12 @@
         <li><strong>Find duplicate clips</strong> across drives.</li>
       </ul>
     </div>
-    <figure class="shot">
-      <img src="assets/images/list.webp" srcset="assets/images/list-1120.webp 1120w, assets/images/list.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's list view: rows of clips with filename, shot time, duration, frame rate, resolution, ISO, shutter, lens, device and size, with the inspector open on the right." loading="lazy" decoding="async">
-    </figure>
   </div>
+  <figure class="shot shot--wide">
+    <img src="assets/images/list.webp" width="1600" height="1000" alt="MCVault's list view: rows of clips with filename, shot time, duration, frame rate, resolution, ISO, shutter, lens, device and size, with the inspector open on the right." loading="lazy" decoding="async">
+  </figure>
 
-  <div class="feature feature--flip">
+  <div class="container">
     <div class="feature-copy">
       <h3>See the days you shot</h3>
       <p>Only days with footage fill the calendar. Pick one and it totals the day: time range, size, lenses,
@@ -128,19 +131,18 @@
         <li>Days you did not shoot stay empty</li>
       </ul>
     </div>
-    <figure class="shot">
-      <img src="assets/images/calendar.webp" srcset="assets/images/calendar-1120.webp 1120w, assets/images/calendar.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's calendar for one month: eight days carry clips, the busiest with 73, and the right-hand panel totals a day's time range, size, lenses and ratings." loading="lazy" decoding="async">
-    </figure>
   </div>
-</div></section>
+  <figure class="shot shot--wide">
+    <img src="assets/images/calendar.webp" width="1600" height="1000" alt="MCVault's calendar for one month: eight days carry clips, the busiest with 73, and the right-hand panel totals a day's time range, size, lenses and ratings." loading="lazy" decoding="async">
+  </figure>
+</section>
 
-<section id="culling"><div class="container">
-  <div class="section-head">
-    <h2>Reject a clip. Move on.</h2>
-    <p>X rejects and advances. P picks, or ⇧X. U clears. Lightroom hands already know all three.</p>
-  </div>
-
-  <div class="feature">
+<section id="culling">
+  <div class="container">
+    <div class="section-head">
+      <h2>Reject a clip. Move on.</h2>
+      <p>X rejects and advances. P picks, or ⇧X. U clears. Lightroom hands already know all three.</p>
+    </div>
     <div class="feature-copy">
       <div class="keys">
         <span class="key-item"><kbd>X</kbd> reject and advance</span>
@@ -155,12 +157,12 @@
         <li><strong>A Picks or Rejects view shrinks under you</strong> as clips stop matching.</li>
       </ul>
     </div>
-    <figure class="shot">
-      <img src="assets/images/cull.webp" srcset="assets/images/cull-1120.webp 1120w, assets/images/cull.webp 2240w" sizes="(max-width: 900px) calc(100vw - 48px), 1120px" width="1120" height="700" alt="MCVault's grid with nothing selected: the empty inspector explains the three culling keys and charts how the clips are spread across three drives." loading="lazy" decoding="async">
-      <figcaption>X rejects, P picks, U clears.</figcaption>
-    </figure>
   </div>
-</div></section>
+  <figure class="shot shot--wide">
+    <img src="assets/images/cull.webp" width="1600" height="1000" alt="MCVault's grid with nothing selected: the empty inspector explains the three culling keys and charts how the clips are spread across three drives." loading="lazy" decoding="async">
+    <figcaption>X rejects, P picks, U clears.</figcaption>
+  </figure>
+</section>
 
 <section id="safety" class="band"><div class="container">
   <h2>Trash now, decide later.</h2>
@@ -187,19 +189,17 @@
     <p>One index over the cards, the SSDs and the archive disk, with a count of what sits where.</p>
   </div>
 
-  <div class="feature feature--text">
-    <div class="feature-copy">
-      <h3>Unplug it and nothing disappears</h3>
-      <p>A clip on a disconnected disk stays listed, rated and searchable, and plays again when the disk
-        comes back.</p>
-      <ul class="two-up">
-        <li><strong>Move clips between drives</strong> with their annotations.</li>
-        <li><strong>Rename a folder;</strong> the library follows.</li>
-        <li><strong>Delete a folder</strong> after a sheet counts what goes with it, and restore it if you
-          change your mind.</li>
-        <li><strong>Copy footage off an Android phone</strong> over USB, filed by date.</li>
-      </ul>
-    </div>
+  <div class="feature-copy">
+    <h3>Unplug it and nothing disappears</h3>
+    <p>A clip on a disconnected disk stays listed, rated and searchable, and plays again when the disk comes
+      back.</p>
+    <ul class="two-up">
+      <li><strong>Move clips between drives</strong> with their annotations.</li>
+      <li><strong>Rename a folder;</strong> the library follows.</li>
+      <li><strong>Delete a folder</strong> after a sheet counts what goes with it, and restore it if you
+        change your mind.</li>
+      <li><strong>Copy footage off an Android phone</strong> over USB, filed by date.</li>
+    </ul>
   </div>
 </div></section>
 
