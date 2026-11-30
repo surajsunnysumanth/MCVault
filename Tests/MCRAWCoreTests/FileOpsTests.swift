@@ -148,6 +148,21 @@ final class FileOpsTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
 
+    func testTrashingAndRestoringAFolderTakesItsContentsWithIt() throws {
+        let folder = root.appendingPathComponent("20261129")
+        _ = try file("a.mcraw", in: folder)
+        _ = try file("b.mcraw", in: folder)
+        let trash = root.appendingPathComponent("Trash")
+        let moved = FileOps.trash([folder], using: fakeTrash(trash))
+        XCTAssertTrue(moved[0].ok)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+        let back = FileOps.restore(moved)
+        XCTAssertTrue(back[0].ok)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("a.mcraw").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("b.mcraw").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trash.appendingPathComponent("20261129").path))
+    }
+
     // MARK: rename
 
     func testRenameAFolder() throws {

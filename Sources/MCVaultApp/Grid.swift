@@ -303,6 +303,12 @@ struct ClipGrid: View {
                     proxy.scrollTo(model.clips[target].id, anchor: .top)
                     pager.target = nil
                 }
+                // As in the table: a culling keystroke should not walk the cursor off the bottom of the grid.
+                .onChange(of: model.scrollRequest) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) }
+                    model.scrollRequest = nil
+                }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in model.dropImport(urls) }
