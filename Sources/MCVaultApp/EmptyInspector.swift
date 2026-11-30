@@ -148,7 +148,9 @@ private struct WhereClipsLive: View {
             SidebarPlate(symbol: offline ? "externaldrive.badge.xmark" : (internalDisk ? "internaldrive" : "externaldrive"),
                          warning: offline)
             VStack(alignment: .leading, spacing: 0) {
-                Text(v.name).foregroundStyle(Theme.Text.primary).lineLimit(1).truncationMode(.middle)
+                // Same name as the sidebar: an aliased location must not revert here.
+                Text(model.displayVolume(v.name))
+                    .foregroundStyle(Theme.Text.primary).lineLimit(1).truncationMode(.middle)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(Theme.Surface.hairline)
