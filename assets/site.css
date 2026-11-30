@@ -165,7 +165,7 @@ a:hover { text-decoration-thickness: 2px; }
 /* ---------- hero ---------- */
 
 .hero { padding: 60px 0 0; text-align: center; }
-.hero .lead, .hero .facts { margin-inline: auto; }
+.hero .lead, .hero .facts, .hero .shot figcaption { margin-inline: auto; }
 .hero-actions { justify-content: center; }
 .hero-actions a.text { font-size: 15px; }
 .hero .eyebrow { margin-bottom: 20px; }
@@ -185,14 +185,14 @@ h1 {
 }
 
 .hero .lead {
-  margin: 22px 0 0;
+  margin: 20px auto 0;
   font-size: clamp(17px, 1.5vw, 20px); line-height: 1.55;
   color: var(--secondary);
   max-width: 62ch;
 }
 
 .facts {
-  margin: 20px 0 0; font-size: 14.5px; color: var(--tertiary); max-width: 70ch;
+  margin: 20px auto 0; font-size: 14.5px; color: var(--tertiary); max-width: 70ch;
 }
 .facts strong { color: var(--secondary); font-weight: 600; }
 
