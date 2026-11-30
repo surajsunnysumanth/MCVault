@@ -24,9 +24,24 @@ scratch data root from folders the owner cleared, with display aliases for the d
 the `mcvault-app-development` skill (`references/public-release.md`), including the SQL that seeds ratings and
 picks so the inspector and the sidebar `Picks` count are not empty.
 
-Captures are taken at 3200×2000 with the snapshot harness (`--size 3200x2000`), resized to 2240 px, and
-encoded with `cwebp -q 80` (q 74 for the densest grids). Do not downscale a capture below 2240: it ships at
-2× on a 1120 px container, and a 1× image is visibly soft on any Mac that has a Retina display.
+Captures are taken at **1600×1000 points, 2× pixel density**: `--size 1600x1000 --scale 2` writes a
+3200×2000 PNG of the real 1600 pt layout. `--size 3200x2000` is *not* the same thing — it lays the app out
+at 3200 points, keeps its 11 pt type at 11 px, and the result is unreadable once the image fits on a page.
+
+The images ship at that 3200 px and the figures display at up to 1600 CSS px, so on a Retina screen the image
+is 1:1 with the app's own type size. Below ~1630 px viewport it scales down with the layout; do not otherwise
+resize it. Encode with `cwebp -q 74` (q 78–80 for the lighter views).
+
+```sh
+MCVAULT_HOME=~/scratch/demo-home ~/Developer/MCVault/.build/release/MCVaultApp \
+  --snapshot hero.png --view grid --appearance dark --size 1600x1000 --scale 2 \
+  --alias VAULT=Vault --alias "Macintosh HD=Local" --volume VAULT \
+  --folder "/Volumes/VAULT/Raw Footage/20260101" --phone "Samsung S25" --select 1 --tile 230
+cwebp -q 74 hero.png -o assets/images/hero.webp
+```
+
+A `<link rel="preload">`, or a `srcset` pair, made the browser fetch the wrong variant and cost ~2 s of LCP:
+these images carry one `src` and no `srcset` for that reason.
 
 When the app's chrome changes, every image here is stale at once. Re-shoot them all in one pass, update each
 `<img>`'s `srcset`, `width`, `height` and alt text in the same edit, then re-run the checks below.
