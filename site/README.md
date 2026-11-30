@@ -53,9 +53,13 @@ heading order fails (h2 → h4 is a jump).
 The site lives in the app repository and is published from a `gh-pages` branch, not from `main`:
 
 ```sh
-git subtree split --prefix site HEAD:refs/heads/gh-pages
+git subtree split --prefix=site -b gh-pages    # creates the branch from site/'s history
 git push origin gh-pages
 ```
+
+`git subtree split --prefix site HEAD:refs/heads/gh-pages` — the compound ref form — is **not** valid and
+fails with `'HEAD:refs/heads/gh-pages' does not refer to a commit`, which then makes the push fail with
+`src refspec gh-pages does not match any`. Use `-b <branch>`.
 
 Then, if Pages is not configured yet:
 `gh api -X POST repos/surajsunnysumanth/MCVault/pages -f 'source[branch]=gh-pages' -f 'source[path]=/'`
