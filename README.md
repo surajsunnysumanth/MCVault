@@ -5,7 +5,11 @@ A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
 
-![MCVault's grid view, with a library of clips from one shooting day](docs/screenshots/grid.png)
+![MCVault's grid view, showing one shooting day with the inspector open beside it](docs/screenshots/grid.png)
+
+*The screenshots show a demo library — one shooting day on a multi-disk setup — so nothing of anyone's
+footage is on show. [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
+[calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png).
 
 MotionCam is a phone app that records video straight from the camera sensor, before the phone applies its
 own sharpening, smoothing and compression. The pictures are remarkable, but the files are large, the names
