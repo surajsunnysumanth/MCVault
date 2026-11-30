@@ -7,6 +7,8 @@ editor.
 
 ![MCVault's grid view, showing one shooting day with the inspector open beside it](docs/screenshots/grid.png)
 
+**Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
+
 *The screenshots show a demo library — one shooting day on a multi-disk setup — so nothing of anyone's
 footage is on show. [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png).
