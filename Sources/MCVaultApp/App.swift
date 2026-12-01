@@ -62,6 +62,10 @@ struct MCVaultApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(after: .newItem) {
+                Button("Catalogue a Drive or Folder…") { model.catalogueFolder() }
+                    .keyboardShortcut("o")
+                    .disabled(model.refreshing)
+                Divider()
                 Button("Refresh Library") { model.refreshLibrary() }
                     .keyboardShortcut("r")
                     .disabled(model.refreshing)
@@ -762,6 +766,9 @@ final class LibraryModel: ObservableObject {
     /// Volumes the catalogue knows about that are not attached right now. An index row survives a drive
     /// being unplugged, so without this the app offers to play files that are not on the machine.
     @Published private(set) var offlineVolumes: Set<String> = []
+    /// Drives attached right now that hold nothing in the catalogue. Refresh only re-walks volumes the
+    /// catalogue already knows, so without this a disk plugged in after the first run stayed invisible.
+    @Published private(set) var uncataloguedVolumes: [String] = []
 
     func isOffline(_ volume: String) -> Bool { offlineVolumes.contains(volume) }
 
@@ -946,6 +953,30 @@ final class LibraryModel: ObservableObject {
     /// `/sbin/mount` unkillable, and this used to run on the main thread during launch — the app sat in
     /// `applicationWillFinishLaunching` and never drew a window. It now runs off the main thread, keeps the
     /// previous list until the fresh one lands, and cannot overlap itself.
+    /// Recompute the drives that are attached but absent from the library.
+    ///
+    /// A folder merely *named* in `/Volumes` is not a drive: a stale mount point left behind by an ejected
+    /// disk is a plain directory, and offering to scan it would fail. `isVolume` is the honest test.
+    func scanForNewDrives() {
+        let boot = (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName)
+            ?? "Macintosh HD"
+        let known = Set(volumes.map(\.name))
+        uncataloguedVolumes = VolumeCatalog.mountedNames()
+            .subtracting(known)
+            .subtracting([boot])
+            .filter { name in
+                let values = try? VolumeCatalog.root(ofVolume: name)
+                    .resourceValues(forKeys: [.isVolumeKey, .isDirectoryKey])
+                return values?.isVolume == true && values?.isDirectory == true
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Catalogue one attached drive by name, from the sidebar row that offers it.
+    func catalogueDrive(_ name: String) {
+        indexInBackground(roots: [VolumeCatalog.root(ofVolume: name)], label: name)
+    }
+
     func refreshMounts() {
         guard !mountsBusy else { return }
         mountsBusy = true
@@ -1079,6 +1110,7 @@ final class LibraryModel: ObservableObject {
         }
         rebuildFolderTree()
         refreshMounts()
+        scanForNewDrives()
         applyFilters()
         generateMissingPosters()
     }

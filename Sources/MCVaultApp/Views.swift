@@ -592,7 +592,21 @@ struct Sidebar: View {
 
     private var locations: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: "Locations")
+            SidebarSectionHeader(title: "Locations") {
+                Button {
+                    model.catalogueFolder()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.Text.tertiary)
+                .disabled(model.refreshing)
+                .help("Catalogue a drive or folder (⌘O)")
+                .padding(.trailing, Theme.Space.xs)
+            }
             ForEach(model.volumes) { v in
                 let offline = model.isOffline(v.name)
                 SidebarNavRow(title: model.displayVolume(v.name),
@@ -608,6 +622,17 @@ struct Sidebar: View {
                 }
                 .help(offline ? "\(model.displayVolume(v.name)) is not connected: its clips stay listed and readable, but cannot be played or moved" : "")
                 .clipDropTarget { model.drop($0, ontoVolume: v.name) }
+            }
+            ForEach(model.uncataloguedVolumes, id: \.self) { name in
+                SidebarNavRow(title: name,
+                              subtitle: "Not in the library · click to scan",
+                              selected: false) {
+                    Image(systemName: "externaldrive.badge.plus")
+                        .font(.system(size: 12, weight: .medium))
+                } action: {
+                    model.catalogueDrive(name)
+                }
+                .help("Catalogue \(name): index every clip on it, then add it to Locations")
             }
             if model.volumes.isEmpty {
                 SidebarNote(text: "no indexed locations")

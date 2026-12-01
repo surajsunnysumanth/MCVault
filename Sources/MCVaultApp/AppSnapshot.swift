@@ -189,8 +189,15 @@ enum AppSnapshot {
         }
         host.layoutSubtreeIfNeeded()
 
+        // `--scale N` renders the same layout at N× pixel density, so a screenshot of a 1600 pt window is a
+        // 3200 px file with 2× the type, not a 3200 pt layout with 1× type (which is what `--size 3200x2000`
+        // does, and why the app's 11 pt labels came out legible only when zoomed).
+        let scale = max(1, min(3, Double(value("--scale") ?? "1") ?? 1))
+        host.wantsLayer = true
+        host.layer?.contentsScale = scale
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil,
-                                         pixelsWide: Int(canvas.width), pixelsHigh: Int(canvas.height),
+                                         pixelsWide: Int(canvas.width * scale),
+                                         pixelsHigh: Int(canvas.height * scale),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else {
             fail("could not allocate the bitmap")
