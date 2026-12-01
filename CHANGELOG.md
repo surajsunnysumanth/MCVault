@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2 — 30 November 2026
+
+- **A newly attached drive can be added without an empty library.** File ▸ Catalogue a Drive or Folder… (⌘O)
+  and a + on the Locations header both open the folder picker; until now it was reachable only from the empty
+  state, so a disk plugged in after the first run had no way into the catalogue at all.
+- **Drives attached but not catalogued are listed in the sidebar** with "Not in the library · click to scan",
+  one click to index that drive by name. Stale `/Volumes` directories are excluded by asking whether the path
+  is a mounted volume rather than by name.
+
 ## 0.3.1 — 30 November 2026
 
 - A renamed location now reads the same everywhere: the browser's breadcrumb and the empty inspector's
