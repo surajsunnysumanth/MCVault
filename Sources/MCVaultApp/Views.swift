@@ -88,6 +88,7 @@ struct LibraryView: View {
         .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model) }
         .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model) }
         .sheet(item: $model.pendingVolumeRemoval) { RemoveVolumeSheet(pending: $0, model: model) }
+        .sheet(item: $model.unmountProblem) { UnmountBlockedSheet(problem: $0, model: model) }
         .cullingKeys(for: model)
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }

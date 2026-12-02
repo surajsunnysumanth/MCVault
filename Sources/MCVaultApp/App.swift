@@ -354,6 +354,9 @@ final class LibraryModel: ObservableObject {
     private var mountsBusy = false
     @Published var mountingCount = 0
     @Published var unmountingCount = 0
+    @Published var unmountProblem: UnmountProblem?
+    /// Whether the notice in the status strip is a problem rather than confirmation, so it is drawn as one.
+    @Published var noticeIsProblem = false
 
     private(set) var catalog: Catalog?
     private(set) var allClips: [Clip] = []
@@ -1116,8 +1119,11 @@ final class LibraryModel: ObservableObject {
                 let who = Set(still.flatMap { MountRegistry.holders(of: $0.mountPoint) }).sorted()
                 self.notice = who.isEmpty
                     ? "\(still.count) DNG sequence\(still.count == 1 ? "" : "s") could not be unmounted."
-                    : "\(still.count) stayed mounted — \(who.joined(separator: ", ")) still has them open. "
-                      + "Quit it, then try again."
+                    : "\(still.count) stayed mounted — \(who.joined(separator: ", ")) has them open. "
+                      + "Quit it and try again."
+                self.noticeIsProblem = true
+                self.unmountProblem = UnmountProblem(count: still.count,
+                                                     holders: Set(still.flatMap { MountRegistry.holders(of: $0.mountPoint) }).sorted())
             }
         }
     }
@@ -1130,14 +1136,16 @@ final class LibraryModel: ObservableObject {
             return
         }
         let who = Set(failed.flatMap(\.holders)).sorted()
+        let subject = failed.count == 1 ? "The sequence" : "\(failed.count) sequences"
         if who.isEmpty {
-            notice = "\(failed.count) DNG sequence\(failed.count == 1 ? "" : "s") stayed mounted: "
+            notice = "\(subject) stayed mounted: "
                 + (failed.first?.message ?? "the engine gave no reason.")
         } else {
-            notice = "\(failed.count) DNG sequence\(failed.count == 1 ? "" : "s") stayed mounted — "
-                + "\(who.joined(separator: ", ")) still \(who.count == 1 ? "has" : "have") the frames open. "
-                + "Quit \(who.count == 1 ? "it" : "them"), then unmount again."
+            notice = "\(subject) stayed mounted — "
+                + "\(who.joined(separator: ", ")) has the frames open. Quit it and try again."
         }
+        noticeIsProblem = true
+        unmountProblem = UnmountProblem(count: failed.count, holders: who)
     }
 
     func revealMount(_ mount: MountedClip) {
@@ -1610,7 +1618,9 @@ final class LibraryModel: ObservableObject {
     }
 
     /// Last transient message, shown in the status bar. Separate from `problems`, which reads as errors.
-    @Published var notice: String?
+    @Published var notice: String? {
+        didSet { if notice != oldValue { noticeIsProblem = false } }
+    }
 
     /// Export the frame on screen (or the first frame) as a DNG for a stills grade.
     func exportDNG(_ clip: Clip) {
