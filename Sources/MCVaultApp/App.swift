@@ -301,6 +301,9 @@ final class LibraryModel: ObservableObject {
     /// A folder rename waiting for its sheet, and the last one done (so it can be undone).
     @Published var renameTarget: RenameTarget?
     @Published var pendingFolderDelete: PendingFolderDelete?
+    /// A drive about to leave the library. Its files are not touched: only the rows go, so the disk can be
+    /// scanned back in at any time.
+    @Published var pendingVolumeRemoval: PendingVolumeRemoval?
     /// The last folder moved to the Trash, so it can be put back.
     @Published var lastFolderDelete: [FileOps.Moved] = []
     @Published var lastRename: RenameChange?

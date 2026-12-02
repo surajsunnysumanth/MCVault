@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3 — 2 December 2026
+
+- **A drive can be removed from the library** (right-click under Locations → Remove from Library…). The sheet
+  counts the clips and bytes that leave, and states that nothing on the disk is touched; only the catalogue's
+  rows go. A drive that is still attached stays listed as one to scan, so re-adding it is a click. The boot
+  volume is refused, and so is a removal during a scan, a move or an offload.
+- `Catalog.forget(volume:)` removes exactly one drive's rows, dependants and posters, and reports how many
+  clips left. Tested for the "only that volume" and idempotent cases.
+
 ## 0.3.2 — 30 November 2026
 
 - **A newly attached drive can be added without an empty library.** File ▸ Catalogue a Drive or Folder… (⌘O)

@@ -255,6 +255,11 @@ enum AppSnapshot {
         if ProcessInfo.processInfo.environment["SNAPSHOT_DELFOLDER"] == "1" {
             selfCheckFolderDelete(model)
         }
+        // `SNAPSHOT_FORGET=<volume>`: remove a drive from the library, printing what the sheet counted and what
+        // the catalogue and the disk look like afterwards.
+        if let forget = ProcessInfo.processInfo.environment["SNAPSHOT_FORGET"], !forget.isEmpty {
+            selfCheckForgetVolume(model, volume: forget)
+        }
         // `SNAPSHOT_CULLKEYS=1`: run the culling pass the letters drive, and print where the cursor lands.
         if ProcessInfo.processInfo.environment["SNAPSHOT_CULLKEYS"] == "1" {
             selfCheckCullingKeys(model)
@@ -466,6 +471,39 @@ enum AppSnapshot {
         settle(model, seconds: 1)
         print("delfolder restored: rows=\(model.allClips.count) "
               + "dir=\(FileManager.default.fileExists(atPath: folder))")
+    }
+
+    /// Remove a drive from the library and prove the two things that matter: its rows go, everything else
+    /// stays, and no file on disk is touched.
+    private static func selfCheckForgetVolume(_ model: LibraryModel, volume: String) {
+        guard VaultPaths.catalogue.path.contains("/.hermes/cache/scratch/") else {
+            fail("SNAPSHOT_FORGET only runs on a scratch MCVAULT_HOME")
+        }
+        let mine = model.allClips.filter { $0.volume == volume }
+        guard !mine.isEmpty else { fail("SNAPSHOT_FORGET: no clips on \(volume)") }
+        let others = model.allClips.count - mine.count
+        let file = URL(fileURLWithPath: mine[0].path)
+        // A demo library's files often are not on this machine: what must hold is that the disk is untouched,
+        // so compare presence before and after rather than demanding the clip exists.
+        let existedBefore = FileManager.default.fileExists(atPath: file.path)
+        print("forget before: rows=\(model.allClips.count) on\(volume)=\(mine.count) others=\(others) "
+              + "fileOnDisk=\(existedBefore)")
+
+        model.requestRemoveVolume(volume)
+        guard let pending = model.pendingVolumeRemoval, pending.clips == mine.count else {
+            fail("SNAPSHOT_FORGET: the sheet did not count the drive")
+        }
+        print("forget sheet: “\(pending.display)” \(pending.clips) clips, \(model.bytes(pending.bytes)), "
+              + "mounted=\(pending.mounted)")
+        model.confirmRemoveVolume()
+        settle(model, seconds: 1)
+        let stillThere = model.allClips.contains { $0.volume == volume }
+        print("forget after: rows=\(model.allClips.count) on\(volume)=\(model.allClips.filter { $0.volume == volume }.count) "
+              + "volumes=\(model.volumes.map(\.name)) fileOnDisk=\(FileManager.default.fileExists(atPath: file.path))")
+        guard !stillThere, model.allClips.count == others,
+              FileManager.default.fileExists(atPath: file.path) == existedBefore else {
+            fail("SNAPSHOT_FORGET: rows or files disagree with the sheet")
+        }
     }
 
     /// The culling pass, keystroke by keystroke, against the scratch catalogue.

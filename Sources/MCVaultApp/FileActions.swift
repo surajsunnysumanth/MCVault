@@ -39,6 +39,18 @@ struct PendingFolderDelete: Identifiable {
     let bytes: Int64
 }
 
+/// A drive about to be forgotten by the library: the footage was moved off it, or the disk is gone, and the
+/// row in Locations should not outlive it.
+struct PendingVolumeRemoval: Identifiable {
+    let id = UUID()
+    let name: String
+    /// What the sidebar calls it, which may be a name the owner gave it.
+    let display: String
+    let clips: Int
+    let bytes: Int64
+    let mounted: Bool
+}
+
 /// A folder about to be renamed, and the name it has now.
 struct RenameTarget: Identifiable {
     let id = UUID()
@@ -84,6 +96,47 @@ extension LibraryModel {
         pendingDelete = PendingDelete(ids: [], names: urls.map(\.lastPathComponent), bytes: size,
                                       view: "the last trashed batch (this session)", filters: nil,
                                       mode: .purge, urls: urls, identities: FileOps.identities(for: urls))
+    }
+
+    // MARK: remove a drive from the library
+
+    /// A drive the library should forget. Unlike a folder delete this never touches the disk: the case that
+    /// prompted it is a card whose footage was moved elsewhere, leaving a row in Locations for a disk that no
+    /// longer holds anything.
+    func requestRemoveVolume(_ name: String) {
+        guard moveProgress == nil, !offloadRunning, !refreshing else { return }
+        let inside = allClips.filter { $0.volume == name }
+        pendingVolumeRemoval = PendingVolumeRemoval(name: name,
+                                                    display: displayVolume(name),
+                                                    clips: inside.count,
+                                                    bytes: inside.reduce(0) { $0 + $1.fileSize },
+                                                    mounted: !isOffline(name))
+    }
+
+    func confirmRemoveVolume() {
+        guard let pending = pendingVolumeRemoval else { return }
+        pendingVolumeRemoval = nil
+        if let playing = previewClipId,
+           allClips.first(where: { $0.id == playing })?.volume == pending.name {
+            stopPreview()
+        }
+        do {
+            let removed = try catalog?.forget(volume: pending.name) ?? 0
+            if selectedVolume == pending.name {
+                // The rows behind this drive are gone, so the tree, the selection and the cursor have to go
+                // with them; `reload()` rebuilds the tree from what is left.
+                selectedVolume = nil
+                selectedFolder = nil
+                expandedFolders = []
+            }
+            clearSelection()
+            notice = "Removed \(pending.display) from the library — \(removed) clip\(removed == 1 ? "" : "s"), "
+                + "\(bytes(pending.bytes)). Nothing on the disk was touched"
+                + (pending.mounted ? "; it is still listed under Locations, ready to scan again." : ".")
+            reload()
+        } catch {
+            problems.append("Could not remove \(pending.display) from the library: \(error)")
+        }
     }
 
     // MARK: delete a folder
@@ -425,6 +478,52 @@ struct DeleteConfirmSheet: View {
 }
 
 /// Deleting a folder is the one file operation that takes more than it names, so the sheet counts it out.
+/// Shown before a drive leaves the library. It states the one thing that matters: the files stay, the rows go.
+struct RemoveVolumeSheet: View {
+    let pending: PendingVolumeRemoval
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "externaldrive.badge.minus")
+                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Remove “\(pending.display)” from the library?")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(pending.clips == 0
+                         ? "It holds no clips in the library. Only the row in Locations goes."
+                         : "\(pending.clips) clip\(pending.clips == 1 ? "" : "s") · \(model.bytes(pending.bytes)) "
+                           + "leave the library, with their ratings, tags and notes.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(pending.mounted
+                         ? "Nothing on the drive is touched. It stays listed under Locations as a drive to "
+                           + "scan, so bringing it back is one click."
+                         : "The drive is not connected, so nothing on it can be touched from here. "
+                           + "Connecting it again offers it under Locations, ready to scan.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { model.pendingVolumeRemoval = nil; dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                Button("Remove from Library", role: .destructive) {
+                    model.confirmRemoveVolume()
+                    dismiss()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 450)
+    }
+}
+
 struct DeleteFolderSheet: View {
     let pending: PendingFolderDelete
     @ObservedObject var model: LibraryModel
