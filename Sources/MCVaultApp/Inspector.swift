@@ -1319,9 +1319,10 @@ private struct FileCard: View {
 
     private func mountButton(mounted: Bool, off: Bool) -> some View {
         let n = bulk.count
-        let busy = model.mountingCount > 0
+        let busy = model.mountingCount > 0 || model.unmountingCount > 0
         let title: String
-        if busy { title = "Mounting…" }
+        if model.unmountingCount > 0 { title = "Unmounting…" }
+        else if busy { title = "Mounting…" }
         else if mounted { title = bulk.isBulk ? "Unmount \(n) DNG sequences" : "Unmount DNG sequence" }
         else { title = bulk.isBulk ? "Mount \(n) as DNG sequences" : "Mount DNG sequence" }
         return InspectorButton(title: title, glyph: mounted ? "eject" : "square.stack.3d.up", dim: off || busy,

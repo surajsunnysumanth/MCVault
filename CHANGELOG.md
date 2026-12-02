@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.5 — 2 December 2026
+
+Unmounting a DNG sequence now says why it was refused, instead of appearing to do nothing.
+
+- **The app holding the frames is named.** macOS will not unmount a disk another app has open, and editors
+  usually do: DaVinci Resolve keeps a clip's frames and audio open while it is in a media pool. The unmount
+  now reports that instead of discarding it.
+- **Unmounting runs in the background**, with the button reading *Unmounting…*, rather than blocking the
+  window for several seconds.
+- **A successful unmount confirms itself**, so success and silence look different.
+- **Unmounting one sequence can no longer unmount every sequence**: the fallback that did that is gone.
+- **The command line reports the same verdict**, naming the app that is holding the mount.
+
 ## 0.3.4 — 2 December 2026
 
 Opening a drive that is not in the library now tells you what MCVault knows about it, and reads it only when

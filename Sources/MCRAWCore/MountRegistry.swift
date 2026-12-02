@@ -198,25 +198,100 @@ public enum MountRegistry {
 
     // MARK: - unmounting
 
-    public static func unmount(mountPoint: URL) throws {
-        let stem = stem(fromMountPoint: mountPoint) ?? mountPoint.lastPathComponent
-        let clipPath = (try? list(catalog: nil))?
-            .first(where: { $0.displayName == stem })?.clipPath
-        guard let clipPath else {
-            // No catalogue entry: ask the engine to drop everything it serves.
-            _ = shell(engine, ["dng", "unmount", "all"], timeout: 60)
-            return
-        }
-        try unmount(clipPath: clipPath)
+    /// Why an unmount did not happen, in terms a person can act on.
+    ///
+    /// The engine refuses with `Resource busy` whenever anything still holds a frame open — the usual culprit is
+    /// DaVinci Resolve, which keeps the audio file and frames open for as long as the clip is in a media pool.
+    /// Swallowing that message made the button look broken when the truth was "quit Resolve first".
+    public struct UnmountReport: Sendable, Equatable {
+        public let unmounted: Bool
+        /// The engine's own words when it refused, trimmed to one line.
+        public let message: String
+        /// Processes found holding files inside the mount point, friendly names where we know them.
+        public let holders: [String]
     }
 
-    public static func unmount(clipPath: String) throws {
-        let out = shell(engine, ["dng", "unmount", clipPath], timeout: 30)
-        if out.contains("multiple DNG mounts exist") {
-            // Documented recovery for a stale record; also drops the engine's other mounts.
-            _ = shell(engine, ["dng", "unmount", "all"], timeout: 60)
+    /// Processes whose open files keep a mount busy. `lsof` is asked about one mount point, which is cheap;
+    /// the engine's own daemon and Spotlight are not the answer the user needs, so they are filtered out.
+    public static func holders(of point: URL) -> [String] {
+        let out = shell("/usr/sbin/lsof", ["+f", "--", point.path], timeout: 4)
+        var names: Set<String> = []
+        for line in out.split(separator: "\n").dropFirst() {
+            let columns = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard let command = columns.first.map(String.init) else { continue }
+            if command.hasPrefix("mcraw4vulkan") || command.hasPrefix("mcraw4vul") { continue }
+            if command.hasPrefix("mdworker") { continue }
+            names.insert(command == "Resolve" ? "DaVinci Resolve" : command)
         }
-        waitUntilSettled()
+        return names.sorted()
+    }
+
+    /// The directory the engine serves this clip from, if one exists.
+    static func mountPoint(forClip path: String) -> URL? {
+        let stem = (path as NSString).lastPathComponent.replacingOccurrences(of: ".mcraw", with: "")
+        let entries = (try? FileManager.default.contentsOfDirectory(
+            at: root(), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return entries.first { $0.lastPathComponent.hasPrefix(stem + "__") }
+    }
+
+    /// Unmount and say what happened. The throwing form stays for callers that only care whether it worked.
+    public static func unmountReport(clipPath: String) -> UnmountReport {
+        let out = shell(engine, ["dng", "unmount", clipPath], timeout: 30)
+        let lower = out.lowercased()
+        if lower.contains("failed to unmount") || lower.contains("resource busy") {
+            let point = mountPoint(forClip: clipPath)
+            return UnmountReport(unmounted: false,
+                                 message: lastLine(of: out),
+                                 holders: point.map(holders(of:)) ?? [])
+        }
+        if out.contains("multiple DNG mounts exist") {
+            // Documented recovery for a stale record; it also drops the engine's other mounts, which is why
+            // the message says so rather than pretending only this clip moved.
+            let swept = shell(engine, ["dng", "unmount", "all"], timeout: 60)
+            _ = waitUntilSettled()
+            return UnmountReport(unmounted: !swept.lowercased().contains("failed to unmount"),
+                                 message: "The engine had more than one record for this clip, so every DNG mount "
+                                    + "was dropped.",
+                                 holders: [])
+        }
+        // The engine has answered; wait for that one mount point to leave the table, not for the whole root.
+        if let point = mountPoint(forClip: clipPath) {
+            let gone = waitUntilGone(point, timeout: 10)
+            return UnmountReport(unmounted: gone,
+                                 message: gone ? "" : "The engine reported success but the mount is still listed.",
+                                 holders: gone ? [] : holders(of: point))
+        }
+        return UnmountReport(unmounted: true, message: "", holders: [])
+    }
+
+    static func unwrapping(_ out: String) -> String { lastLine(of: out) }
+
+    /// The engine prints a banner first and its verdict last; the verdict is the part worth showing.
+    static func lastLine(of text: String) -> String {
+        text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.contains("starting mcraw4vulkan") }
+            .last ?? "The engine gave no reason."
+    }
+
+    static func waitUntilGone(_ point: URL, timeout: TimeInterval = 10) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if !liveMountPoints().contains(where: { $0.path == point.path }) { return true }
+            usleep(150_000)
+        }
+        return !liveMountPoints().contains(where: { $0.path == point.path })
+    }
+
+    /// Throwing form for callers that only care whether it worked; the message carries the engine's reason,
+    /// so a failure in a log is readable instead of silent.
+    public static func unmount(clipPath: String) throws {
+        let report = unmountReport(clipPath: clipPath)
+        guard report.unmounted else {
+            let who = report.holders.isEmpty ? "" : " (\(report.holders.joined(separator: ", ")) has it open)"
+            throw NSError(domain: "MCVault.MountRegistry", code: 16,
+                          userInfo: [NSLocalizedDescriptionKey: report.message + who])
+        }
     }
 
     /// Unmounting is asynchronous: the command returns while the kernel is still dropping the mount and

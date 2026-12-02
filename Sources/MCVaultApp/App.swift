@@ -353,6 +353,7 @@ final class LibraryModel: ObservableObject {
     /// True while a mount-table read is in flight, so a burst of reloads cannot queue several of them.
     private var mountsBusy = false
     @Published var mountingCount = 0
+    @Published var unmountingCount = 0
 
     private(set) var catalog: Catalog?
     private(set) var allClips: [Clip] = []
@@ -1078,16 +1079,65 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// Unmount off the main thread and report what actually happened.
+    ///
+    /// Two failures used to be invisible: the engine refusing because something still holds the frames open
+    /// (DaVinci Resolve keeps a clip's audio and frames open while it is in a media pool), and the wait that
+    /// followed busy-looping the main thread for up to eight seconds. Now the reason reaches the status line.
     func unmountSelection() {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
         let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
-        for clip in targets { try? MountRegistry.unmount(clipPath: clip.path) }
-        refreshMounts()
+        guard !targets.isEmpty, unmountingCount == 0 else { return }
+        let paths = targets.map(\.path)
+        unmountingCount = paths.count
+        Task { @MainActor in
+            let reports = await Task.detached(priority: .userInitiated) {
+                paths.map { MountRegistry.unmountReport(clipPath: $0) }
+            }.value
+            self.unmountingCount = 0
+            self.refreshMounts()
+            self.reportUnmounts(reports)
+        }
     }
 
     func unmountEverything() {
-        MountRegistry.unmountAll()
-        refreshMounts()
+        guard unmountingCount == 0 else { return }
+        let live = mounts.filter(\.live).map(\.mountPoint)
+        guard !live.isEmpty else { notice = "No DNG sequences are mounted."; return }
+        unmountingCount = live.count
+        Task { @MainActor in
+            _ = await Task.detached(priority: .userInitiated) { MountRegistry.unmountAll() }.value
+            self.unmountingCount = 0
+            self.refreshMounts()
+            let still = self.mounts.filter(\.live)
+            if still.isEmpty {
+                self.notice = "Unmounted \(live.count) DNG sequence\(live.count == 1 ? "" : "s")."
+            } else {
+                let who = Set(still.flatMap { MountRegistry.holders(of: $0.mountPoint) }).sorted()
+                self.notice = who.isEmpty
+                    ? "\(still.count) DNG sequence\(still.count == 1 ? "" : "s") could not be unmounted."
+                    : "\(still.count) stayed mounted — \(who.joined(separator: ", ")) still has them open. "
+                      + "Quit it, then try again."
+            }
+        }
+    }
+
+    /// One sentence a person can act on, plus the engine's own words when there is nothing better to say.
+    private func reportUnmounts(_ reports: [MountRegistry.UnmountReport]) {
+        let failed = reports.filter { !$0.unmounted }
+        guard !failed.isEmpty else {
+            notice = "Unmounted \(reports.count) DNG sequence\(reports.count == 1 ? "" : "s")."
+            return
+        }
+        let who = Set(failed.flatMap(\.holders)).sorted()
+        if who.isEmpty {
+            notice = "\(failed.count) DNG sequence\(failed.count == 1 ? "" : "s") stayed mounted: "
+                + (failed.first?.message ?? "the engine gave no reason.")
+        } else {
+            notice = "\(failed.count) DNG sequence\(failed.count == 1 ? "" : "s") stayed mounted — "
+                + "\(who.joined(separator: ", ")) still \(who.count == 1 ? "has" : "have") the frames open. "
+                + "Quit \(who.count == 1 ? "it" : "them"), then unmount again."
+        }
     }
 
     func revealMount(_ mount: MountedClip) {

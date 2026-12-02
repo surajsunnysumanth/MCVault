@@ -48,11 +48,8 @@ public enum DNGExport {
             // the engine reports several stale records - which is how a failed export used to leave a
             // mount behind.
             if !wasMounted {
-                do {
-                    try MountRegistry.unmount(mountPoint: mounted.mountPoint)
-                } catch {
-                    try? MountRegistry.unmount(clipPath: path)
-                }
+                // By clip path, once: the mount-point form had to be retried and its failures were invisible.
+                _ = MountRegistry.unmountReport(clipPath: path)
                 // Unmounting leaves the mountpoint directory behind, which the sidebar then reports as
                 // STALE. Only an empty directory is removed: a live mount still contains frames.
                 let point = mounted.mountPoint

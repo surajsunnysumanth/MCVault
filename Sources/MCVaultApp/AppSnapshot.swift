@@ -262,6 +262,15 @@ enum AppSnapshot {
             model.refreshProgress = 0.42
             model.refreshing = true
         }
+        // `SNAPSHOT_UNMOUNT=<clipId>`: press Unmount through the model and print what the user would be told.
+        if let raw = ProcessInfo.processInfo.environment["SNAPSHOT_UNMOUNT"], let id = Int64(raw) {
+            model.selectOnly(id)
+            model.unmountSelection()
+            pump(until: { model.unmountingCount == 0 }, timeout: 120)
+            settle(model, seconds: 1)
+            let still = model.mounts.contains { $0.clipID == id && $0.live }
+            print("unmount \(id): notice=\(model.notice ?? "-") stillMounted=\(still)")
+        }
         // `SNAPSHOT_DRIVE=<volume>`: open that drive's page the way a click does.
         if let drive = ProcessInfo.processInfo.environment["SNAPSHOT_DRIVE"], !drive.isEmpty {
             model.selectDrive(drive)
