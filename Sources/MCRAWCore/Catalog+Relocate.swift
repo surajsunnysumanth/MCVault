@@ -139,6 +139,29 @@ extension Catalog {
         try? FileManager.default.removeItem(at: poster)
     }
 
+    /// Drop every row that belongs to one drive, because the drive no longer exists in the library: the
+    /// footage was moved off it, or the disk is gone for good.
+    ///
+    /// This is recollection, not deletion — nothing under `/Volumes` is touched, so an "undo" is simply
+    /// scanning the drive again. Posters go with the rows: they name the clip id, and a re-scan renders new
+    /// ones. Returns how many clips left the library.
+    @discardableResult
+    public func forget(volume name: String) throws -> Int {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT id FROM clips WHERE volume = ?", -1, &st, nil) == SQLITE_OK
+        else { throw Err.prepare("ids of a volume") }
+        sqlite3_bind_text(st, 1, name, -1, transient)
+        var ids: [Int64] = []
+        while sqlite3_step(st) == SQLITE_ROW { ids.append(sqlite3_column_int64(st, 0)) }
+        sqlite3_finalize(st)
+        guard !ids.isEmpty else { return 0 }
+        for id in ids {
+            try deleteRow(id)
+            try? FileManager.default.removeItem(at: VaultPaths.posterURL(id))
+        }
+        return ids.count
+    }
+
     /// Foreign keys are not enforced on this connection, so dependants are removed by hand.
     private func deleteRow(_ id: Int64) throws {
         for sql in ["DELETE FROM frames WHERE clip_id = ?", "DELETE FROM clip_tags WHERE clip_id = ?",

@@ -247,4 +247,31 @@ final class FileOpsTests: XCTestCase {
         XCTAssertTrue(try cat.find(limit: 10).isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: poster.path))
     }
+
+    func testForgettingAVolumeTakesOnlyThatVolumesRows() throws {
+        let cat = try Catalog(url: root.appendingPathComponent("v.db"))
+        func seed(_ name: String, volume: String) throws -> Int64 {
+            let clip = Clip(id: 0, path: root.appendingPathComponent(name).path, fingerprint: "",
+                            volume: volume, fileSize: 10, mtime: 1, shotAt: nil, containerVersion: 1,
+                            numFrames: 2, durationS: nil, fps: nil, width: 0, height: 0, iso: nil, lensMM: nil,
+                            aperture: nil, exposureNs: nil, focusDistance: nil, isBinned: nil, cfa: nil,
+                            orientation: nil, deviceModel: nil, cameraId: nil, appVersion: nil, captureMode: nil,
+                            hasAudio: false, audioRate: nil, audioChannels: nil, hasGyro: false, hasAccel: false,
+                            gpsLat: nil, gpsLon: nil, gpsAlt: nil, numSegments: nil, present: true, indexedAt: 0)
+            return try cat.upsert(.init(clip: clip, frames: []))
+        }
+        let gone1 = try seed("g1.mcraw", volume: "GONE")
+        let gone2 = try seed("g2.mcraw", volume: "GONE")
+        _ = try seed("kept.mcraw", volume: "KEPT")
+
+        let removed = try cat.forget(volume: "GONE")
+        XCTAssertEqual(removed, 2)
+        XCTAssertEqual(try cat.find(limit: 10).map(\.volume), ["KEPT"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: VaultPaths.posterURL(gone1).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: VaultPaths.posterURL(gone2).path))
+
+        // Idempotent: a second pass over a drive that is no longer there removes nothing.
+        XCTAssertEqual(try cat.forget(volume: "GONE"), 0)
+        XCTAssertEqual(try cat.find(limit: 10).count, 1)
+    }
 }

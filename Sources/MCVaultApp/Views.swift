@@ -87,6 +87,7 @@ struct LibraryView: View {
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model) }
         .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model) }
         .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model) }
+        .sheet(item: $model.pendingVolumeRemoval) { RemoveVolumeSheet(pending: $0, model: model) }
         .cullingKeys(for: model)
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }
@@ -622,6 +623,10 @@ struct Sidebar: View {
                 }
                 .help(offline ? "\(model.displayVolume(v.name)) is not connected: its clips stay listed and readable, but cannot be played or moved" : "")
                 .clipDropTarget { model.drop($0, ontoVolume: v.name) }
+                .contextMenu {
+                    Button("Remove from Library…") { model.requestRemoveVolume(v.name) }
+                        .disabled(v.name == Self.bootVolume)
+                }
             }
             ForEach(model.uncataloguedVolumes, id: \.self) { name in
                 SidebarNavRow(title: name,
