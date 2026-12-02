@@ -596,7 +596,17 @@ struct BrowserCard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if model.selectedPhone != nil {
+            if let drive = model.pendingDrive {
+                // A drive that is not in the library has no clips to filter, so it gets a page instead of a
+                // header, a filter bar and an empty table.
+                DriveIntro(name: model.displayVolume(drive),
+                           scanned: model.scannedEmpty.contains(drive),
+                           scanning: model.scanningVolume == drive,
+                           progress: model.refreshProgress,
+                           failure: model.driveScanFailure?.volume == drive
+                               ? model.driveScanFailure?.message : nil,
+                           onRefresh: { model.catalogueDrive(drive) })
+            } else if model.selectedPhone != nil {
                 PhoneBrowserView(model: model)
             } else {
                 header

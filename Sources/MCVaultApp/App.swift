@@ -376,6 +376,14 @@ final class LibraryModel: ObservableObject {
     /// The drive whose row in Locations should show a spinner, when a scan was started from that row. The
     /// bottom bar says what is being scanned; a person who just clicked a drive looks at the drive.
     @Published var scanningVolume: String?
+    /// A drive picked in the sidebar that is not in the library yet. Selecting it shows a page, because a click
+    /// should not start a multi-minute read of a card nobody asked about yet.
+    @Published var pendingDrive: String?
+    /// Why the last scan of a drive read nothing it could open. A disk the app is not allowed to read must not
+    /// be remembered as an empty one.
+    @Published var driveScanFailure: ScanFailure?
+
+    struct ScanFailure: Equatable { let volume: String; let message: String }
     /// Drives that were scanned and held no footage. Remembered across launches: an empty card should not go
     /// back to looking like one nobody has tried yet, or the same click gets made again and again.
     @Published var scannedEmpty: Set<String> =
@@ -617,9 +625,25 @@ final class LibraryModel: ObservableObject {
             self.refreshStatus = ""
             self.scanningVolume = nil
             if let drive {
-                // A drive that was scanned and found empty is remembered as empty, not as "not in the library".
-                if outcome.0 == 0 { self.scannedEmpty.insert(drive) } else { self.scannedEmpty.remove(drive) }
+                // "Found nothing" and "could not read it" are different answers, and only the first is worth
+                // remembering: a permission error would otherwise turn a full card into an empty one for good.
+                if outcome.0 == 0, outcome.1.isEmpty {
+                    self.scannedEmpty.insert(drive)
+                } else {
+                    self.scannedEmpty.remove(drive)
+                }
                 UserDefaults.standard.set(Array(self.scannedEmpty), forKey: "scannedEmptyVolumes")
+                if outcome.0 == 0, let first = outcome.1.first {
+                    self.driveScanFailure = ScanFailure(volume: drive, message: first.1)
+                } else {
+                    self.driveScanFailure = nil
+                }
+                // Landing in the drive when it has footage is the whole point of pressing Refresh; an empty
+                // result leaves the page up, saying so.
+                if outcome.0 > 0, self.pendingDrive == drive {
+                    self.pendingDrive = nil
+                    self.selectedVolume = drive
+                }
             }
             self.reload()
             self.notice = outcome.1.isEmpty
@@ -998,7 +1022,18 @@ final class LibraryModel: ObservableObject {
         return components[2]
     }
 
-    /// Catalogue one attached drive by name, from the sidebar row that offers it.
+    /// Pick an attached drive that is not in the library: it becomes the selection and the browser shows what
+    /// is known about it — nothing yet, or nothing found — with a Refresh button.
+    func selectDrive(_ name: String) {
+        selectedPhone = nil
+        selectedVolume = nil
+        selectedFolder = nil
+        expandedFolders = []
+        pendingDrive = name
+        clearSelection()
+    }
+
+    /// Catalogue one attached drive by name, from the page about it or the sidebar's context menu.
     func catalogueDrive(_ name: String) {
         indexInBackground(roots: [VolumeCatalog.root(ofVolume: name)], label: name)
     }
@@ -1169,6 +1204,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func selectVolume(_ name: String?) {
+        pendingDrive = nil
         selectedPhone = nil
         selectedVolume = name
         selectedFolder = nil

@@ -34,6 +34,8 @@ struct CullingKeyMonitor: ViewModifier {
         // Nothing may be up that expects its own keyboard: sheets, the phone page, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
               !model.showCache, !model.showProxy, model.selectedPhone == nil,
+              // A drive page has no grid under it; X, P and U would flag clips the person cannot see.
+              model.pendingDrive == nil,
               model.moveProgress == nil, !model.offloadRunning else { return false }
         // The field editor is an NSTextView: typing is typing.
         if let responder = NSApp.keyWindow?.firstResponder,
