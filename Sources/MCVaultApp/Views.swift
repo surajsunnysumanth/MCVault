@@ -634,9 +634,9 @@ struct Sidebar: View {
                 SidebarNavRow(title: name,
                               subtitle: scanning
                                   ? "Scanning · \(Int(model.refreshProgress * 100))%"
-                                  : (empty ? "No clips on this drive" : "Not in the library · click to scan"),
+                                  : (empty ? "No footage found" : "Not scanned yet"),
                               subtitleTone: scanning ? Theme.Text.secondary : Theme.Text.tertiary,
-                              selected: false) {
+                              selected: model.pendingDrive == name) {
                     if scanning {
                         // The same spinner the bottom bar shows, where the click was made.
                         ProgressView()
@@ -648,14 +648,14 @@ struct Sidebar: View {
                             .font(.system(size: 12, weight: .medium))
                     }
                 } action: {
-                    // Rescanning an empty drive stays possible — footage may have been copied onto it since —
-                    // but the row says it was already tried, so the same click is not a mystery the second time.
+                    // A click says what is known; it does not start reading a card. The page it opens has a
+                    // Refresh button, so nothing long-running happens until someone asks for it.
                     guard !scanning else { return }
-                    model.catalogueDrive(name)
+                    model.selectDrive(name)
                 }
                 .help(empty
-                      ? "\(name) was scanned and holds no MotionCam clips. Click to scan it again."
-                      : "Catalogue \(name): index every clip on it, then add it to Locations")
+                      ? "\(name) was scanned and holds no MotionCam clips. Open it to read it again."
+                      : "Open \(name): see whether it has been read, and read it if you want")
                 .contextMenu {
                     Button(empty ? "Scan Again" : "Catalogue…") { model.catalogueDrive(name) }
                         .disabled(scanning)
@@ -1046,6 +1046,91 @@ struct DecoderFailureCard: View {
 }
 
 // MARK: - Chrome
+
+/// The page for a drive that is attached but not in the library. It answers the two questions a row in the
+/// sidebar cannot: has this drive been looked at, and what did that find? The Refresh button is the only thing
+/// worth doing here, so nothing starts without it.
+struct DriveIntro: View {
+    let name: String
+    /// True once a scan has run and found nothing. False means it has never been read.
+    let scanned: Bool
+    let scanning: Bool
+    let progress: Double
+    /// Why the last attempt failed, when it did. A card the app may not read must not be called empty.
+    var failure: String? = nil
+    var onRefresh: () -> Void
+
+    private var title: String {
+        if let failure { return "MCVault could not read this disk" }
+        return scanned ? "No footage was found on this disk" : "This disk hasn't been scanned yet"
+    }
+
+    private var detail: String {
+        if failure != nil {
+            return "It was read and the disk answered with something MCVault could not open. Refresh will try "
+                 + "again; if it keeps failing, the card may need ejecting and reconnecting."
+        }
+        return scanned
+            ? "MCVault read every folder on the disk and found no MotionCam clips. If footage has been copied "
+              + "onto it since, Refresh will read it again."
+            : "MCVault has not looked at this disk. Refresh reads it for MotionCam clips and adds what it "
+              + "finds to the library."
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: failure != nil ? "exclamationmark.triangle"
+                             : (scanned ? "externaldrive.badge.xmark" : "externaldrive.badge.questionmark"))
+                .font(.system(size: 34, weight: .light))
+                .foregroundStyle(Theme.Text.tertiary)
+                .padding(.bottom, 2)
+
+            Text(name)
+                .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+                .tracking(Theme.Typography.tracking(Theme.Typography.trackingEyebrow, size: Theme.Typography.micro))
+                .textCase(.uppercase)
+                .foregroundStyle(Theme.Text.tertiary)
+
+            Text(title)
+                .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
+                .foregroundStyle(Theme.Text.primary)
+
+            Text(detail)
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Theme.Text.secondary)
+                .frame(maxWidth: 380, alignment: .center)
+
+            if let failure, !scanning {
+                Text("What came back: \(failure)")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.Status.warning)
+                    .frame(maxWidth: 380)
+            }
+
+            if scanning {
+                VStack(spacing: 8) {
+                    ProgressView(value: progress).frame(width: 220)
+                    Text("Scanning · \(Int(progress * 100))%")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                }
+                .padding(.top, 4)
+            } else {
+                Button("Refresh") { onRefresh() }
+                    .keyboardShortcut(.defaultAction)
+                    .padding(.top, 2)
+                Text("Reading the disk moves nothing and changes no file. If nothing is found, nothing is added.")
+                    .font(Theme.Typography.system(Theme.Typography.caption))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .frame(maxWidth: 340)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
 
 struct EmptyState: View {
     /// What to do when there is nothing to show. Nil in the sidebar preview, where there is no model.

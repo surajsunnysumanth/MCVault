@@ -262,6 +262,10 @@ enum AppSnapshot {
             model.refreshProgress = 0.42
             model.refreshing = true
         }
+        // `SNAPSHOT_DRIVE=<volume>`: open that drive's page the way a click does.
+        if let drive = ProcessInfo.processInfo.environment["SNAPSHOT_DRIVE"], !drive.isEmpty {
+            model.selectDrive(drive)
+        }
         // `SNAPSHOT_SCAN=<volume>`: catalogue that drive through the real path and print what the library and
         // the remembered-empty state made of it.
         if let scan = ProcessInfo.processInfo.environment["SNAPSHOT_SCAN"], !scan.isEmpty {
