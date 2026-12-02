@@ -262,6 +262,17 @@ enum AppSnapshot {
             model.refreshProgress = 0.42
             model.refreshing = true
         }
+        // `SNAPSHOT_SCAN=<volume>`: catalogue that drive through the real path and print what the library and
+        // the remembered-empty state made of it.
+        if let scan = ProcessInfo.processInfo.environment["SNAPSHOT_SCAN"], !scan.isEmpty {
+            let before = model.allClips.count
+            model.catalogueDrive(scan)
+            pump(until: { !model.refreshing }, timeout: 180)
+            settle(model, seconds: 1)
+            print("scan \(scan): rows \(before) -> \(model.allClips.count), "
+                  + "empty=\(model.scannedEmpty.contains(scan)), "
+                  + "volumes=\(model.volumes.map(\.name)), notice=\(model.notice ?? "-")")
+        }
         // `SNAPSHOT_EMPTY=<volume>[,<volume>]`: draw those drives as already scanned and found empty.
         if let empty = ProcessInfo.processInfo.environment["SNAPSHOT_EMPTY"], !empty.isEmpty {
             for name in empty.split(separator: ",") { model.scannedEmpty.insert(String(name)) }
