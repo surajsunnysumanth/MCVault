@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.5 — 2 December 2026
+## 0.3.4 — 2 December 2026
 
 Opening a drive that is not in the library now tells you what MCVault knows about it, and reads it only when
 you ask.

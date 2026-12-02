@@ -1,4 +1,4 @@
-# MCVault 0.3.5
+# MCVault 0.3.4
 
 Opening a drive that isn't in your library now tells you what MCVault knows about it — and reads the disk only
 when you ask.
@@ -26,7 +26,7 @@ Reading a disk moves nothing and changes no file. If nothing is found, nothing i
 
 ## Installing
 
-Download **MCVault-0.3.5.dmg**, open it, and drag MCVault into Applications. Replacing an older copy is all an
+Download **MCVault-0.3.4.dmg**, open it, and drag MCVault into Applications. Replacing an older copy is all an
 update needs: your library, ratings, flags and saved views carry across.
 
 The first launch needs **right-click → Open** — MCVault is signed locally but not notarised — and after that
