@@ -629,15 +629,37 @@ struct Sidebar: View {
                 }
             }
             ForEach(model.uncataloguedVolumes, id: \.self) { name in
+                let scanning = model.scanningVolume == name
+                let empty = model.scannedEmpty.contains(name)
                 SidebarNavRow(title: name,
-                              subtitle: "Not in the library · click to scan",
+                              subtitle: scanning
+                                  ? "Scanning · \(Int(model.refreshProgress * 100))%"
+                                  : (empty ? "No clips on this drive" : "Not in the library · click to scan"),
+                              subtitleTone: scanning ? Theme.Text.secondary : Theme.Text.tertiary,
                               selected: false) {
-                    Image(systemName: "externaldrive.badge.plus")
-                        .font(.system(size: 12, weight: .medium))
+                    if scanning {
+                        // The same spinner the bottom bar shows, where the click was made.
+                        ProgressView()
+                            .controlSize(.small)
+                            .scaleEffect(0.7)
+                            .frame(width: 14, height: 14)
+                    } else {
+                        Image(systemName: empty ? "externaldrive.badge.questionmark" : "externaldrive.badge.plus")
+                            .font(.system(size: 12, weight: .medium))
+                    }
                 } action: {
+                    // Rescanning an empty drive stays possible — footage may have been copied onto it since —
+                    // but the row says it was already tried, so the same click is not a mystery the second time.
+                    guard !scanning else { return }
                     model.catalogueDrive(name)
                 }
-                .help("Catalogue \(name): index every clip on it, then add it to Locations")
+                .help(empty
+                      ? "\(name) was scanned and holds no MotionCam clips. Click to scan it again."
+                      : "Catalogue \(name): index every clip on it, then add it to Locations")
+                .contextMenu {
+                    Button(empty ? "Scan Again" : "Catalogue…") { model.catalogueDrive(name) }
+                        .disabled(scanning)
+                }
             }
             if model.volumes.isEmpty {
                 SidebarNote(text: "no indexed locations")

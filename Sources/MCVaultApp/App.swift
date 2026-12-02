@@ -373,6 +373,13 @@ final class LibraryModel: ObservableObject {
     @Published var refreshing = false
     @Published var refreshStatus = ""
     @Published var refreshProgress: Double = 0
+    /// The drive whose row in Locations should show a spinner, when a scan was started from that row. The
+    /// bottom bar says what is being scanned; a person who just clicked a drive looks at the drive.
+    @Published var scanningVolume: String?
+    /// Drives that were scanned and held no footage. Remembered across launches: an empty card should not go
+    /// back to looking like one nobody has tried yet, or the same click gets made again and again.
+    @Published var scannedEmpty: Set<String> =
+        Set(UserDefaults.standard.stringArray(forKey: "scannedEmptyVolumes") ?? [])
 
     /// Re-index every mounted volume the catalogue knows, then reload.
     ///
@@ -588,6 +595,9 @@ final class LibraryModel: ObservableObject {
         refreshProgress = 0
         refreshStatus = "scanning \(label)…"
         notice = nil
+        // Only a whole drive gets a spinner on its own row; a folder picked by hand has no row to spin.
+        let drive = roots.count == 1 ? Self.volumeName(of: roots[0]) : nil
+        scanningVolume = drive
         let url = VaultPaths.catalogue
         Task { @MainActor in
             let outcome = await Task.detached(priority: .utility) { () -> (Int, [(String, String)]) in
@@ -605,6 +615,12 @@ final class LibraryModel: ObservableObject {
             self.refreshing = false
             self.refreshProgress = 1
             self.refreshStatus = ""
+            self.scanningVolume = nil
+            if let drive {
+                // A drive that was scanned and found empty is remembered as empty, not as "not in the library".
+                if outcome.0 == 0 { self.scannedEmpty.insert(drive) } else { self.scannedEmpty.remove(drive) }
+                UserDefaults.standard.set(Array(self.scannedEmpty), forKey: "scannedEmptyVolumes")
+            }
             self.reload()
             self.notice = outcome.1.isEmpty
                 ? "Catalogued \(outcome.0) clip\(outcome.0 == 1 ? "" : "s") from \(label)."
@@ -973,6 +989,13 @@ final class LibraryModel: ObservableObject {
                 return values?.isVolume == true && values?.isDirectory == true
             }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// `/Volumes/Name` → `Name`; anything else (a folder picked by hand) is not a drive.
+    static func volumeName(of root: URL) -> String? {
+        let components = root.standardizedFileURL.pathComponents
+        guard components.count == 3, components[1] == "Volumes" else { return nil }
+        return components[2]
     }
 
     /// Catalogue one attached drive by name, from the sidebar row that offers it.
