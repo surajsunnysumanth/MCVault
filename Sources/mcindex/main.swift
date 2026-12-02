@@ -1241,8 +1241,13 @@ case "unmount":
         guard let clip = try catalog.find(where: "id = \(id)", limit: 1).first else {
             print("no clip \(id)"); continue
         }
-        try MountRegistry.unmount(clipPath: clip.path)
-        print("unmounted \(id)")
+        let report = MountRegistry.unmountReport(clipPath: clip.path)
+        if report.unmounted {
+            print("unmounted \(id)")
+        } else {
+            let who = report.holders.isEmpty ? "" : " — \(report.holders.joined(separator: ", ")) has it open"
+            print("stayed mounted \(id): \(report.message)\(who)")
+        }
     }
     exit(0)
 
