@@ -255,6 +255,17 @@ enum AppSnapshot {
         if ProcessInfo.processInfo.environment["SNAPSHOT_DELFOLDER"] == "1" {
             selfCheckFolderDelete(model)
         }
+        // `SNAPSHOT_SCANNING=<volume>`: draw that drive's row mid-scan. A real scan finishes in seconds and the
+        // picture would have to be taken at exactly the right moment; this is the honest way to see the state.
+        if let scanning = ProcessInfo.processInfo.environment["SNAPSHOT_SCANNING"], !scanning.isEmpty {
+            model.scanningVolume = scanning
+            model.refreshProgress = 0.42
+            model.refreshing = true
+        }
+        // `SNAPSHOT_EMPTY=<volume>[,<volume>]`: draw those drives as already scanned and found empty.
+        if let empty = ProcessInfo.processInfo.environment["SNAPSHOT_EMPTY"], !empty.isEmpty {
+            for name in empty.split(separator: ",") { model.scannedEmpty.insert(String(name)) }
+        }
         // `SNAPSHOT_FORGET=<volume>`: remove a drive from the library, printing what the sheet counted and what
         // the catalogue and the disk look like afterwards.
         if let forget = ProcessInfo.processInfo.environment["SNAPSHOT_FORGET"], !forget.isEmpty {

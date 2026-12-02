@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4 — 2 December 2026
+
+- **A scanning drive shows it in the sidebar.** The row in Locations carries a spinner in place of its icon
+  and "Scanning · 42%" as its subtitle, instead of the only sign being the progress line at the bottom.
+- **A drive scanned and found empty is remembered as empty** ("No clips on this drive", persisted across
+  launches) rather than falling back to "Not in the library · click to scan", which read as "never tried" and
+  invited the same click repeatedly. Clicking still rescans, since footage may since have been copied onto it.
+
 ## 0.3.3 — 2 December 2026
 
 - **A drive can be removed from the library** (right-click under Locations → Remove from Library…). The sheet
