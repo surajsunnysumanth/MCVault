@@ -1,31 +1,23 @@
 # MCVault 0.3.1
 
-A small one: one fix, and new pictures of what the app looks like.
-
-![MCVault's grid view, showing one shooting day with the inspector open beside it](https://raw.githubusercontent.com/surajsunnysumanth/MCVault/main/docs/screenshots/grid.png)
+A small release: one fix, and new pictures of the app.
 
 ## What changed
 
-- **A renamed location now reads the same everywhere.** If you name a drive in the app, the browser's
-  breadcrumb and the inspector's "Where the clips live" rows use that name too, instead of falling back to the
-  raw volume name in two places.
-- **New screenshots**, from a demo library: one shooting day, three disks and a phone in the sidebar, so you
-  can see the shape of the window before you download anything. Nothing of anyone's footage is in them.
+- **A renamed drive reads the same everywhere.** A name you give a drive in the sidebar now appears in the
+  browser's header and in the clip distribution chart, instead of the raw volume name appearing in those
+  places while the sidebar used yours.
+- **New screenshots** on the website, taken from a demo library, so you can see the shape of the window
+  before downloading anything.
 
-Culling from the keyboard (`X` reject, `⇧X` pick, `U` clear) and folder deletion arrived in 0.3.0; see
-[that release](https://github.com/surajsunnysumanth/MCVault/releases/tag/v0.3.0) for the detail.
+Keyboard culling and folder deletion arrived in 0.3.0; see that release for the detail.
 
 ## Installing
 
-Download **MCVault-0.3.1.dmg**, open it, drag MCVault into Applications — replacing an older copy is all an
-update needs, and your library, ratings, flags and saved views carry across.
+Download **MCVault-0.3.1.dmg**, open it, and drag MCVault into Applications. Replacing an older copy is all an
+update needs: your library, ratings, flags and saved views carry across.
 
-The first launch needs **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*):
-MCVault is signed locally but not notarised. After that first open it launches normally.
+The first launch needs **right-click → Open** — MCVault is signed locally but not notarised. RAW playback
+needs the free `mcraw4vulkan` decoder, which Settings → Decoder engine installs for you.
 
-RAW clips need the free `mcraw4vulkan` decoder, which MCVault installs itself — Settings → Decoder engine.
-DirectLog files play without it.
-
-## Checksum
-
-`MCVault-0.3.1.dmg` — SHA-256 `47df7c0e322e7b35b8b82c188ffede4f03cd7b05419030149929e43cc4526564`
+Requirements: Apple silicon, macOS 14 or later.
