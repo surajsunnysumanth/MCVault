@@ -269,7 +269,8 @@ enum AppSnapshot {
             pump(until: { model.unmountingCount == 0 }, timeout: 120)
             settle(model, seconds: 1)
             let still = model.mounts.contains { $0.clipID == id && $0.live }
-            print("unmount \(id): notice=\(model.notice ?? "-") stillMounted=\(still)")
+            let blocked = model.unmountProblem.map { "yes (\($0.count), \($0.holders.joined(separator: "/")))" } ?? "no"
+            print("unmount \(id): notice=\(model.notice ?? "-") stillMounted=\(still) sheet=\(blocked)")
         }
         // `SNAPSHOT_DRIVE=<volume>`: open that drive's page the way a click does.
         if let drive = ProcessInfo.processInfo.environment["SNAPSHOT_DRIVE"], !drive.isEmpty {

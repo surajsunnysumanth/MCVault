@@ -524,6 +524,55 @@ struct RemoveVolumeSheet: View {
     }
 }
 
+/// An unmount that macOS refused. It is a sheet rather than a status-line notice because the strip already
+/// carries the "volumes not connected" warning, which would have hidden it — and because the fix is an action
+/// the person has to take in another app.
+struct UnmountProblem: Identifiable, Equatable {
+    let id = UUID()
+    let count: Int
+    let holders: [String]
+}
+
+struct UnmountBlockedSheet: View {
+    let problem: UnmountProblem
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "eject.slash")
+                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(problem.count == 1
+                         ? "That DNG sequence is still mounted"
+                         : "\(problem.count) DNG sequences are still mounted")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(problem.holders.isEmpty
+                         ? "macOS would not remove the disk."
+                         : "\(problem.holders.joined(separator: ", ")) still has the frames open. "
+                           + "macOS will not remove a disk another app is using.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Remove those clips from its media pool, or quit it, then unmount again. "
+                         + "The clips themselves are untouched.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("OK") { model.unmountProblem = nil; dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 450)
+    }
+}
+
 struct DeleteFolderSheet: View {
     let pending: PendingFolderDelete
     @ObservedObject var model: LibraryModel

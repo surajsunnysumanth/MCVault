@@ -191,7 +191,10 @@ struct ActivityDock: View {
         if let warning = warning {
             notice(warning, glyph: "exclamationmark.triangle", tone: Theme.Status.warning)
         } else if let notice = model.notice {
-            self.notice(notice, glyph: "checkmark", tone: Theme.Accent.text)
+            // A refused unmount used to arrive with a tick beside it, which read as success.
+            self.notice(notice,
+                        glyph: model.noticeIsProblem ? "exclamationmark.triangle" : "checkmark",
+                        tone: model.noticeIsProblem ? Theme.Status.warning : Theme.Accent.text)
         }
         if model.selectedPhone == nil, jobs.count <= 1, warning == nil {
             // `.dsep` between the notice and the remark; with no notice there is nothing to separate.
