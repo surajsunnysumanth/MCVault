@@ -188,7 +188,10 @@ struct ActivityDock: View {
 
     @ViewBuilder
     private func trailing(full: Bool) -> some View {
-        if let warning = warning {
+        if let probe = model.decodeProbeProgress {
+            notice("Checking decode · \(probe.done) of \(probe.total)", glyph: "speedometer",
+                   tone: Theme.Text.secondary)
+        } else if let warning = warning {
             notice(warning, glyph: "exclamationmark.triangle", tone: Theme.Status.warning)
         } else if let notice = model.notice {
             // A refused unmount used to arrive with a tick beside it, which read as success.
@@ -206,14 +209,18 @@ struct ActivityDock: View {
         if model.lastMove != nil || (model.canUndoMove && model.moveProgress == nil) {
             HStack(spacing: DockMetrics.linkGap) {
                 if let last = model.lastMove {
-                    LinkButton(title: full ? "Move summary" : "", lead: "doc.text",
-                               help: "Move summary: what the last move did, clip by clip") {
+                    let copied = last.report.title.hasPrefix("Copy")
+                    LinkButton(title: full ? (copied ? "Copy summary" : "Move summary") : "", lead: "doc.text",
+                               help: copied ? "Copy summary: what the last copy did, clip by clip"
+                                            : "Move summary: what the last move did, clip by clip") {
                         model.moveSummary = last
                     }
                 }
                 if model.canUndoMove && model.moveProgress == nil {
-                    LinkButton(title: full ? "Undo move" : "", lead: "arrow.uturn.backward",
-                               help: "Undo move: put the last move's clips back where they were") {
+                    let copied = model.lastMove?.report.title.hasPrefix("Copy") ?? false
+                    LinkButton(title: full ? (copied ? "Undo copy" : "Undo move") : "", lead: "arrow.uturn.backward",
+                               help: copied ? "Undo copy: delete the files the last copy created"
+                                            : "Undo move: put the last move's clips back where they were") {
                         model.undoLastMove()
                     }
                 }

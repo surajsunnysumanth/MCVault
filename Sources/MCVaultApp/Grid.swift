@@ -203,6 +203,28 @@ struct OfflineBadge: View {
     }
 }
 
+/// A clip the decoder reads short: the disk is fine, the picture is not, so it gets a warning triangle rather
+/// than the offline drive glyph. `nil` draws the glyph alone, where the row of pills leaves no room.
+struct DecodeBadge: View {
+    let text: String?
+
+    var body: some View {
+        HStack(spacing: GridMetrics.badgeGap) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(BrowserMetrics.symbol(GridMetrics.badgeGlyph, weight: .semibold))
+            if let text { Text(text) }
+        }
+        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
+        .foregroundStyle(Theme.Status.badgeInk)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, GridMetrics.badgePad)
+        .frame(height: GridMetrics.badgeHeight)
+        .background(Capsule().fill(Theme.Status.badgeWash))
+        .overlay(Capsule().strokeBorder(Theme.Status.badgeEdge, lineWidth: Theme.Layout.stroke))
+    }
+}
+
 /// The mount badge on a tile: a clip whose file is currently served as a DNG sequence. Brand ink
 /// rather than amber — a mount is a state you asked for, not a fault.
 struct MountBadge: View {
@@ -344,12 +366,23 @@ struct ClipTile: View {
                 MountBadge(text: badge)
                     .help("DirectLog, recorded as \(clip.colorSpace ?? "?") / \(clip.transfer ?? "?")")
             }
+            if clip.kind == .mlv {
+                MountBadge(text: "MLV")
+                    .help("Magic Lantern MLV — mount it as a DNG sequence to grade in Resolve")
+            }
             if model.isMounted(clip) {
                 ViewThatFits(in: .horizontal) {
                     MountBadge(text: "DNG")
                     MountBadge(text: nil)
                 }
                 .help("Mounted as a DNG sequence — unmount it from the Mounted list in the sidebar")
+            }
+            if let note = model.decodeNotes[clip.id] {
+                ViewThatFits(in: .horizontal) {
+                    DecodeBadge(text: "Partial")
+                    DecodeBadge(text: nil)
+                }
+                .help(note.summary + " — " + note.detail)
             }
             if offline {
                 ViewThatFits(in: .horizontal) {

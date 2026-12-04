@@ -163,7 +163,7 @@ extension Catalog {
     }
 
     /// Foreign keys are not enforced on this connection, so dependants are removed by hand.
-    private func deleteRow(_ id: Int64) throws {
+    func deleteRow(_ id: Int64) throws {
         for sql in ["DELETE FROM frames WHERE clip_id = ?", "DELETE FROM clip_tags WHERE clip_id = ?",
                     "DELETE FROM clips WHERE id = ?"] {
             var st: OpaquePointer?
@@ -195,6 +195,80 @@ extension Catalog {
             adopted.append((old.id, path))
         }
         return adopted
+    }
+
+    /// Mark rows whose file is gone while its disk is attached, and clear the mark when it comes back.
+    ///
+    /// `adoptMovedFiles` saves the clips that moved within a scan; this is the rest. Without it a library
+    /// that had footage deleted outside the app kept listing clips nobody could open: `present` was in the
+    /// schema from the start and nothing ever wrote it. A row on an unplugged disk is *offline*, not
+    /// missing, and `isGone` already makes that distinction.
+    @discardableResult
+    public func markMissing(volumes: Set<String>? = nil) throws -> (marked: Int, restored: Int) {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT id, path, volume, present FROM clips", -1, &st, nil) == SQLITE_OK
+        else { throw Err.prepare("rows for presence") }
+        var rows: [(id: Int64, path: String, volume: String, present: Bool)] = []
+        while sqlite3_step(st) == SQLITE_ROW {
+            rows.append((sqlite3_column_int64(st, 0),
+                         String(cString: sqlite3_column_text(st, 1)),
+                         String(cString: sqlite3_column_text(st, 2)),
+                         sqlite3_column_int(st, 3) != 0))
+        }
+        sqlite3_finalize(st)
+
+        var marked = 0, restored = 0
+        for row in rows {
+            if let volumes, !volumes.contains(row.volume) { continue }
+            let gone = Self.isGone(row.path)
+            if gone, row.present {
+                try setPresent(row.id, false); marked += 1
+            } else if !gone, !row.present {
+                try setPresent(row.id, true); restored += 1
+            }
+        }
+        return (marked, restored)
+    }
+
+    /// How many rows are marked missing on each drive, for the interface to say so.
+    public func missingCounts() throws -> [String: Int] {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT volume, count(*) FROM clips WHERE present = 0 GROUP BY volume",
+                                  -1, &st, nil) == SQLITE_OK else { throw Err.prepare("missing counts") }
+        var out: [String: Int] = [:]
+        while sqlite3_step(st) == SQLITE_ROW {
+            out[String(cString: sqlite3_column_text(st, 0))] = Int(sqlite3_column_int(st, 1))
+        }
+        sqlite3_finalize(st)
+        return out
+    }
+
+    /// Forget the rows marked missing on one drive. Nothing on disk is touched: the files are already gone.
+    @discardableResult
+    public func removeMissing(volume name: String) throws -> Int {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT id FROM clips WHERE volume = ? AND present = 0",
+                                 -1, &st, nil) == SQLITE_OK else { throw Err.prepare("missing ids") }
+        sqlite3_bind_text(st, 1, name, -1, transient)
+        var ids: [Int64] = []
+        while sqlite3_step(st) == SQLITE_ROW { ids.append(sqlite3_column_int64(st, 0)) }
+        sqlite3_finalize(st)
+        for id in ids {
+            try deleteRow(id)
+            try? FileManager.default.removeItem(at: VaultPaths.posterURL(id))
+        }
+        return ids.count
+    }
+
+    private func setPresent(_ id: Int64, _ value: Bool) throws {
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "UPDATE clips SET present = ? WHERE id = ?", -1, &st, nil) == SQLITE_OK
+        else { throw Err.prepare("set present") }
+        sqlite3_bind_int(st, 1, value ? 1 : 0)
+        sqlite3_bind_int64(st, 2, id)
+        let rc = sqlite3_step(st)
+        sqlite3_finalize(st)
+        guard rc == SQLITE_DONE else { throw Err.sql(String(cString: sqlite3_errmsg(db))) }
     }
 
     /// Missing, and its disk is attached (the nearest existing ancestor is not `/` or `/Volumes`).

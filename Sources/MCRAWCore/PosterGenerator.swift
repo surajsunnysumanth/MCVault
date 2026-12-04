@@ -51,6 +51,11 @@ public enum PosterGenerator {
         guard FileManager.default.fileExists(atPath: r.path) else { return .failed("file missing") }
         if r.kind == .movie { return renderMovie(r, to: url, maxWidth: maxWidth) }
         let frame = posterFrame(r)
+        if r.kind == .mlv {
+            // MLV is read by the helper, not by LiveFrameSource: one frame to DNG, then ImageIO develops it.
+            return MLV.renderPoster(path: r.path, frame: frame, to: url, maxWidth: maxWidth)
+                ? .written(url) : .failed("mlvhelper could not render frame \(frame)")
+        }
 
         let src = LiveFrameSource()
         src.renderer = .ffmpeg

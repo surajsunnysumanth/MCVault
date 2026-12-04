@@ -587,6 +587,47 @@ final class TablePager: ObservableObject {
     func forward() { target = min(last, max(0, count - 1)) }
 }
 
+/// Rows that outlived their files. Hidden from the browser — a library that lists what a disk does not have
+/// is worse than one that says so — and this is where it says so, with the two ways out.
+struct MissingBanner: View {
+    @ObservedObject var model: LibraryModel
+
+    private var title: String {
+        model.missingHere == 1 ? "1 clip is no longer on this disk"
+                               : "\(model.missingHere) clips are no longer on this disk"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.Status.warning)
+            Text(title)
+                .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
+            Text("Deleted or moved outside MCVault. Refresh the disk to pick up anything still there.")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.tertiary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button(model.showMissing ? "Hide" : "Show") {
+                model.showMissing.toggle()
+                model.applyFilters()
+            }
+            .buttonStyle(.plain)
+            Button("Remove from Library…") {
+                model.missingRemoval = MissingRemoval(volume: model.selectedVolume, clips: model.missingHere)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, Theme.Space.l)
+        .padding(.vertical, 7)
+        .background(Theme.Status.warning.opacity(0.10))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Theme.Status.warning.opacity(0.25)).frame(height: 1)
+        }
+    }
+}
+
 /// `.browser.card`: the query as a title, the filter bar as a sentence of chips, then the view.
 struct BrowserCard: View {
     @ObservedObject var model: LibraryModel
@@ -610,6 +651,7 @@ struct BrowserCard: View {
                 PhoneBrowserView(model: model)
             } else {
                 header
+                if model.missingHere > 0 { MissingBanner(model: model) }
                 FilterBar(model: model)
                 // The calendar draws every clip but the Day filter's, so a picked day with nothing on it
                 // still shows the month to pick another from.
@@ -947,13 +989,14 @@ struct FilterBar: View {
                  clear: set { m.filterFlag = nil }),
             // Not a facet with a list of values: a clip either holds a mount or it does not, and the
             // point of the filter is to leave only the rows you can unmount.
-            Spec(name: "Mounted", value: m.filterMountedOnly ? "\(m.mountedClipIDs.count)" : nil,
+            Spec(name: "Mounted", value: m.filterMountedOnly ? "\(m.mountCount)" : nil,
                  options: [("Only mounted", set { m.filterMountedOnly = true })],
                  clear: set { m.filterMountedOnly = false }),
-            // Two formats in one library: this is the facet that separates them.
-            Spec(name: "Media", value: m.filterKind.map { $0 == .movie ? "DirectLog" : "RAW" },
+            // Three formats in one library: this is the facet that separates them.
+            Spec(name: "Media", value: m.filterKind.map { $0 == .movie ? "DirectLog" : $0 == .mlv ? "MLV" : "RAW" },
                  options: [("RAW (mcraw)", set { m.filterKind = .mcraw }),
-                           ("DirectLog", set { m.filterKind = .movie })],
+                           ("DirectLog", set { m.filterKind = .movie }),
+                           ("MLV", set { m.filterKind = .mlv })],
                  clear: set { m.filterKind = nil }),
             // Filter rather than label: the question is "what still needs a proxy", and the answer is a
             // narrowed list you can then select across and bake in one gesture.

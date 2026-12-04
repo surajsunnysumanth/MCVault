@@ -75,12 +75,12 @@ public enum MoveNaming {
     /// An offload has filed `260622_143012_…` into `20260622/` since it was written, but a move into the
     /// archive dropped the file beside those folders — which is why offloaded clips arrived in the vault
     /// loose next to the dated folders the owner had made. One rule, used by both.
-    public static func filedTarget(for source: URL, in folder: URL, organiseByDate: Bool) -> URL {
-        guard organiseByDate,
-              let day = DateFolderOrganiser.folderName(forFileName: source.lastPathComponent) else {
+    public static func filedTarget(for source: URL, in folder: URL, organiseByDate: Bool, day: String?) -> URL {
+        let resolved = day ?? DateFolderOrganiser.folderName(forFileName: source.lastPathComponent)
+        guard organiseByDate, let resolved else {
             return target(for: source, in: folder)
         }
-        let dir = folder.appendingPathComponent(day, isDirectory: true)
+        let dir = folder.appendingPathComponent(resolved, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(source.lastPathComponent)
     }
@@ -308,9 +308,12 @@ public struct MoveJournal: Codable, Equatable, Sendable {
         public var to: String
         /// The file as it was left at `to`. Undo skips it if it no longer matches.
         public var stamp: FileStamp
+        /// "copy" when the batch created `to` rather than moving a file into it. Absent in journals
+        /// written before copying existed, which were all moves.
+        public var kind: String?
 
-        public init(clipId: Int64, from: String, to: String, stamp: FileStamp) {
-            self.clipId = clipId; self.from = from; self.to = to; self.stamp = stamp
+        public init(clipId: Int64, from: String, to: String, stamp: FileStamp, kind: String? = nil) {
+            self.clipId = clipId; self.from = from; self.to = to; self.stamp = stamp; self.kind = kind
         }
     }
 
@@ -353,6 +356,8 @@ public enum ClipMover {
         public var journalURL: URL = MoveJournal.defaultURL
         public var fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
         public var isDataless: (String) -> Bool = SafeFile.isDataless
+        /// How a copied file is indexed. Tests replace it, so a copy can be exercised on plain files.
+        public var index: (URL) throws -> Catalog.IndexResult = { try Scanner.indexOne(url: $0) }
         /// File stems (name without extension) currently served as live DNG mounts.
         public var mountedStems: () -> Set<String> = {
             Set(((try? MountRegistry.list(catalog: nil)) ?? []).filter(\.live).map(\.displayName))
@@ -414,7 +419,7 @@ public enum ClipMover {
         public var refusals: [Outcome] { outcomes.filter { if case .refused = $0.kind { true } else { false } } }
 
         public var summary: String {
-            refused ? "\(title): refused, nothing moved (\(refusals.count) unsafe)"
+            refused ? "\(title): refused, nothing \(verb) (\(refusals.count) unsafe)"
                     : "\(title): \(verb) \(moved.count), skipped \(skipped.count), failed \(failed.count)"
         }
 
@@ -435,25 +440,34 @@ public enum ClipMover {
     /// Decide every clip before anything is touched. Unsafe cases are refusals and block the whole batch;
     /// name collisions are skips and only drop that clip.
     public static func plan(_ clips: [Clip], to folder: URL, organiseByDate: Bool = true,
-                            env: Environment) -> [Planned] {
+                            env: Environment, forCopy: Bool = false) -> [Planned] {
         let mounted = env.mountedStems()
         let folderKey = Volumes.canonicalPath(folder)
         var claimed = Set<String>()
         return clips.map { clip in
             let source = URL(fileURLWithPath: clip.path)
             let stem = source.deletingPathExtension().lastPathComponent
-            let target = MoveNaming.filedTarget(for: source, in: folder, organiseByDate: organiseByDate)
+            // A named date wins (RAW `260622…`, DirectLog `20260627…`); MLV names carry none, so fall back to
+            // the clip's own date. Without this an MLV move landed loose beside the dated folders.
+            let day = DateFolderOrganiser.folderName(forFileName: source.lastPathComponent)
+                ?? DateFolderOrganiser.folderName(forTimestamp: clip.shotAt ?? clip.mtime)
+            let target = MoveNaming.filedTarget(for: source, in: folder, organiseByDate: organiseByDate,
+                                                day: day)
             let decision: Decision
             if mounted.contains(stem) {
                 decision = .refuse("mounted as a DNG sequence; unmount it first")
             } else if !clip.present {
-                decision = .refuse("marked offline in the catalogue (cloud placeholder or detached disk)")
+                decision = .refuse("not in the library as a file: marked missing, or its disk is detached")
             } else if !env.fileExists(clip.path) {
                 decision = .refuse("file is missing at \(clip.path)")
             } else if env.isDataless(clip.path) {
                 decision = .refuse("cloud placeholder with no local data; download it first")
             } else if Volumes.canonicalPath(source.deletingLastPathComponent()).lowercased() == folderKey.lowercased() {
-                decision = .refuse("already in \(folder.lastPathComponent); that would move the file onto itself")
+                // A move onto itself is a mistake worth stopping; a copy into the folder it already lives in
+                // is a duplicate, and only that clip drops out.
+                decision = forCopy
+                    ? .skip("already in \(folder.lastPathComponent)")
+                    : .refuse("already in \(folder.lastPathComponent); that would move the file onto itself")
             } else if env.fileExists(target.path) {
                 decision = .skip("\(target.lastPathComponent) already exists in \(folder.lastPathComponent)")
             } else if claimed.contains(MoveNaming.collisionKey(target)) {
@@ -542,6 +556,11 @@ public enum ClipMover {
             report.title = "Undo move: nothing to undo"
             return report
         }
+        // Undoing a copy removes the files the batch created; undoing a move puts the files back.
+        if journal.entries.contains(where: { $0.kind == "copy" }) {
+            report.title = "Undo copy"
+            report.verb = "removed"
+        }
         let mounted = env.mountedStems()
         var keep: [MoveJournal.Entry] = []
         let entries = Array(journal.entries.reversed())
@@ -552,7 +571,23 @@ public enum ClipMover {
             func out(_ k: Outcome.Kind) { report.outcomes.append(Outcome(clipId: e.clipId, name: name, kind: k)) }
 
             guard env.fileExists(e.to), let now = FileStamp.of(e.to) else { out(.skipped("no longer at \(e.to)")); continue }
-            guard now == e.stamp else { out(.skipped("modified since the move")); continue }
+            guard now == e.stamp else {
+                out(.skipped(e.kind == "copy" ? "modified since the copy, so it was left alone"
+                                              : "modified since the move"))
+                continue
+            }
+
+            if e.kind == "copy" {
+                // The copy is ours, but only as we left it: an edited duplicate is the person's work now.
+                if mounted.contains(to.deletingPathExtension().lastPathComponent) {
+                    keep.append(e); out(.failed("mounted as a DNG sequence; unmount it and undo again")); continue
+                }
+                do { try FileManager.default.removeItem(at: to) }
+                catch { keep.append(e); out(.failed("could not remove \(e.to): \(error)")); continue }
+                try? catalog.dropClipRow(e.clipId)
+                out(.moved(to: e.to))
+                continue
+            }
             if mounted.contains(to.deletingPathExtension().lastPathComponent) {
                 keep.append(e); out(.failed("mounted as a DNG sequence; unmount it and undo again")); continue
             }
@@ -616,7 +651,7 @@ public enum ClipMover {
             progress?(Progress(index: i + 1, total: files.count, name: name, fileFraction: 0))
             func out(_ k: Outcome.Kind) { report.outcomes.append(Outcome(clipId: 0, name: name, kind: k)) }
             if (try? catalog.rowId(atPath: src.path)) != nil { out(.skipped("already in the catalogue")); continue }
-            let target = MoveNaming.filedTarget(for: src, in: folder, organiseByDate: true)
+            let target = MoveNaming.filedTarget(for: src, in: folder, organiseByDate: true, day: nil)
             if Volumes.canonicalPath(src) == Volumes.canonicalPath(target) { out(.skipped("already in that folder")); continue }
             do {
                 try SafeFile.copyVerified(src, to: target, hashLimit: env.hashLimit) { done, total in

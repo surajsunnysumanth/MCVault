@@ -16,7 +16,7 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 APP_NAME="MCVault"
 BUNDLE_ID="co.nocturnalsun.mcvault"
-VERSION="0.3.5"
+VERSION="0.4.0"
 BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 DEST="$ROOT/build/$APP_NAME.app"
 
@@ -32,6 +32,26 @@ cp "$ROOT/Resources/AppIcon.icns" "$DEST/Contents/Resources/AppIcon.icns"
 # "MotionCam" in plain text.
 if [ -f "$ROOT/brand/lockup-horizontal.png" ]; then
     cp "$ROOT/brand/lockup-horizontal.png" "$DEST/Contents/Resources/lockup-horizontal.png"
+fi
+# MLV support is a separate GPL-3 binary, never linked into the app. It lives beside the executable so
+# `MLV.helperURL()` finds one path in both the bundle and a development build. Override with MLVHELPER
+# when the helper is built somewhere else.
+HELPER="${MLVHELPER:-$ROOT/../mlvhelper/mlvhelper}"
+if [ -x "$HELPER" ]; then
+    mkdir -p "$DEST/Contents/Helpers"
+    cp "$HELPER" "$DEST/Contents/Helpers/mlvhelper"
+    # The licence is data, not code: inside Helpers it trips codesign's nested-code validation,
+    # so it travels in Resources beside the app's other assets.
+    [ -f "$(dirname "$HELPER")/LICENSE" ] && cp "$(dirname "$HELPER")/LICENSE" \
+        "$DEST/Contents/Resources/mlvhelper-LICENSE"
+else
+    echo "• note: mlvhelper not found at $HELPER — MLV clips will ask for it"
+fi
+# The Resolve helper is data run by Resolve's own interpreter, so it lives in Resources rather than beside
+# the executable.
+if [ -f "$ROOT/Resources/resolve/mcvault_send.py" ]; then
+    mkdir -p "$DEST/Contents/Resources/resolve"
+    cp "$ROOT/Resources/resolve/mcvault_send.py" "$DEST/Contents/Resources/resolve/mcvault_send.py"
 fi
 printf 'APPL????' > "$DEST/Contents/PkgInfo"
 
@@ -63,8 +83,12 @@ PLIST
 # that built it, and stable enough for macOS to keep seeing one app rather than a new stranger
 # each rebuild when it asks about disk access.
 echo "• signing (ad-hoc)"
+# A helper executable is nested code: sign it first, then the bundle that seals it.
+if [ -f "$DEST/Contents/Helpers/mlvhelper" ]; then
+    codesign --force --sign - --timestamp=none "$DEST/Contents/Helpers/mlvhelper" 2>&1 | sed 's/^/    /'
+fi
 codesign --force --sign - --timestamp=none "$DEST" 2>&1 | sed 's/^/    /'
-codesign --verify --strict "$DEST" && echo "    signature ok"
+codesign --verify --deep --strict "$DEST" && echo "    signature ok"
 
 if [ "${1:-}" != "--no-install" ]; then
     TARGET="/Applications/$APP_NAME.app"

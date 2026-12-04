@@ -274,4 +274,43 @@ final class FileOpsTests: XCTestCase {
         XCTAssertEqual(try cat.forget(volume: "GONE"), 0)
         XCTAssertEqual(try cat.find(limit: 10).count, 1)
     }
+
+    /// `present` follows the file: a row whose file was deleted outside the app stops being listed, and
+    /// comes back when the file does. The drive has to be attached for that to be a fact rather than a
+    /// guess — `isGone` owns that distinction.
+    func testPresenceFollowsFilesOnDisk() throws {
+        let cat = try Catalog(url: root.appendingPathComponent("p.db"))
+        func seed(_ name: String) throws -> Int64 {
+            let clip = Clip(id: 0, path: root.appendingPathComponent(name).path, fingerprint: "",
+                            volume: "DISK", fileSize: 10, mtime: 1, shotAt: nil, containerVersion: 1,
+                            numFrames: 2, durationS: nil, fps: nil, width: 0, height: 0, iso: nil, lensMM: nil,
+                            aperture: nil, exposureNs: nil, focusDistance: nil, isBinned: nil, cfa: nil,
+                            orientation: nil, deviceModel: nil, cameraId: nil, appVersion: nil, captureMode: nil,
+                            hasAudio: false, audioRate: nil, audioChannels: nil, hasGyro: false, hasAccel: false,
+                            gpsLat: nil, gpsLon: nil, gpsAlt: nil, numSegments: nil, present: true, indexedAt: 0)
+            return try cat.upsert(.init(clip: clip, frames: []))
+        }
+        let here = try seed("here.mcraw")
+        let gone = try seed("gone.mcraw")
+        FileManager.default.createFile(atPath: root.appendingPathComponent("here.mcraw").path, contents: Data())
+
+        let marked = try cat.markMissing()
+        XCTAssertEqual(marked.marked, 1)
+        XCTAssertEqual(marked.restored, 0)
+        let rows = try cat.find(limit: 10)
+        XCTAssertEqual(rows.first { $0.id == here }?.present, true)
+        XCTAssertEqual(rows.first { $0.id == gone }?.present, false)
+        XCTAssertEqual(try cat.missingCounts(), ["DISK": 1])
+        // Marking again changes nothing: it is a statement about the disk, not a running tally.
+        XCTAssertEqual(try cat.markMissing().marked, 0)
+
+        FileManager.default.createFile(atPath: root.appendingPathComponent("gone.mcraw").path, contents: Data())
+        XCTAssertEqual(try cat.markMissing().restored, 1)
+        XCTAssertTrue(try cat.missingCounts().isEmpty)
+
+        try FileManager.default.removeItem(at: root.appendingPathComponent("gone.mcraw"))
+        _ = try cat.markMissing()
+        XCTAssertEqual(try cat.removeMissing(volume: "DISK"), 1)
+        XCTAssertEqual(try cat.find(limit: 10).map(\.id), [here])
+    }
 }

@@ -56,6 +56,28 @@ final class ClipMoverTests: XCTestCase {
                        MoveNaming.collisionKey(URL(fileURLWithPath: "/x/take.mcraw")))
     }
 
+    /// An MLV name (`M04-0029`) carries no date, so a move has to take the day from the clip itself. It used
+    /// to land loose beside the dated folders while every other kind was filed.
+    func testMlvWithoutDateInNameFilesUnderItsFileDate() throws {
+        let stamp: TimeInterval = 1_796_324_454   // 2026-12-03 12:00 UTC
+        let source = try write("M04-0029.MLV", "frames")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: stamp)],
+                                             ofItemAtPath: source.path)
+        var mlv = clip(source.path, id: 1)
+        mlv.kind = .mlv
+        mlv.mtime = stamp
+        let dest = dir.appendingPathComponent("archive")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        let planned = ClipMover.plan([mlv], to: dest, env: env())
+        guard case .move(let target, _) = planned.first?.decision else {
+            return XCTFail("MLV move was not planned: \(String(describing: planned.first?.decision))")
+        }
+        let day = try XCTUnwrap(DateFolderOrganiser.folderName(forTimestamp: stamp))
+        XCTAssertEqual(target.deletingLastPathComponent().lastPathComponent, day)
+        XCTAssertEqual(target.lastPathComponent, "M04-0029.MLV")
+    }
+
     // MARK: volume decision
 
     func testStrategyFollowsTheVolumeTest() {
@@ -218,6 +240,106 @@ final class ClipMoverTests: XCTestCase {
         _ = try cat.upsert(.init(clip: clip("/disk2/a.mcraw", fingerprint: "fp1"), frames: []))
         XCTAssertTrue(try cat.adoptMovedFiles(newPaths: ["/disk2/a.mcraw"], isGone: { _ in false }).isEmpty)
         XCTAssertEqual(try cat.find(limit: 10).count, 2)
+    }
+
+    // MARK: copy
+
+    /// Copy is the sibling of move: the file stays, the duplicate is verified, the new row keeps the
+    /// annotations, and the journal knows the file was created here so undo may delete it.
+    func testCopyLeavesTheFileAndCarriesAnnotationsToANewRow() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("c.db"))
+        let src = try write("take.mcraw", "pixels")
+        let id = try cat.upsert(.init(clip: clip(src.path), frames: []))
+        try cat.updateMeta(clipId: id, rating: 4, label: .some("Orange"), tags: .some("keep,beach"),
+                           notes: .some("the one"), flag: .some(1))
+
+        var e = env()
+        e.index = { [unowned self] url in .init(clip: self.clip(url.path), frames: []) }
+        let dest = dir.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        let report = ClipMover.copy(clipIds: [id], to: dest, catalog: cat, organiseByDate: false, env: e)
+        XCTAssertEqual(report.moved.count, 1, report.lines.joined(separator: "\n"))
+        XCTAssertEqual(report.verb, "copied")
+
+        let rows = try cat.find(order: "id", limit: 10)
+        XCTAssertEqual(rows.count, 2, "the copy is its own clip")
+        let copy = try XCTUnwrap(rows.first { $0.id != id })
+        XCTAssertEqual(copy.path, dest.appendingPathComponent("take.mcraw").path)
+        XCTAssertEqual(try String(contentsOfFile: copy.path, encoding: .utf8), "pixels")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path), "a copy leaves the original alone")
+        XCTAssertEqual(copy.rating, 4)
+        XCTAssertEqual(copy.label, "Orange")
+        XCTAssertEqual(copy.tags, "keep,beach")
+        XCTAssertEqual(copy.flag, 1)
+        XCTAssertEqual(copy.notes, "the one")
+
+        // Undo removes the file this batch created, and only that.
+        let undone = ClipMover.undoLast(catalog: cat, env: e)
+        XCTAssertEqual(undone.moved.count, 1)
+        XCTAssertEqual(undone.title, "Undo copy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path))
+        XCTAssertEqual(try cat.find(limit: 10).map(\.id), [id])
+        XCTAssertFalse(ClipMover.canUndo(journalURL: e.journalURL))
+    }
+
+    func testCopyIntoTheFolderItAlreadyLivesInIsOnlyASkip() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("c.db"))
+        let a = try write("a.mcraw", "a"), b = try write("b.mcraw", "b")
+        let ida = try cat.upsert(.init(clip: clip(a.path), frames: []))
+        let idb = try cat.upsert(.init(clip: clip(b.path), frames: []))
+        var e = env()
+        e.index = { [unowned self] url in .init(clip: self.clip(url.path), frames: []) }
+        let dest = dir.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: b, to: dest.appendingPathComponent("b.mcraw"))
+        // `a` copied into the folder it is already in; `b` already exists at the destination.
+        let report = ClipMover.copy(clipIds: [ida, idb], to: dir, catalog: cat, organiseByDate: false, env: e)
+        XCTAssertFalse(report.refused, "a duplicate is not a reason to stop the batch")
+        XCTAssertEqual(report.skipped.count, 2)
+        XCTAssertTrue(report.moved.isEmpty)
+    }
+
+    func testCopyRefusesTheWholeBatchWhenOneClipIsMissing() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("c.db"))
+        let here = try write("here.mcraw", "x")
+        let idHere = try cat.upsert(.init(clip: clip(here.path), frames: []))
+        let idGone = try cat.upsert(.init(clip: clip(dir.appendingPathComponent("gone.mcraw").path), frames: []))
+        var e = env()
+        e.index = { [unowned self] url in .init(clip: self.clip(url.path), frames: []) }
+        let dest = dir.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+
+        let report = ClipMover.copy(clipIds: [idHere, idGone], to: dest, catalog: cat, organiseByDate: false, env: e)
+        XCTAssertTrue(report.refused)
+        XCTAssertTrue(report.moved.isEmpty)
+        XCTAssertEqual(report.refusals.count, 1)
+        XCTAssertTrue(report.summary.contains("nothing copied"), report.summary)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.appendingPathComponent("here.mcraw").path))
+    }
+
+    /// The duplicate stopped being a duplicate the moment it was edited; undo must not delete that work.
+    func testUndoOfACopyLeavesAnEditedDuplicateAlone() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("c.db"))
+        let src = try write("take.mcraw", "pixels")
+        let id = try cat.upsert(.init(clip: clip(src.path), frames: []))
+        var e = env()
+        e.index = { [unowned self] url in .init(clip: self.clip(url.path), frames: []) }
+        let dest = dir.appendingPathComponent("dest")
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        _ = ClipMover.copy(clipIds: [id], to: dest, catalog: cat, organiseByDate: false, env: e)
+
+        let copyURL = dest.appendingPathComponent("take.mcraw")
+        try Data("graded".utf8).write(to: copyURL)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 999)],
+                                              ofItemAtPath: copyURL.path)
+
+        let undone = ClipMover.undoLast(catalog: cat, env: e)
+        XCTAssertTrue(undone.moved.isEmpty)
+        XCTAssertEqual(undone.skipped.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copyURL.path))
+        XCTAssertEqual(try cat.find(limit: 10).count, 2, "its row stays with it")
     }
 
     func testACopyOnADetachedDiskIsNotGone() throws {

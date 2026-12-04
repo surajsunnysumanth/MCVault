@@ -89,6 +89,7 @@ struct LibraryView: View {
         .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model) }
         .sheet(item: $model.pendingVolumeRemoval) { RemoveVolumeSheet(pending: $0, model: model) }
         .sheet(item: $model.unmountProblem) { UnmountBlockedSheet(problem: $0, model: model) }
+        .sheet(item: $model.missingRemoval) { MissingRemovalSheet(pending: $0, model: model) }
         .cullingKeys(for: model)
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }
@@ -518,7 +519,7 @@ struct Sidebar: View {
                     } else if !model.visibleFolders.isEmpty {
                         folders.padding(.top, SidebarMetrics.sectionGap)
                     }
-                    if !model.mounts.isEmpty {
+                    if model.mountCount > 0 {
                         mounted.padding(.top, SidebarMetrics.sectionGap)
                     }
                 }
@@ -545,7 +546,7 @@ struct Sidebar: View {
     private var library: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarSectionHeader(title: "Library")
-            SidebarNavRow(title: "All clips", detail: "\(model.allClips.count)",
+            SidebarNavRow(title: "All clips", detail: "\(model.presentClipCount)",
                           selected: model.showingLibrary && model.filterFlag != 1) {
                 SidebarGlyph(symbol: "square.stack")
             } action: {
@@ -724,7 +725,7 @@ struct Sidebar: View {
 
     private var mounted: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: "Mounted · \(model.mounts.count)") {
+            SidebarSectionHeader(title: "Mounted · \(model.mountCount)") {
                 HStack(spacing: Theme.Space.s) {
                     Button("Unmount all") { model.unmountEverything() }
                         .buttonStyle(.plain)
@@ -759,6 +760,27 @@ struct Sidebar: View {
                             } onReveal: {
                                 model.revealMount(mount)
                             }
+                        }
+                        ForEach(model.mlvMounts) { mount in
+                            MLVMountedRow(mount: mount,
+                                          selected: false,
+                                          onSelect: {
+                                              // A folder mount has no single clip; land on the first one
+                                              // in the folder so the inspector can show and unmount it.
+                                              let folder = mount.folder
+                                              let stem = mount.stems.first
+                                              if let stem,
+                                                 let clip = model.clips.first(where: {
+                                                     $0.kind == .mlv
+                                                     && ($0.path as NSString).deletingLastPathComponent == folder
+                                                     && (($0.path as NSString).lastPathComponent as NSString)
+                                                         .deletingPathExtension.caseInsensitiveCompare(stem) == .orderedSame
+                                                 }) {
+                                                  model.selectClip(id: clip.id)
+                                              }
+                                          },
+                                          onReveal: { model.revealMount(mount) },
+                                          onUnmount: { model.unmountMLV(mount) })
                         }
                     }
                 }
@@ -825,6 +847,71 @@ struct MountedRow: View {
             }
             .buttonStyle(.plain)
             .help("Reveal the mounted DNG folder")
+        }
+        .padding(.horizontal, Theme.Space.s)
+        .frame(height: SidebarMetrics.navTwoHeight)
+        .sidebarSelection(selected)
+    }
+}
+
+/// One MLV folder mount in the sidebar. The helper serves a folder, so the row is the folder, not a clip:
+/// it shows how many clips it is serving and unmounts the whole folder.
+struct MLVMountedRow: View {
+    let mount: MLVMounts.Mount
+    let selected: Bool
+    let onSelect: () -> Void
+    let onReveal: () -> Void
+    let onUnmount: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s) {
+            Button(action: onSelect) {
+                HStack(spacing: Theme.Space.s) {
+                    Circle()
+                        .fill(Theme.Status.ok)
+                        .frame(width: Theme.Space.xs, height: Theme.Space.xs)
+                        .frame(width: SidebarMetrics.glyph)
+                        .help(mount.external ? "mounted by another app" : "mounted")
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(mount.displayName)
+                            .font(Theme.Typography.system(Theme.Typography.callout,
+                                                          weight: selected ? Theme.Typography.weightSemibold
+                                                                           : Theme.Typography.weightRegular))
+                            .foregroundStyle(selected ? Theme.Accent.text : Theme.Text.primary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Text("\(mount.stems.count) clip\(mount.stems.count == 1 ? "" : "s") · MLV")
+                            .font(Theme.Typography.system(Theme.Typography.caption))
+                            .foregroundStyle(Theme.Text.tertiary)
+                            .lineLimit(1)
+                    }
+                    // The name and its count are the row; the two icon buttons must not squeeze them.
+                    .layoutPriority(1)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button(action: onReveal) {
+                Image(systemName: "folder")
+                    .font(SidebarMetrics.symbolFont(SidebarMetrics.treeGlyph))
+                    .foregroundStyle(Theme.Accent.text)
+                    .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
+            }
+            .buttonStyle(.plain)
+            .help("Reveal the mounted DNG folder")
+
+            Button(action: onUnmount) {
+                Image(systemName: "eject")
+                    .font(SidebarMetrics.symbolFont(SidebarMetrics.treeGlyph))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
+            }
+            .buttonStyle(.plain)
+            .disabled(mount.external)
+            .help(mount.external ? "Mounted by another app — unmount it there"
+                                 : "Unmount this MLV folder")
         }
         .padding(.horizontal, Theme.Space.s)
         .frame(height: SidebarMetrics.navTwoHeight)
@@ -926,8 +1013,20 @@ struct ClipContextMenu: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        Button("Play in mcraw4vulkan") { model.play(clip) }
-        Button("Mount as DNG sequence") { model.mount(clip) }
+        if clip.kind == .mlv {
+            if let m = model.mlvMount(for: clip) {
+                Button("Unmount DNG sequence") { model.unmountMLV(m) }
+            } else {
+                Button("Mount as DNG sequence") { model.mount(clip) }
+            }
+        } else if clip.kind == .mcraw {
+            Button("Play in mcraw4vulkan") { model.play(clip) }
+            Button("Mount as DNG sequence") { model.mount(clip) }
+        } else {
+            Button("Play in mcraw4vulkan") { model.play(clip) }
+        }
+        Button("Send to Open Project") { model.sendToResolve([clip], newProject: false) }
+        Button("Send to New Project…") { model.sendToResolve([clip], newProject: true) }
         Button("Reveal in Finder") { model.reveal(clip) }
         Divider()
         let ids = model.actionIds(for: clip)
@@ -938,6 +1037,10 @@ struct ClipContextMenu: View {
         Divider()
         Button(ids.count > 1 ? "Move \(ids.count) Clips To…" : "Move To…") {
             model.chooseMoveDestination(for: ids)
+        }
+        .disabled(model.moveProgress != nil)
+        Button(ids.count > 1 ? "Copy \(ids.count) Clips To…" : "Copy To…") {
+            model.chooseCopyDestination(for: ids)
         }
         .disabled(model.moveProgress != nil)
         Button(ids.count > 1 ? "Move \(ids.count) to Trash…" : "Move to Trash…") {

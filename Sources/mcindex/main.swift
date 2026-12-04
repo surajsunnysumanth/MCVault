@@ -21,8 +21,10 @@ guard let cmd = args.first else {
       thumbs <cacheDir> [--db path]   render a poster JPEG per clip
       lookcheck <clip|id> <frame> <still>  measure playback colour against a reference still
       move   <folder> <clipId>... [--journal f] [--volume-roots a:b]  move clips, keeping annotations
+      copy   <folder> <clipId>... [--journal f] [--volume-roots a:b]  verified copy, indexed, annotations follow
+      probe  <clipId>... | --candidates   ask the engine whether its decode of a clip is faithful
       delete <clipId>... --permanent --confirm DELETE  irreversibly remove explicit files
-      undo-move [--journal f]         reverse the last move batch
+      undo-move [--journal f]         reverse the last move or copy batch
       import <folder> <file.mcraw>... verified copy into a folder, then index
       cache [clear --posters|--dumps|--all] [set <folder>] [reset]   poster/dump cache control
       proxy stage <clipId> | group <clipId>... [--rate 24]          stage a Resolve proxy test package
@@ -90,6 +92,92 @@ case "volumes":
         }
         exit(0)
     } catch { print("\(error)"); exit(1) }
+
+case "mlvmount":
+    /* Mount MLV clips as DNG sequences — the same job the app's action does, without a window. */
+    if args.contains("--status") {
+        let all = MLVMounts.list()
+        if all.isEmpty { print("nothing mounted") }
+        for m in all { print("\(m.displayName)  \(m.root)  \(m.stems.count) clip(s)") }
+        exit(0)
+    }
+    if args.contains("--unmount") {
+        var bad = false
+        for m in MLVMounts.list() {
+            let r = MLVMounts.unmount(m)
+            print(r.message)
+            if !r.unmounted { bad = true }
+        }
+        exit(bad ? 1 : 0)
+    }
+    let ids = args.dropFirst().compactMap { Int64($0) }
+    guard !ids.isEmpty else { print("usage: mcindex mlvmount <clipId>... | --status | --unmount"); exit(2) }
+    let all = try catalog.find(limit: 100_000)
+    let clips = ids.compactMap { id in all.first(where: { $0.id == id }).map { (path: $0.path, volume: $0.volume) } }
+    guard !clips.isEmpty else { print("no such clips"); exit(1) }
+    do {
+        for m in try MLVMounts.mount(clips: clips) {
+            print("\(m.displayName) → \(m.root)  (\(m.stems.count) clip(s))")
+        }
+    } catch { print("\(error.localizedDescription)"); exit(1) }
+    exit(0)
+
+case "resolve":
+    /* The same handoff the app's Send to Resolve button performs. --check is read-only. */
+    if args.contains("--check") {
+        do {
+            print("Resolve \(try ResolveSend.check()) — scripting live")
+            exit(0)
+        } catch { print("\(error.localizedDescription)"); exit(1) }
+    }
+    let ids = args.dropFirst().compactMap { Int64($0) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] | --check"); exit(2) }
+    let all = try catalog.find(limit: 100_000)
+    let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
+    guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
+    do {
+        let mounted = MLVMounts.list()
+        let mlv = clips.filter { $0.kind == .mlv }
+        let missing = mlv.filter { clip in
+            let folder = (clip.path as NSString).deletingLastPathComponent
+            let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
+            return !mounted.contains {
+                $0.folder == folder && $0.stems.contains { $0.caseInsensitiveCompare(stem) == .orderedSame }
+            }
+        }
+        if !missing.isEmpty {
+            _ = try MLVMounts.mount(clips: missing.map { (path: $0.path, volume: $0.volume) })
+        }
+        let points = MountRegistry.liveMountPoints().map(\.lastPathComponent)
+        let rawMissing = clips.filter { $0.kind == .mcraw }.filter { clip in
+            let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
+            return !points.contains { $0.hasPrefix(stem + "__") }
+        }
+        if !rawMissing.isEmpty {
+            _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) })
+        }
+        var rotations: [Int64: Int] = [:]
+        for clip in clips { rotations[clip.id] = (try? catalog.appliedRotation(for: clip.id)) ?? 0 }
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let useCurrent = !args.contains("--new")
+        let manifest = try ResolveSend.manifest(
+            for: clips,
+            project: "MCVault \(stamp)",
+            timeline: useCurrent ? "MCVault Selects \(stamp)" : "MCVault Selects",
+            bin: "MCVault Send \(stamp)",
+            useCurrentProject: useCurrent,
+            rotations: rotations)
+        if args.contains("--plan") {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            print(String(decoding: try encoder.encode(manifest), as: UTF8.self))
+            exit(0)
+        }
+        let outcome = try ResolveSend.send(manifest)
+        print("sent \(outcome.items?.count ?? clips.count) clip(s) to \(outcome.project ?? "Resolve")")
+        if let failures = outcome.failures, !failures.isEmpty { print("\(failures.count) could not be imported") }
+    } catch { print("\(error.localizedDescription)"); exit(1) }
+    exit(0)
 
 case "posters":
     // posters [<clipId>...] [--limit N] [--width 960] — render posters, skipping the ones already there
@@ -325,6 +413,45 @@ case "scan":
     }
     print("\nIndexed \(r.ok) clip(s) in \(String(format: "%.2f", r.seconds))s")
     for (path, err) in r.failed { print("  FAILED \(path): \(err)") }
+
+case "probe":
+    // Ask the decoder engine what it makes of a clip: a short read is invisible until someone measures it.
+    //   probe <clipId>... [--db path]      probe the clips named
+    //   probe --candidates                 probe every clip whose height leaves a partial row group
+    let engine = Engine.resolve()?.executable.path ?? MountRegistry.engine
+    let positional = Array(args.dropFirst()).filter { !$0.hasPrefix("--") }
+    var ids = positional.compactMap { Int64($0) }
+    if args.contains("--candidates") || ids.isEmpty {
+        // Asked explicitly, so re-measure even the clips that already have a note; the app's own run skips
+        // those, which is what makes an automatic pass cheap.
+        let checked = args.contains("--all") ? [] : Set((try catalog.decodeNotes()).keys)
+        ids = try catalog.clipsToProbe(checked: checked).map(\.id)
+    }
+    var flagged = 0
+    for (i, id) in ids.enumerated() {
+        guard let clip = try? catalog.clip(id: id) else { continue }
+        let note = DecodeProbe.note(for: clip.path, engine: engine)
+        try catalog.setDecodeNote(note, clipId: id)
+        if let note {
+            flagged += 1
+            print("  [\(i + 1)/\(ids.count)] \(clip.path.split(separator: "/").last ?? "") — \(note.summary)")
+            print("        \(note.detail)")
+        }
+    }
+    print("probed \(ids.count), flagged \(flagged)")
+
+case "missing":
+    // Reconcile the catalogue against the disks, or drop what a disk no longer has.
+    if let i = args.firstIndex(of: "--remove"), i + 1 < args.count {
+        let n = try catalog.removeMissing(volume: args[i + 1])
+        print("removed \(n) row\(n == 1 ? "" : "s") marked missing on \(args[i + 1])")
+    } else {
+        let r = try catalog.markMissing()
+        print("marked \(r.marked) missing, restored \(r.restored)")
+        for (v, n) in try catalog.missingCounts().sorted(by: { $0.key < $1.key }) {
+            print("  \(v): \(n)")
+        }
+    }
 
 case "stats":
     let s = catalog.summary()
@@ -1151,7 +1278,7 @@ case "file-by-date":
     print("\nfiled \(filed.count) of \(steps.count)")
     exit(0)
 
-case "move", "undo-move", "import":
+case "move", "copy", "undo-move", "import":
     //   move <folder> <clipId>... [--journal f] [--volume-roots a:b]   safe move, annotations follow the row
     //   undo-move [--journal f] [--volume-roots a:b]                   reverse the last move batch
     //   import <folder> <file.mcraw>...                                verified copy in, then index
@@ -1172,6 +1299,13 @@ case "move", "undo-move", "import":
         }
         let folder = URL(fileURLWithPath: NSString(string: folderArg).expandingTildeInPath)
         report = ClipMover.move(clipIds: positional.dropFirst().compactMap { Int64($0) }, to: folder,
+                                catalog: catalog, env: env)
+    case "copy":
+        guard let folderArg = positional.first, positional.count > 1 else {
+            print("copy <folder> <clipId> [<clipId> ...] [--journal file] [--volume-roots dirA:dirB]"); exit(2)
+        }
+        let folder = URL(fileURLWithPath: NSString(string: folderArg).expandingTildeInPath)
+        report = ClipMover.copy(clipIds: positional.dropFirst().compactMap { Int64($0) }, to: folder,
                                 catalog: catalog, env: env)
     case "import":
         guard let folderArg = positional.first, positional.count > 1 else {
@@ -1277,6 +1411,32 @@ case "rotate":
         print("clip \(id) → \(deg)°")
     }
     exit(0)
+
+case "posters":
+    /* Posters through PosterGenerator — the path the app itself uses. `thumbs` is the older research
+       route that shells out to a decoder binary; this one handles every kind the app can show. */
+    let dir = URL(fileURLWithPath: NSString(string: arg("--thumbs") ?? VaultPaths.posters.path).expandingTildeInPath)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let maxWidth = arg("--width").flatMap(Int.init) ?? 960
+    let wantIds: [Int64] = args.dropFirst().compactMap { Int64($0) }
+    var rows = try catalog.find(order: "shot_at DESC", limit: 20_000)
+    if !wantIds.isEmpty { rows = rows.filter { wantIds.contains($0.id) } }
+    var made = 0, failed = 0, skipped = 0, offline = 0
+    for c in rows where c.present {
+        let target = PosterStore.posterURL(clipId: c.id, thumbsDir: dir)
+        if FileManager.default.fileExists(atPath: target.path) { skipped += 1; continue }
+        guard FileManager.default.fileExists(atPath: c.path) else { offline += 1; continue }
+        let rotation = (try? catalog.appliedRotation(for: c.id)) ?? 0
+        let req = PosterGenerator.Request(clipId: c.id, path: c.path, width: c.width, height: c.height,
+                                          fps: c.fps ?? 24, rotation: rotation, frameCount: c.numFrames,
+                                          kind: c.kind)
+        switch PosterGenerator.render(req, to: target, maxWidth: maxWidth) {
+        case .written: made += 1; print("  ok   \(c.id) \((c.path as NSString).lastPathComponent) [\(c.kind.rawValue)]")
+        case let .failed(why): failed += 1; print("  fail \(c.id) \(why)")
+        }
+    }
+    print("rendered \(made), already had one \(skipped), offline \(offline), failed \(failed) → \(dir.path)")
+    exit(failed == 0 ? 0 : 1)
 
 case "thumbs":
     // Poster-frame rendering: the remaining piece that needs pixel decode.

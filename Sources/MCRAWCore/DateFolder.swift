@@ -74,6 +74,18 @@ public struct DateFolderOrganiser {
         return day(from: six, format: "yyMMdd")
     }
 
+    /// The folder name for a capture/import timestamp, in the machine's own calendar. An .MLV name is
+    /// `M04-0029`, with no date in it, so its shooting day has to come from the file's date instead.
+    public static func folderName(forTimestamp seconds: TimeInterval,
+                                  timeZone: TimeZone = .current) -> String? {
+        guard seconds > 0 else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyyMMdd"
+        return formatter.string(from: Date(timeIntervalSince1970: seconds))
+    }
+
     /// Parse a stamp and return the `yyyyMMdd` folder name, or nil unless the round trip agrees — some ICU
     /// versions roll Feb 30 forward to March 1, so only a round trip proves the folder says what the file says.
     private static func day(from digits: String, format: String) -> String? {
@@ -115,11 +127,14 @@ public enum DateFiler {
             // DirectLog movies are loose clips in exactly the same way; the rule is about the date in the
             // name, not about the container.
             switch url.pathExtension.lowercased() {
-            case "mcraw": break
+            case "mcraw", "mlv": break
             case "mov" where DirectLog.recognise(filename: url.lastPathComponent) != nil: break
             default: return nil
             }
-            guard let day = DateFolderOrganiser.folderName(forFileName: url.lastPathComponent) else { return nil }
+            let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
+                .flatMap(\.contentModificationDate)?.timeIntervalSince1970 ?? 0
+            guard let day = DateFolderOrganiser.folderName(forFileName: url.lastPathComponent)
+                    ?? DateFolderOrganiser.folderName(forTimestamp: mtime) else { return nil }
             let folder = root.appendingPathComponent(day, isDirectory: true)
             let to = folder.appendingPathComponent(url.lastPathComponent)
             var isDir: ObjCBool = false

@@ -39,6 +39,32 @@ extension LibraryModel {
         }
     }
 
+    /// Ask for a folder, then copy. Same panel as a move; the source is left alone.
+    func chooseCopyDestination(for ids: [Int64], start: URL? = nil) {
+        guard !ids.isEmpty, moveProgress == nil else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Copy Here"
+        panel.message = "Copy \(ids.count) clip\(ids.count == 1 ? "" : "s") to…"
+        panel.directoryURL = start ?? allClips.first { $0.id == ids[0] }
+            .map { URL(fileURLWithPath: $0.path).deletingLastPathComponent() }
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            Task { @MainActor in self.copy(ids, to: url) }
+        }
+    }
+
+    /// The originals stay, so nothing needs stopping: the preview keeps reading its own file.
+    func copy(_ ids: [Int64], to folder: URL) {
+        guard !ids.isEmpty else { return }
+        runBatch(total: ids.count) { catalog, progress in
+            ClipMover.copy(clipIds: ids, to: folder, catalog: catalog, progress: progress)
+        }
+    }
+
     func move(_ ids: [Int64], to folder: URL) {
         guard !ids.isEmpty else { return }
         // The preview decoder holds the file open; a cross-volume move would leave it reading a deleted inode.
@@ -263,7 +289,9 @@ struct MoveSummarySheet: View {
             .frame(minHeight: 120, maxHeight: 320)
             HStack {
                 if !r.moved.isEmpty && model.canUndoMove && !r.title.hasPrefix("Undo") && !r.title.hasPrefix("Import") {
-                    Button("Undo This Move") { dismiss(); model.undoLastMove() }
+                    Button(r.title.hasPrefix("Copy") ? "Undo This Copy" : "Undo This Move") {
+                        dismiss(); model.undoLastMove()
+                    }
                 }
                 Spacer()
                 Button("OK") { dismiss() }.keyboardShortcut(.defaultAction)

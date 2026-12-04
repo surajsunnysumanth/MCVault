@@ -131,7 +131,8 @@ enum AppSnapshot {
         switch value("--media") {
         case "raw": model.filterKind = .mcraw; model.applyFilters()
         case "directlog": model.filterKind = .movie; model.applyFilters()
-        case let other?: fail("--media must be raw or directlog (got \(other))")
+        case "mlv": model.filterKind = .mlv; model.applyFilters()
+        case let other?: fail("--media must be raw, directlog or mlv (got \(other))")
         case nil: break
         }
         switch value("--proxies") {
@@ -181,6 +182,10 @@ enum AppSnapshot {
         // Let onAppear, the poster loads and any adb round-trip land before the picture is taken.
         // A playing hero needs a little longer: the decoder has to fail (or deliver a frame) first.
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
+        // The mount list is read off the main thread during `reload`, so a filter applied before the first
+        // settle saw no mounts. Re-apply it now that the kernel table has landed — the same narrowing the
+        // toolbar would do on a click.
+        if value("--mounted") != nil { model.applyFilters() }
         // The window's own `onAppear` runs a real adb discovery inside the settle above and would replace the
         // fixture with "no phone attached". Put it back, then let the sidebar redraw before the picture.
         if let name = phoneFixture {
@@ -262,9 +267,18 @@ enum AppSnapshot {
             model.refreshProgress = 0.42
             model.refreshing = true
         }
+        // `SNAPSHOT_RESOLVE=1`: prove the bundled app can reach Resolve without creating a project.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_RESOLVE"] == "1" {
+            do { print("resolve check: \(try ResolveSend.check())") }
+            catch { print("resolve check failed: \(error.localizedDescription)") }
+        }
         // `SNAPSHOT_UNMOUNT=<clipId>`: press Unmount through the model and print what the user would be told.
         if let raw = ProcessInfo.processInfo.environment["SNAPSHOT_UNMOUNT"], let id = Int64(raw) {
             model.selectOnly(id)
+            // The mount lists are read off the main thread during reload; wait for them so this exercises
+            // the same state the inspector's Unmount button sees, not the empty list at launch.
+            pump(until: { !model.mounts.isEmpty || !model.mlvMounts.isEmpty }, timeout: 15)
+            settle(model, seconds: 0.5)
             model.unmountSelection()
             pump(until: { model.unmountingCount == 0 }, timeout: 120)
             settle(model, seconds: 1)
