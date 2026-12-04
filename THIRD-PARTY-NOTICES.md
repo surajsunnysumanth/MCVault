@@ -18,6 +18,16 @@ Because the two are separate programs communicating through a command line and p
 stays MIT-licensed. If you redistribute mcraw4vulkan yourself, its GPL-3.0 terms apply to that copy — the
 licence text ships inside the package.
 
+## mlvhelper — the MLV reader
+
+- **Project:** mlvhelper, a small Magic Lantern MLV reader built for MCVault
+- **Licence:** GNU General Public License v3.0
+- **How MCVault uses it:** as a **separate program**, invoked as a process and bundled at
+  `MCVault.app/Contents/Helpers/mlvhelper`. No mlvhelper source code is linked into MCVault. Its decoder was
+  written against Magic Lantern's GPL-licensed MLV tooling and is treated as a derivative work, so it stays a
+  separate GPL binary; the licence text ships beside it in the app.
+- **Source:** the corresponding source is published with the release as `mlvhelper-0.1.0-source.tar.gz`.
+
 ## MotionCam
 
 - **Project:** MotionCam / MotionCam Pro, the phone app that records `.mcraw` and DirectLog footage

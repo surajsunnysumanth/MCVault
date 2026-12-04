@@ -130,10 +130,41 @@ final class MCRAWCoreTests: XCTestCase {
                         present: true, indexedAt: 0)
         try cat.upsert(.init(clip: clip, frames: [.init(index: 0, timestampNs: 1, offset: 2)]))
         clip.iso = 1600
+        clip.kind = .mlv
+        clip.sampleX = 3
+        clip.sampleY = 1
+        clip.frameBytes = 8_200_000
         try cat.upsert(.init(clip: clip, frames: [.init(index: 0, timestampNs: 1, offset: 2)]))
         let rows = try cat.find(where: "iso = 1600")
         XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].kind, .mlv, "the media kind must round-trip, not fall back to mcraw")
+        XCTAssertEqual(rows[0].sampleX, 3, "RAWC sampling is what the inspector's Resolve row reads")
+        XCTAssertEqual(rows[0].sampleY, 1)
+        XCTAssertEqual(rows[0].frameBytes, 8_200_000)
         XCTAssertEqual(cat.summary().clips, 1, "upsert must not duplicate by path")
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    /// An MLV carries no capture date in its name or container. The catalogue fills `shot_at` from the
+    /// file date on open, so a row indexed before the fallback still joins the date sorts and calendar.
+    func testMlvShotDateBackfillsFromFileDate() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = dir.appendingPathComponent("t.db")
+        let cat = try Catalog(url: url)
+        let stamp: TimeInterval = 1_796_324_454
+        let clip = Clip(path: "/x/M04-0029.MLV", volume: "V", fileSize: 10, mtime: stamp, shotAt: nil,
+                        containerVersion: 0, numFrames: 1, durationS: nil, fps: 23.976, width: 100,
+                        height: 50, iso: nil, lensMM: nil, aperture: nil, exposureNs: nil,
+                        focusDistance: nil, isBinned: nil, cfa: nil, orientation: nil, deviceModel: nil,
+                        cameraId: nil, appVersion: nil, captureMode: nil, hasAudio: false, audioRate: nil,
+                        audioChannels: nil, hasGyro: false, hasAccel: false, gpsLat: nil, gpsLon: nil,
+                        gpsAlt: nil, numSegments: nil, present: true, indexedAt: 0)
+        var mlv = clip
+        mlv.kind = .mlv
+        let id = try cat.upsert(.init(clip: mlv, frames: []))
+
+        let reopened = try Catalog(url: url)   // migrate() runs the idempotent backfill
+        XCTAssertEqual(try reopened.clip(id: id)?.shotAt, stamp)
         try? FileManager.default.removeItem(at: dir)
     }
 }

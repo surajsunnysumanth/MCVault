@@ -90,8 +90,16 @@ struct MCVaultApp: App {
                 Button("Move Selection To…") { model.chooseMoveDestination(for: model.actionIds()) }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
                     .disabled(model.selection == nil || model.moveProgress != nil)
+                Button("Copy Selection To…") { model.chooseCopyDestination(for: model.actionIds()) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    .disabled(model.selection == nil || model.moveProgress != nil)
                 Button("Undo Last Move") { model.undoLastMove() }
                     .disabled(!model.canUndoMove || model.moveProgress != nil)
+                Divider()
+                Button(model.decodeProbeProgress == nil ? "Check Decode Fidelity" : "Checking Decode…") {
+                    model.probeDecodeFidelity()
+                }
+                .disabled(model.decodeProbeProgress != nil)
                 Divider()
                 // Trash remains the default shortcut; permanent deletion has no shortcut and requires typing DELETE.
                 Button("Move Selection to Trash") { model.requestDelete(model.actionIds()) }
@@ -347,6 +355,9 @@ final class LibraryModel: ObservableObject {
     /// Every clip currently mounted as a DNG sequence, discovered from the filesystem + kernel table so
     /// it stays true across restarts and for mounts this app did not create.
     @Published var mounts: [MountedClip] = []
+    /// MLV mount folders, from the helper's own registry. One row per source folder, because the helper
+    /// serves a folder's clips together — a per-clip row would make one mount look like several.
+    @Published var mlvMounts: [MLVMounts.Mount] = []
     /// The catalogue ids behind `mounts`, kept beside it so a tile or a row can ask "is this mounted?"
     /// in O(1) — the grid draws sixty of them per pass and the filter walks the whole library.
     @Published private(set) var mountedClipIDs: Set<Int64> = []
@@ -354,7 +365,18 @@ final class LibraryModel: ObservableObject {
     private var mountsBusy = false
     @Published var mountingCount = 0
     @Published var unmountingCount = 0
+    @Published var resolveSending = false
     @Published var unmountProblem: UnmountProblem?
+    /// Clips per drive whose file is gone while that drive is attached. They are hidden from the browser
+    /// until the person asks to see them, because a library that lists files a disk does not have is lying.
+    @Published var missingByVolume: [String: Int] = [:]
+    @Published var showMissing = false
+    @Published var missingRemoval: MissingRemoval?
+    /// Clips the engine decodes short, by id. Kept out of the clip row: it is a fact about a decoder, not
+    /// about the footage, and it is re-measured rather than migrated.
+    @Published var decodeNotes: [Int64: DecodeNote] = [:]
+    @Published var decodeProbeProgress: (done: Int, total: Int)?
+    private var decodeProbeRunning = false
     /// Whether the notice in the status strip is a problem rather than confirmation, so it is drawn as one.
     @Published var noticeIsProblem = false
 
@@ -550,6 +572,12 @@ final class LibraryModel: ObservableObject {
             movieClip = clip
             return
         }
+        // MLV has no decoder in this app: the helper serves DNG frames to Resolve, and the correct place to
+        // look at them is the mount. Saying so is better than running the MCRAW decoder into a failure card.
+        if clip.kind == .mlv {
+            notice = "MLV plays in Resolve — mount it as a DNG sequence first."
+            return
+        }
         // Same clip already loaded: this is a pause/resume, not a reload. Reloading would drop the very
         // frame the timeline is sitting on.
         if previewClipId == clip.id {
@@ -625,6 +653,9 @@ final class LibraryModel: ObservableObject {
                 return (scan.ok, scan.failed)
             }.value
             self.refreshing = false
+            // The scan is the moment the disk and the catalogue get compared: whatever it could not find is
+            // either still there or gone, and this says which.
+            self.reconcilePresence(force: true)
             self.refreshProgress = 1
             self.refreshStatus = ""
             self.scanningVolume = nil
@@ -866,6 +897,17 @@ final class LibraryModel: ObservableObject {
         guard let catalog, !posterBackfillRunning, !AppSnapshot.active else { return }
         // Both checks matter: a row can claim present while its disk is unplugged, and a poster cannot be
         // rendered from a file that is not there.
+        // Posters made before MLV desqueezing are narrow anamorphic frames. They are not "missing", so the
+        // backfill would never replace them; drop them once and let the normal path rebuild at the right
+        // aspect. The marker lives with the cache, so clearing posters also re-runs this.
+        let marker = VaultPaths.posters.appendingPathComponent(".mlv-desqueezed")
+        if !FileManager.default.fileExists(atPath: marker.path) {
+            for clip in allClips where clip.kind == .mlv {
+                try? FileManager.default.removeItem(at: VaultPaths.posterURL(clip.id))
+            }
+            try? FileManager.default.createDirectory(at: VaultPaths.posters, withIntermediateDirectories: true)
+            try? Data().write(to: marker)
+        }
         let missing = allClips.filter {
             $0.present
                 && !FileManager.default.fileExists(atPath: VaultPaths.posterURL($0.id).path)
@@ -1050,35 +1092,74 @@ final class LibraryModel: ObservableObject {
         }
         Task { @MainActor in
             let points = await Task.detached(priority: .userInitiated) { MountRegistry.points() }.value
-            mounts = MountRegistry.rows(points: points, clips: refs)
-            mountedClipIDs = Set(mounts.compactMap(\.clipID))
-            mountsBusy = false
+            let mlv = await Task.detached(priority: .userInitiated) { MLVMounts.list() }.value
+            self.mounts = MountRegistry.rows(points: points, clips: refs)
+            self.mountedClipIDs = Set(self.mounts.compactMap(\.clipID))
+            self.mlvMounts = mlv
+            self.mountsBusy = false
         }
     }
 
     /// True when this clip is mounted as a DNG sequence right now — what the tile badge and the
-    /// Mounted filter both read.
-    func isMounted(_ clip: Clip) -> Bool { mountedClipIDs.contains(clip.id) }
-
-    func mount(for clip: Clip) -> MountedClip? {
-        mounts.first { $0.clipPath == clip.path }
+    /// Mounted filter both read. RAW mounts and MLV folder mounts answer the same question.
+    func isMounted(_ clip: Clip) -> Bool {
+        mountedClipIDs.contains(clip.id) || mlvMount(for: clip) != nil
     }
 
+    /// The mount serving this clip, whichever format it came from.
+    func mount(for clip: Clip) -> ClipMount? {
+        if let m = mounts.first(where: { $0.clipPath == clip.path }) { return .dng(m) }
+        if let m = mlvMount(for: clip) { return .mlv(m) }
+        return nil
+    }
+
+    /// The MLV folder mount whose stem list contains this clip, if any. Stems are compared on the file
+    /// name without its extension, so a `.MLV` on a case-insensitive card still matches.
+    func mlvMount(for clip: Clip) -> MLVMounts.Mount? {
+        Self.mlvMount(clip, in: mlvMounts)
+    }
+
+    nonisolated private static func mlvMount(_ clip: Clip, in mounts: [MLVMounts.Mount]) -> MLVMounts.Mount? {
+        guard clip.kind == .mlv else { return nil }
+        let folder = (clip.path as NSString).deletingLastPathComponent
+        let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
+        return mounts.first {
+            $0.folder == folder && $0.stems.contains { $0.caseInsensitiveCompare(stem) == .orderedSame }
+        }
+    }
+
+    var mountCount: Int { mounts.count + mlvMounts.count }
+
     /// Mount everything selected. Sequential by design: FUSE mounts that race each other time out and
-    /// look like failures.
+    /// look like failures. MLV goes through its helper (which mounts a folder and filters it to the chosen
+    /// stems); RAW goes through the engine. The two never run at the same time.
     func mountSelection() {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
-        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
-            .map { (id: $0.id, path: $0.path) }
-        guard !targets.isEmpty else { return }
-        mountingCount = targets.count
+        let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
+        let rawTargets = chosen.filter { $0.kind == .mcraw }.map { (id: $0.id, path: $0.path) }
+        // A clip already served by a live folder mount is not asked for again: the helper would otherwise
+        // create a second mount point for the same folder.
+        let mlvTargets = chosen.filter { $0.kind == .mlv && mlvMount(for: $0) == nil }
+            .map { (path: $0.path, volume: $0.volume) }
+        guard !rawTargets.isEmpty || !mlvTargets.isEmpty else { return }
+        mountingCount = rawTargets.count + mlvTargets.count
         Task { @MainActor in
-            let results = await Task.detached(priority: .userInitiated) {
-                MountRegistry.mountAll(clipIDs: targets)
+            let failed = await Task.detached(priority: .userInitiated) { () -> [String] in
+                var failed: [String] = []
+                if !rawTargets.isEmpty {
+                    for r in MountRegistry.mountAll(clipIDs: rawTargets) where !r.ok {
+                        failed.append("mount \(r.id): \(r.note)")
+                    }
+                }
+                if !mlvTargets.isEmpty {
+                    do { _ = try MLVMounts.mount(clips: mlvTargets) }
+                    catch { failed.append("MLV mount: \(error.localizedDescription)") }
+                }
+                return failed
             }.value
-            for r in results where !r.ok { problems.append("mount \(r.id): \(r.note)") }
-            mountingCount = 0
-            refreshMounts()
+            self.problems.append(contentsOf: failed)
+            self.mountingCount = 0
+            self.refreshMounts()
         }
     }
 
@@ -1089,68 +1170,199 @@ final class LibraryModel: ObservableObject {
     /// followed busy-looping the main thread for up to eight seconds. Now the reason reaches the status line.
     func unmountSelection() {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
-        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
-        guard !targets.isEmpty, unmountingCount == 0 else { return }
-        let paths = targets.map(\.path)
-        unmountingCount = paths.count
+        let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
+        guard !chosen.isEmpty, unmountingCount == 0 else { return }
+        let rawPaths = chosen.filter { $0.kind != .mlv }.map(\.path)
+        // One folder mount can serve several selected clips; unmount it once.
+        var mlv: [MLVMounts.Mount] = []
+        for clip in chosen where clip.kind == .mlv {
+            if let m = mlvMount(for: clip), !m.external,
+               !mlv.contains(where: { $0.root == m.root }) { mlv.append(m) }
+        }
+        guard !rawPaths.isEmpty || !mlv.isEmpty else {
+            if let external = chosen.compactMap({ mlvMount(for: $0) }).first(where: \.external) {
+                notice = "\(external.displayName) is mounted by another app. Unmount it there."
+                noticeIsProblem = true
+            }
+            return
+        }
+        unmountingCount = rawPaths.count + mlv.count
         Task { @MainActor in
-            let reports = await Task.detached(priority: .userInitiated) {
-                paths.map { MountRegistry.unmountReport(clipPath: $0) }
+            let reports = await Task.detached(priority: .userInitiated) { () -> ([MountRegistry.UnmountReport],
+                                                                               [MLVMounts.Report]) in
+                (rawPaths.map { MountRegistry.unmountReport(clipPath: $0) },
+                 mlv.map { MLVMounts.unmount($0) })
             }.value
             self.unmountingCount = 0
             self.refreshMounts()
-            self.reportUnmounts(reports)
+            self.reportUnmounts(reports.0, reports.1)
+        }
+    }
+
+    /// Unmount one MLV folder from the sidebar row, where there is no clip selection to act on.
+    func unmountMLV(_ mount: MLVMounts.Mount) {
+        guard unmountingCount == 0 else { return }
+        unmountingCount = 1
+        Task { @MainActor in
+            let report = await Task.detached(priority: .userInitiated) { MLVMounts.unmount(mount) }.value
+            self.unmountingCount = 0
+            self.refreshMounts()
+            self.reportUnmounts([], [report])
         }
     }
 
     func unmountEverything() {
         guard unmountingCount == 0 else { return }
-        let live = mounts.filter(\.live).map(\.mountPoint)
-        guard !live.isEmpty else { notice = "No DNG sequences are mounted."; return }
-        unmountingCount = live.count
+        let liveRAW = mounts.filter(\.live).map(\.mountPoint)
+        let liveMLV = mlvMounts.filter { !$0.external }
+        guard !liveRAW.isEmpty || !liveMLV.isEmpty else {
+            notice = "No DNG sequences are mounted."
+            return
+        }
+        unmountingCount = liveRAW.count + liveMLV.count
         Task { @MainActor in
-            _ = await Task.detached(priority: .userInitiated) { MountRegistry.unmountAll() }.value
+            // Re-read the kernel after both paths instead of trusting the pre-unmount list: the published
+            // list is refreshed asynchronously and would still describe the mounts being removed.
+            let outcome = await Task.detached(priority: .userInitiated) { () -> ([MountedClip],
+                                                                              [MLVMounts.Report]) in
+                if !liveRAW.isEmpty { _ = MountRegistry.unmountAll() }
+                let mlv = liveMLV.map { MLVMounts.unmount($0) }
+                return ((try? MountRegistry.list(catalog: nil))?.filter(\.live) ?? [], mlv)
+            }.value
             self.unmountingCount = 0
             self.refreshMounts()
-            let still = self.mounts.filter(\.live)
-            if still.isEmpty {
-                self.notice = "Unmounted \(live.count) DNG sequence\(live.count == 1 ? "" : "s")."
-            } else {
-                let who = Set(still.flatMap { MountRegistry.holders(of: $0.mountPoint) }).sorted()
-                self.notice = who.isEmpty
-                    ? "\(still.count) DNG sequence\(still.count == 1 ? "" : "s") could not be unmounted."
-                    : "\(still.count) stayed mounted — \(who.joined(separator: ", ")) has them open. "
-                      + "Quit it and try again."
-                self.noticeIsProblem = true
-                self.unmountProblem = UnmountProblem(count: still.count,
-                                                     holders: Set(still.flatMap { MountRegistry.holders(of: $0.mountPoint) }).sorted())
+            let failedMLV = outcome.1.filter { !$0.unmounted }
+            let count = outcome.0.count + failedMLV.count
+            if count == 0 {
+                let n = liveRAW.count + liveMLV.count
+                self.notice = "Unmounted \(n) DNG sequence\(n == 1 ? "" : "s")."
+                return
             }
+            let who = Set(outcome.0.flatMap { MountRegistry.holders(of: $0.mountPoint) }
+                          + failedMLV.flatMap(\.holders)).sorted()
+            let subject = count == 1 ? "The sequence" : "\(count) sequences"
+            if who.isEmpty {
+                self.notice = "\(subject) stayed mounted: "
+                    + (failedMLV.first?.message ?? "the engine gave no reason.")
+            } else {
+                self.notice = "\(subject) stayed mounted — \(who.joined(separator: ", ")) has the frames "
+                    + "open. Quit it and try again."
+            }
+            self.noticeIsProblem = true
+            self.unmountProblem = UnmountProblem(count: count, holders: who)
         }
     }
 
-    /// One sentence a person can act on, plus the engine's own words when there is nothing better to say.
-    private func reportUnmounts(_ reports: [MountRegistry.UnmountReport]) {
+    /// One sentence a person can act on, plus the tool's own words when there is nothing better to say.
+    private func reportUnmounts(_ reports: [MountRegistry.UnmountReport],
+                                _ mlvReports: [MLVMounts.Report]) {
         let failed = reports.filter { !$0.unmounted }
-        guard !failed.isEmpty else {
-            notice = "Unmounted \(reports.count) DNG sequence\(reports.count == 1 ? "" : "s")."
+        let failedMLV = mlvReports.filter { !$0.unmounted }
+        let total = reports.count + mlvReports.count
+        guard !failed.isEmpty || !failedMLV.isEmpty else {
+            notice = "Unmounted \(total) DNG sequence\(total == 1 ? "" : "s")."
             return
         }
-        let who = Set(failed.flatMap(\.holders)).sorted()
-        let subject = failed.count == 1 ? "The sequence" : "\(failed.count) sequences"
+        let count = failed.count + failedMLV.count
+        let who = Set(failed.flatMap(\.holders) + failedMLV.flatMap(\.holders)).sorted()
+        let subject = count == 1 ? "The sequence" : "\(count) sequences"
         if who.isEmpty {
             notice = "\(subject) stayed mounted: "
-                + (failed.first?.message ?? "the engine gave no reason.")
+                + (failed.first?.message ?? failedMLV.first?.message ?? "the tool gave no reason.")
         } else {
             notice = "\(subject) stayed mounted — "
                 + "\(who.joined(separator: ", ")) has the frames open. Quit it and try again."
         }
         noticeIsProblem = true
-        unmountProblem = UnmountProblem(count: failed.count, holders: who)
+        unmountProblem = UnmountProblem(count: count, holders: who)
     }
 
     func revealMount(_ mount: MountedClip) {
         NSWorkspace.shared.activateFileViewerSelecting([mount.mountPoint])
     }
+
+    func revealMount(_ mount: MLVMounts.Mount) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: mount.root)])
+    }
+
+    func revealMount(_ mount: ClipMount) {
+        NSWorkspace.shared.activateFileViewerSelecting([mount.point])
+    }
+
+    /// Send clips to the running Resolve: mount DNG sequences where needed, import each clip in the form
+    /// Resolve understands (DNG sequence or movie), and set rotation / desqueeze per clip. Resolve is never
+    /// launched; an existing project is only added to, never renamed or switched.
+    func sendToResolve(_ clips: [Clip], newProject: Bool) {
+        guard !clips.isEmpty else { return }
+        guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return }
+        guard ResolveSend.isRunning() else {
+            notice = ResolveSend.Err.notRunning.localizedDescription
+            noticeIsProblem = true
+            return
+        }
+        var rotations: [Int64: Int] = [:]
+        for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
+        resolveSending = true
+        let stamp = Self.sendStamp.string(from: Date())
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ResolveSend.Outcome, Error> in
+                do {
+                    let mlv = clips.filter { $0.kind == .mlv }
+                    let live = MLVMounts.list()
+                    let unmounted = mlv.filter { Self.mlvMount($0, in: live) == nil }
+                    if !unmounted.isEmpty {
+                        _ = try MLVMounts.mount(clips: unmounted.map { (path: $0.path, volume: $0.volume) })
+                    }
+                    // RAW clips are mounted by the engine one at a time, exactly as the Mount button does.
+                    let raw = clips.filter { $0.kind == .mcraw }
+                    let points = MountRegistry.liveMountPoints().map(\.lastPathComponent)
+                    let rawMissing = raw.filter { clip in
+                        let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
+                        return !points.contains { $0.hasPrefix(stem + "__") }
+                    }
+                    if !rawMissing.isEmpty {
+                        _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) })
+                    }
+                    let manifest = try ResolveSend.manifest(
+                        for: clips,
+                        project: "MCVault \(stamp)",
+                        timeline: newProject ? "MCVault Selects" : "MCVault Selects \(stamp)",
+                        bin: "MCVault Send \(stamp)",
+                        useCurrentProject: !newProject,
+                        rotations: rotations)
+                    return .success(try ResolveSend.send(manifest))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            self.resolveSending = false
+            self.refreshMounts()
+            switch outcome {
+            case .success(let result):
+                let sent = result.items?.count ?? clips.count
+                let failed = result.failures?.count ?? 0
+                let project = result.project ?? "Resolve"
+                if failed > 0 {
+                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to \(project) — "
+                        + "\(failed) could not be imported."
+                    self.noticeIsProblem = true
+                } else if newProject {
+                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to \(project)."
+                } else {
+                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to the open Resolve project."
+                }
+            case .failure(let error):
+                self.notice = "Send to Resolve failed: \(error.localizedDescription)"
+                self.noticeIsProblem = true
+            }
+        }
+    }
+
+    private static let sendStamp: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd HH-mm"
+        return f
+    }()
 
     func stopPreview() {
         Self.log("stopPreview(\(previewClipId.map(String.init) ?? "none"))")
@@ -1201,6 +1413,105 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    /// Clips the browser will list: everything that still exists on an attached disk.
+    var presentClipCount: Int { allClips.reduce(0) { $0 + ($1.present ? 1 : 0) } }
+
+    /// Clips marked missing in the scope on screen, for the browser's banner.
+    var missingHere: Int {
+        if let v = selectedVolume { return missingByVolume[v] ?? 0 }
+        return missingByVolume.values.reduce(0, +)
+    }
+
+    /// Ask the engine, once per clip, whether its decode of the raw payload is faithful. Clips whose recorded
+    /// height leaves a partial final block are the ones worth asking about; each answer costs one engine run
+    /// (a few seconds), so this is a deliberate action with a visible count, not a startup cost.
+    func probeDecodeFidelity() {
+        guard let catalog, !AppSnapshot.active, !decodeProbeRunning else { return }
+        let todo: [Clip]
+        do { todo = try catalog.clipsToProbe(checked: Set(decodeNotes.keys)) }
+        catch { notice = "Could not read the catalogue: \(error)"; return }
+        guard !todo.isEmpty else {
+            notice = "Every clip that needs a decode check has one."
+            return
+        }
+        let engine = Engine.resolve()?.executable.path ?? MountRegistry.engine
+        let url = VaultPaths.catalogue
+        decodeProbeRunning = true
+        decodeProbeProgress = (0, todo.count)
+        notice = nil
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .utility) { () -> (flagged: Int, failed: Int) in
+                guard let cat = try? Catalog(url: url) else { return (0, todo.count) }
+                var flagged = 0, failed = 0
+                for (i, clip) in todo.enumerated() {
+                    guard FileManager.default.fileExists(atPath: clip.path) else { failed += 1; continue }
+                    let note = DecodeProbe.note(for: clip.path, engine: engine)
+                    if note != nil { flagged += 1 }
+                    try? cat.setDecodeNote(note, clipId: clip.id)
+                    let done = i + 1
+                    Task { @MainActor in self.decodeProbeProgress = (done, todo.count) }
+                }
+                return (flagged, failed)
+            }.value
+            self.decodeProbeRunning = false
+            self.decodeProbeProgress = nil
+            self.decodeNotes = (try? catalog.decodeNotes()) ?? self.decodeNotes
+            let summary = outcome.flagged == 0
+                ? "Checked \(todo.count) clips: the decoder reads all of them in full."
+                : "Checked \(todo.count) clips: \(outcome.flagged) decode short."
+            self.notice = outcome.failed == 0 ? summary : summary + " \(outcome.failed) could not be read."
+            self.noticeIsProblem = outcome.failed > 0
+        }
+    }
+
+    /// Ask the disk what it still has. One stat per known file: cheap on an attached drive, and it is what
+    /// stops the library listing footage that was deleted in Finder. Runs once per launch, and again after
+    /// every scan.
+    private var presenceChecked = false
+
+    private func reconcilePresence(force: Bool = false) {
+        guard let catalog, !AppSnapshot.active, force || !presenceChecked else { return }
+        presenceChecked = true
+        let url = VaultPaths.catalogue
+        Task { @MainActor in
+            let outcome = await Task.detached(priority: .utility) { () -> (marked: Int, restored: Int, counts: [String: Int]) in
+                guard let c = try? Catalog(url: url) else { return (0, 0, [:]) }
+                let r: (marked: Int, restored: Int) = (try? c.markMissing()) ?? (marked: 0, restored: 0)
+                return (r.marked, r.restored, (try? c.missingCounts()) ?? [:])
+            }.value
+            self.missingByVolume = outcome.counts
+            guard outcome.marked > 0 || outcome.restored > 0 else { return }
+            self.allClips = (try? catalog.find(order: "shot_at DESC", limit: 20_000)) ?? self.allClips
+            self.rebuildFolderTree()
+            self.applyFilters()
+        }
+    }
+
+    /// Remove the rows a drive no longer has files for. The files are already gone; only the catalogue
+    /// entries, their ratings and notes leave.
+    func removeMissing(volume name: String?) {
+        guard let catalog else { return }
+        let names = name.map { [$0] } ?? Array(missingByVolume.keys)
+        let gone = names.reduce(0) { $0 + (missingByVolume[$1] ?? 0) }
+        guard gone > 0 else { return }
+        do {
+            for n in names { _ = try catalog.removeMissing(volume: n) }
+            refreshMounts()  // a mount cannot outlive its file, but the sidebar should agree with the table
+            reload()
+            notice = removedMessage(gone)
+            noticeIsProblem = false
+            showMissing = false
+        } catch {
+            notice = "Could not remove those rows: \(error)"
+            noticeIsProblem = true
+        }
+    }
+
+    private func removedMessage(_ n: Int) -> String {
+        n == 1 ? "Removed 1 clip that is no longer on the disk."
+               : "Removed \(n) clips that are no longer on the disk."
+    }
+
     func reload() {
         refreshProxies()
         checkAppUpdateIfNeeded()
@@ -1208,9 +1519,11 @@ final class LibraryModel: ObservableObject {
         problems = []
         do {
             allClips = try catalog.find(order: "shot_at DESC", limit: 20_000)
+            missingByVolume = (try? catalog.missingCounts()) ?? [:]
+            decodeNotes = (try? catalog.decodeNotes()) ?? [:]
 
             var byVolume: [String: (Int, Int64)] = [:]
-            for c in allClips {
+            for c in allClips where c.present {
                 var e = byVolume[c.volume] ?? (0, 0)
                 e.0 += 1; e.1 += c.fileSize
                 byVolume[c.volume] = e
@@ -1222,6 +1535,7 @@ final class LibraryModel: ObservableObject {
             volumes = byVolume
                 .map { VolumeRow(name: $0.key, count: $0.value.0, bytes: $0.value.1) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            reconcilePresence()
             offlineVolumes = VolumeCatalog.offline(in: Set(byVolume.keys),
                                                    mounted: VolumeCatalog.mountedNames())
         } catch {
@@ -1237,7 +1551,11 @@ final class LibraryModel: ObservableObject {
     /// Rebuilds the location hierarchy from the clips currently in scope. The tree itself lives in
     /// MCRAWCore so it can be tested without a window.
     func rebuildFolderTree() {
-        let scoped = allClips.filter { selectedVolume == nil || $0.volume == selectedVolume }
+        // The tree is built from what the browser lists, so a folder that only ever held deleted files
+        // cannot linger in the sidebar with a count nothing on disk can produce.
+        let scoped = allClips.filter {
+            ($0.present || showMissing) && (selectedVolume == nil || $0.volume == selectedVolume)
+        }
         let built = LocationTree.build(paths: scoped.map(\.path), volumes: scoped.map(\.volume))
         folderIndex = built.index
         rootFolders = built.roots
@@ -1288,7 +1606,9 @@ final class LibraryModel: ObservableObject {
     }
 
     func applyFilters() {
-        var rows = allClips
+        // A row whose file is gone is not part of the library any more; `showMissing` is the way back to
+        // seeing them, and the count of what was hidden is what the browser reports.
+        var rows = showMissing ? allClips : allClips.filter(\.present)
 
         if let v = selectedVolume {
             rows = rows.filter { $0.volume == v }
@@ -1330,8 +1650,7 @@ final class LibraryModel: ObservableObject {
             rows = rows.filter { $0.kind == kind }
         }
         if filterMountedOnly {
-            let ids = mountedClipIDs
-            rows = rows.filter { ids.contains($0.id) }
+            rows = rows.filter { isMounted($0) }
         }
 
         if !search.isEmpty {
@@ -1624,6 +1943,10 @@ final class LibraryModel: ObservableObject {
 
     /// Export the frame on screen (or the first frame) as a DNG for a stills grade.
     func exportDNG(_ clip: Clip) {
+        if clip.kind == .mlv {
+            notice = "MLV stills come from Resolve once the clip is mounted as a DNG sequence."
+            return
+        }
         guard playable(clip), needsRawFrames(clip, for: "export a DNG from") else { return }
         let frame = (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0) + 1
         let catalog = self.catalog
@@ -1646,7 +1969,12 @@ final class LibraryModel: ObservableObject {
     /// Single-clip mount from a context menu. Goes through the registry so the sidebar list and the
     /// duplicate check behave the same as the inspector button.
     func mount(_ clip: Clip) {
-        guard playable(clip), needsRawFrames(clip, for: "mount") else { return }
+        guard playable(clip) else { return }
+        if clip.kind == .mlv {
+            mountMLV([clip])
+            return
+        }
+        guard needsRawFrames(clip, for: "mount") else { return }
         Task { @MainActor in
             do {
                 _ = try await Task.detached(priority: .userInitiated) {
@@ -1656,6 +1984,24 @@ final class LibraryModel: ObservableObject {
                 problems.append("mount: \(error)")
             }
             refreshMounts()
+        }
+    }
+
+    /// Mount MLV clips through the helper, which serves their source folder and filters it to these stems.
+    /// Clips already served by a live folder mount are skipped rather than mounted twice.
+    func mountMLV(_ clips: [Clip]) {
+        let targets = clips.filter { mlvMount(for: $0) == nil }
+            .map { (path: $0.path, volume: $0.volume) }
+        guard !targets.isEmpty else { return }
+        mountingCount = targets.count
+        Task { @MainActor in
+            let failure = await Task.detached(priority: .userInitiated) { () -> String? in
+                do { _ = try MLVMounts.mount(clips: targets); return nil }
+                catch { return error.localizedDescription }
+            }.value
+            if let failure { self.problems.append("MLV mount: \(failure)") }
+            self.mountingCount = 0
+            self.refreshMounts()
         }
     }
 

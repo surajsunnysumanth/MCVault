@@ -51,17 +51,17 @@ final class DateFilerTests: XCTestCase {
     func testMoveNamesFollowTheSameRuleAsAnOffload() throws {
         let root = try tempRoot()
         let source = URL(fileURLWithPath: "/tmp/261128_102920_VIDEO_117mm.mcraw")
-        let filedURL = MoveNaming.filedTarget(for: source, in: root, organiseByDate: true)
+        let filedURL = MoveNaming.filedTarget(for: source, in: root, organiseByDate: true, day: nil)
         XCTAssertEqual(filedURL.deletingLastPathComponent().lastPathComponent, "20261128")
         XCTAssertEqual(filedURL.lastPathComponent, "261128_102920_VIDEO_117mm.mcraw")
 
         // Opting out keeps the old behaviour for anyone who wants a flat folder.
-        let flat = MoveNaming.filedTarget(for: source, in: root, organiseByDate: false)
+        let flat = MoveNaming.filedTarget(for: source, in: root, organiseByDate: false, day: nil)
         XCTAssertEqual(flat.path, root.appendingPathComponent(source.lastPathComponent).path)
 
         // A name with no usable date is left alone rather than guessed at.
         let odd = URL(fileURLWithPath: "/tmp/VIDEO_117mm.mcraw")
-        XCTAssertEqual(MoveNaming.filedTarget(for: odd, in: root, organiseByDate: true).path,
+        XCTAssertEqual(MoveNaming.filedTarget(for: odd, in: root, organiseByDate: true, day: nil).path,
                        root.appendingPathComponent(odd.lastPathComponent).path)
     }
 }

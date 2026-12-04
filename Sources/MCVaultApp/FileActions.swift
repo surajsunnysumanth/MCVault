@@ -251,7 +251,9 @@ extension LibraryModel {
         if let fps = filterFPS { parts.append(String(format: "%.2f fps", fps)) }
         if let resolution = filterResolution { parts.append(resolution) }
         if let proxy = filterProxy { parts.append(proxy ? "with proxy" : "without proxy") }
-        if let kind = filterKind { parts.append(kind == .movie ? "DirectLog" : "MCRAW") }
+        if let kind = filterKind {
+            parts.append(kind == .movie ? "DirectLog" : kind == .mlv ? "MLV" : "MCRAW")
+        }
         if filterMountedOnly { parts.append("mounted") }
         if let day = filterDay {
             parts.append(Self.dayFmt.string(from: day))
@@ -521,6 +523,59 @@ struct RemoveVolumeSheet: View {
         }
         .padding(20)
         .frame(width: 450)
+    }
+}
+
+/// Removing the rows a drive no longer has files for.
+struct MissingRemoval: Identifiable, Equatable {
+    let id = UUID()
+    /// The drive, or nil for every drive at once.
+    let volume: String?
+    let clips: Int
+}
+
+/// Shown before rows leave the library because their files are gone. The files are already gone; what
+/// leaves is the record of them, with its ratings, tags and notes.
+struct MissingRemovalSheet: View {
+    let pending: MissingRemoval
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "questionmark.folder")
+                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(pending.clips == 1
+                         ? "Remove 1 clip that is no longer on the disk?"
+                         : "Remove \(pending.clips) clips that are no longer on the disk?")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(pending.volume.map { "\($0) does not have these files any more." }
+                         ?? "Their files are not where the library expected them.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Their ratings, tags and notes go with them. Nothing on the disk is touched — these "
+                         + "rows can come back by scanning the drive again if the files do.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { model.missingRemoval = nil; dismiss() }
+                    .keyboardShortcut(.defaultAction)
+                Button("Remove from Library", role: .destructive) {
+                    model.removeMissing(volume: pending.volume)
+                    model.missingRemoval = nil
+                    dismiss()
+                }
+            }
+        }
+        .padding(20)
+        .frame(width: 460)
     }
 }
 

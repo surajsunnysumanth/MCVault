@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.0 — 4 December 2026
+
+Magic Lantern MLV recordings now sit in the same library as MotionCam footage, and Send to Resolve handles
+every format MCVault catalogues.
+
+- **MLV clips can be catalogued, searched and sorted.** Their date comes from the file; their posters are
+  desqueezed using the clip's own sampling, so an anamorphic frame is no longer a narrow strip.
+- **Mount an MLV clip as a DNG sequence** for Resolve, from the inspector or the context menu. The mount lives
+  under one stable folder, so Resolve can keep pointing at it. MCVault develops its own neutral DNGs rather
+  than borrowing another app's warmer ones.
+- **Send to Resolve now covers every kind of clip**, not only MLV: RAW and MLV as DNG sequences, DirectLog as
+  the movie it already is. Send into the project already open, or start a new one. Anamorphic clips are
+  desqueezed, rotation is applied, and camera audio is linked and trimmed to the picture.
+- **MLV audio stays in sync**, and a stale mount can no longer feed an old waveform to a new send.
+- **Moving or copying an MLV files it under its shooting day**, like the other formats, instead of leaving it
+  loose beside the dated folders.
+- **Copy sits beside Move.** A verified duplicate keeps the original in place, carries ratings, labels, tags,
+  notes and rotation across, and can be undone while the copy is untouched.
+- **The library reconciles with the disk.** Clips deleted in Finder stop being counted and listed; a banner
+  offers to forget them without touching anything on disk.
+- **A clip the decoder reads short is labelled** with a warning triangle rather than the offline-disk glyph.
+- **A refused unmount is a sheet**, naming the app holding the frames, instead of a message hidden behind a
+  volume warning.
+- **Fixed:** MCRAW clips sent to Resolve could arrive upside down; the rotation now matches Resolve's
+  direction.
+
 ## 0.3.5 — 2 December 2026
 
 Unmounting a DNG sequence now says why it was refused, instead of appearing to do nothing.

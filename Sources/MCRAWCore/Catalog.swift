@@ -58,6 +58,13 @@ public struct Clip: Sendable {
     /// wrong: an ARRI Log C3 file measures as `bt709`/`unknown`).
     public var colorSpace: String?
     public var transfer: String?
+    /// RAWC sampling per axis (binning + skipping), the source of an anamorphic squeeze. MLV reports it;
+    /// the MotionCam container does not, so it stays nil rather than being assumed to be 1×1.
+    public var sampleX: Int?
+    public var sampleY: Int?
+    /// Average compressed payload per frame, in bytes, when the reader reports it. A decode-cost fact,
+    /// not a file-size one: the header and audio blocks are not part of it.
+    public var frameBytes: Int64?
 
     /// One chip's worth of colour description, e.g. `AWG3 · Log C3`; nil for a container we name no space for.
     public var colourBadge: String? {
@@ -194,6 +201,14 @@ public final class Catalog {
         try addColumnIfMissing(table: "clips", column: "codec", definition: "TEXT")
         try addColumnIfMissing(table: "clips", column: "color_space", definition: "TEXT")
         try addColumnIfMissing(table: "clips", column: "transfer", definition: "TEXT")
+        // Anamorphic readout and decode weight, for formats whose header reports them (MLV).
+        try addColumnIfMissing(table: "clips", column: "sample_x", definition: "INTEGER")
+        try addColumnIfMissing(table: "clips", column: "sample_y", definition: "INTEGER")
+        try addColumnIfMissing(table: "clips", column: "frame_bytes", definition: "INTEGER")
+
+        // MLV rows indexed before the date fallback carry no shot_at, so they fall out of every date sort
+        // and the calendar. The file date is the only date an MLV has; fill it once, idempotently.
+        try exec("UPDATE clips SET shot_at = mtime WHERE kind = 'mlv' AND shot_at IS NULL AND mtime > 0")
 
         // Saved views. A view is the whole filter/sort state as JSON rather than a SQL fragment, so it
         // keeps working when a filter gains a field; applying one is just restoring those properties.
@@ -256,8 +271,9 @@ public final class Catalog {
             duration_s, fps, width, height, iso, lens_mm, aperture, exposure_ns, focus_distance,
             is_binned, cfa, orientation, device_model, camera_id, app_version, capture_mode,
             has_audio, audio_rate, audio_channels, has_gyro, has_accel, gps_lat, gps_lon, gps_alt,
-            num_segments, present, indexed_at, kind, codec, color_space, transfer, rotation)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)
+            num_segments, present, indexed_at, kind, codec, color_space, transfer,
+            sample_x, sample_y, frame_bytes, rotation)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(path) DO UPDATE SET
             fingerprint=excluded.fingerprint, volume=excluded.volume, file_size=excluded.file_size, mtime=excluded.mtime,
             shot_at=excluded.shot_at, num_frames=excluded.num_frames, duration_s=excluded.duration_s,
@@ -271,7 +287,9 @@ public final class Catalog {
             has_gyro=excluded.has_gyro, has_accel=excluded.has_accel, gps_lat=excluded.gps_lat,
             gps_lon=excluded.gps_lon, gps_alt=excluded.gps_alt, num_segments=excluded.num_segments,
             present=1, indexed_at=excluded.indexed_at, kind=excluded.kind, codec=excluded.codec,
-            color_space=excluded.color_space, transfer=excluded.transfer
+            color_space=excluded.color_space, transfer=excluded.transfer,
+            sample_x=excluded.sample_x, sample_y=excluded.sample_y,
+            frame_bytes=excluded.frame_bytes
         RETURNING id;
         """
         var st: OpaquePointer?
@@ -296,6 +314,7 @@ public final class Catalog {
         boolv(c.hasGyro); boolv(c.hasAccel); dbl(c.gpsLat); dbl(c.gpsLon); dbl(c.gpsAlt)
         int(c.numSegments); dbl(c.indexedAt)
         required(c.kind.rawValue); text(c.codec); text(c.colorSpace); text(c.transfer)
+        int(c.sampleX); int(c.sampleY); i64(c.frameBytes)
         int(r.rotation)
 
         guard sqlite3_step(st) == SQLITE_ROW else { throw Err.sql(String(cString: sqlite3_errmsg(db))) }
@@ -411,7 +430,7 @@ public final class Catalog {
                cfa, orientation, device_model, camera_id, app_version, capture_mode, has_audio,
                audio_rate, audio_channels, has_gyro, has_accel, gps_lat, gps_lon, gps_alt,
                num_segments, present, indexed_at, rating, label, tags, notes, flag,
-               kind, codec, color_space, transfer
+               kind, codec, color_space, transfer, sample_x, sample_y, frame_bytes
         FROM clips \(clause.isEmpty ? "" : "WHERE " + clause) ORDER BY \(order) LIMIT \(limit)
         """
         var st: OpaquePointer?
@@ -438,8 +457,9 @@ public final class Catalog {
                 gpsLat: d(30), gpsLon: d(31), gpsAlt: d(32), numSegments: n(33),
                 present: (n(34) ?? 1) != 0, indexedAt: sqlite3_column_double(st, 35),
                 rating: n(36) ?? 0, flag: n(40) ?? 0, label: s(37), tags: s(38), notes: s(39),
-                kind: (s(41) ?? "mcraw") == "movie" ? .movie : .mcraw,
-                codec: s(42), colorSpace: s(43), transfer: s(44)
+                kind: MediaKind(rawValue: s(41) ?? "mcraw") ?? .mcraw,
+                codec: s(42), colorSpace: s(43), transfer: s(44),
+                sampleX: n(45), sampleY: n(46), frameBytes: n(47).map(Int64.init)
             ))
         }
         return out

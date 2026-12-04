@@ -79,7 +79,7 @@ final class DateFolderTests: XCTestCase {
         let source = URL(fileURLWithPath: "/Volumes/STUDIO/20260628 - Library Bar/20260627_201120_1x_awg3_logC3.mov")
         let target = MoveNaming.filedTarget(for: source,
                                            in: URL(fileURLWithPath: "/Volumes/VAULT/Raw Footage"),
-                                           organiseByDate: true)
+                                           organiseByDate: true, day: nil)
         XCTAssertEqual(target.path,
                        "/Volumes/VAULT/Raw Footage/20260627/20260627_201120_1x_awg3_logC3.mov")
     }

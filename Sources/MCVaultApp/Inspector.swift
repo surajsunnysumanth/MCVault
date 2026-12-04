@@ -298,13 +298,15 @@ struct LedgerRow: View {
     let key: String
     let value: String
     var small: String?
+    /// A row that reports a problem, drawn in the warning ink instead of the primary one.
+    var tone: Color?
 
     var body: some View {
         HStack(spacing: 0) {
             Text(key)
                 .foregroundStyle(Theme.Text.tertiary)
                 .frame(width: InspectorMetrics.ledgerKey, alignment: .leading)
-            (Text(value).foregroundStyle(Theme.Text.primary)
+            (Text(value).foregroundStyle(tone ?? Theme.Text.primary)
              + Text(small.map { " " + $0 } ?? "")
                 .font(Theme.Typography.mono(Theme.Typography.caption))
                 .foregroundStyle(Theme.Text.tertiary))
@@ -474,6 +476,25 @@ enum InspectorFormat {
         guard clip.hasAudio, let channels = clip.audioChannels else { return "None" }
         let rate = clip.audioRate.map { String(format: " · %g kHz", Double($0) / 1000) } ?? ""
         return "\(channels) ch\(rate)"
+    }
+
+    /// "3×1 sampling" — the readout shape that makes an MLV frame anamorphic. nil when the header did not
+    /// report sampling, or when it is 1×1 (nothing to unsqueeze).
+    static func sampling(_ clip: Clip) -> String? {
+        guard let x = clip.sampleX, let y = clip.sampleY, x > 0, y > 0, x != y else { return nil }
+        return "\(x)×\(y) sampling"
+    }
+
+    /// The instruction Resolve needs, because it ignores the DNG's `DefaultScale`. "Zoom X 3.000, Zoom Y 1.000".
+    static func resolveZoom(_ clip: Clip) -> String? {
+        guard let x = clip.sampleX, let y = clip.sampleY, x > 0, y > 0, x != y else { return nil }
+        let (zx, zy) = x > y ? (Double(x) / Double(y), 1.0) : (1.0, Double(y) / Double(x))
+        return String(format: "Zoom X %.3f, Zoom Y %.3f", zx, zy)
+    }
+
+    /// "8.2 MB per frame" — one frame's compressed payload.
+    static func payload(_ bytes: Int64) -> String {
+        String(format: "%.1f MB per frame", Double(bytes) / 1_000_000)
     }
 
     /// The exact size in MB the File ledger sets beside the rounded one: "1,268.5 MB".
@@ -1206,6 +1227,18 @@ private struct CaptureCard: View {
             LedgerRow(key: "Aperture", value: clip.aperture.map(InspectorFormat.aperture) ?? "—")
             LedgerRow(key: "Device", value: clip.deviceModel ?? "—")
             LedgerRow(key: "Audio", value: InspectorFormat.audio(clip))
+            // MLV's header carries facts the MotionCam container does not. Only rows the helper actually
+            // reports are drawn: the anamorphic squeeze is a parsed readout, not a constant for the card.
+            if clip.kind == .mlv, let squeeze = InspectorFormat.sampling(clip) {
+                LedgerRow(key: "RAWC", value: squeeze)
+                    .help("Sensor readout sampling, reported by the MLV header")
+                LedgerRow(key: "Resolve", value: InspectorFormat.resolveZoom(clip) ?? "—")
+                    .help("Clip Inspector → Transform. The DNG's DefaultScale is ignored by Resolve.")
+            }
+            if clip.kind == .mlv, let payload = clip.frameBytes {
+                LedgerRow(key: "Frame payload", value: InspectorFormat.payload(payload))
+                    .help("Mean compressed size of one LJ92 frame, excluding headers and audio")
+            }
         }
     }
 
@@ -1238,6 +1271,23 @@ private struct FileCard: View {
             if bulk.isBulk { bulkBody } else { singleBody }
         }
         .inspectorCard()
+        .confirmationDialog("Send to Resolve", isPresented: Binding(
+            get: { resolveSendClips != nil },
+            set: { if !$0 { resolveSendClips = nil } }
+        ), presenting: resolveSendClips) { clips in
+            Button("Send to Open Project") {
+                model.sendToResolve(clips, newProject: false)
+                resolveSendClips = nil
+            }
+            Button("Send to New Project…") {
+                model.sendToResolve(clips, newProject: true)
+                resolveSendClips = nil
+            }
+            Button("Cancel", role: .cancel) { resolveSendClips = nil }
+        } message: { clips in
+            Text("\(clips.count) clip\(clips.count == 1 ? "" : "s") will be sent: RAW and MLV as DNG "
+                 + "sequences, DirectLog as the movie. Resolve must be open.")
+        }
     }
 
     /// `.online`: a dot and Online in `--ok`, or Offline in `--warning`; in bulk, which disk(s).
@@ -1264,12 +1314,16 @@ private struct FileCard: View {
             LedgerRow(key: "Size", value: model.bytes(clip.fileSize), small: InspectorFormat.megabytes(clip.fileSize))
             LedgerRow(key: "Volume", value: clip.volume)
             LedgerRow(key: "Folder", value: ((clip.path as NSString).deletingLastPathComponent as NSString).lastPathComponent)
+            if let note = model.decodeNotes[clip.id] {
+                LedgerRow(key: "Decode", value: note.summary, tone: Theme.Status.warning)
+                    .help(note.detail)
+            }
             if let mount {
                 HStack(spacing: 0) {
                     Text("Mounted")
                         .foregroundStyle(Theme.Text.tertiary)
                         .frame(width: InspectorMetrics.ledgerKey, alignment: .leading)
-                    Text("DNG sequence").foregroundStyle(Theme.Text.primary)
+                    Text(mount.detail).foregroundStyle(Theme.Text.primary)
                     Text(" · ").foregroundStyle(Theme.Text.tertiary)
                     Button("Show in Finder") { model.revealMount(mount) }
                         .buttonStyle(.plain)
@@ -1283,21 +1337,27 @@ private struct FileCard: View {
             }
 
             HStack(spacing: InspectorMetrics.rowGap) {
-                mountButton(mounted: mount != nil, off: off)
+                if clip.kind != .movie {
+                    mountButton(mounted: mount != nil, off: off)
+                }
                 InspectorButton(title: "Reveal", glyph: "folder", dim: off,
                                 help: "Reveal in Finder") { model.reveal(clip) }
                     .frame(width: InspectorMetrics.revealWidth)
             }
             .padding(.top, InspectorMetrics.rowTop)
 
+            sendButton(off: off, clips: [clip])
+                .padding(.top, InspectorMetrics.rowGap)
+
             moveButton(title: "Move to volume…", off: off)
                 .padding(.top, InspectorMetrics.rowGap)
+            copyButton(off: off)
         }
     }
 
     private var bulkBody: some View {
         let off = !offline.isEmpty
-        let allMounted = bulk.clips.allSatisfy { model.mount(for: $0) != nil }
+        let allMounted = bulk.clips.filter { $0.kind != .movie }.allSatisfy { model.mount(for: $0) != nil }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: InspectorMetrics.rowGap) {
                 moveButton(title: "Move \(bulk.count) to volume…", off: off)
@@ -1307,7 +1367,11 @@ private struct FileCard: View {
                 }
                 .frame(width: InspectorMetrics.revealWidth)
             }
-            mountButton(mounted: allMounted, off: off)
+            if bulk.clips.contains(where: { $0.kind != .movie }) {
+                mountButton(mounted: allMounted, off: off)
+                    .padding(.top, InspectorMetrics.rowGap)
+            }
+            sendButton(off: off, clips: bulk.clips)
                 .padding(.top, InspectorMetrics.rowGap)
             Text("Or drag the selection onto a volume or folder in the sidebar.")
                 .font(Theme.Typography.system(Theme.Typography.caption))
@@ -1318,20 +1382,60 @@ private struct FileCard: View {
     }
 
     private func mountButton(mounted: Bool, off: Bool) -> some View {
-        let n = bulk.count
+        let n = bulk.clips.filter { $0.kind != .movie }.count
         let busy = model.mountingCount > 0 || model.unmountingCount > 0
+        let isMLV = bulk.clips.filter { $0.kind != .movie }.allSatisfy { $0.kind == .mlv }
         let title: String
         if model.unmountingCount > 0 { title = "Unmounting…" }
         else if busy { title = "Mounting…" }
-        else if mounted { title = bulk.isBulk ? "Unmount \(n) DNG sequences" : "Unmount DNG sequence" }
-        else { title = bulk.isBulk ? "Mount \(n) as DNG sequences" : "Mount DNG sequence" }
+        else if mounted {
+            title = bulk.isBulk ? "Unmount \(n) DNG sequences"
+                                : (isMLV ? "Unmount MLV mount" : "Unmount DNG sequence")
+        } else {
+            title = bulk.isBulk ? "Mount \(n) as DNG sequences"
+                                : (isMLV ? "Mount as DNG…" : "Mount DNG sequence")
+        }
         return InspectorButton(title: title, glyph: mounted ? "eject" : "square.stack.3d.up", dim: off || busy,
-                               help: mounted ? "Unmount the DNG sequence"
-                                   : bulk.isBulk ? "Mount the \(n) selected clips as DNG sequences"
-                                                 : "Mount this clip as a virtual DNG sequence") {
+                               help: mounted
+                                   ? (isMLV ? "Unmount the MLV folder serving this clip"
+                                            : "Unmount the DNG sequence")
+                                   : (isMLV
+                                        ? "Serve this MLV clip to Resolve as a DNG sequence"
+                                        : bulk.isBulk ? "Mount the \(n) selected clips as DNG sequences"
+                                                      : "Mount this clip as a virtual DNG sequence")) {
             guard !busy else { return }
             if mounted { model.unmountSelection() } else { model.mountSelection() }
         }
+    }
+
+    /// The handoff for every media kind: stills as DNG sequences, DirectLog as the movie it is. The button
+    /// opens a two-choice dialog (attached once to the card) for the open project or a fresh one.
+    @State private var resolveSendClips: [Clip]?
+
+    private func sendButton(off: Bool, clips: [Clip]) -> some View {
+        let busy = model.resolveSending || model.mountingCount > 0 || model.unmountingCount > 0
+        let title: String
+        if model.resolveSending { title = "Sending to Resolve…" }
+        else if clips.count > 1 { title = "Send \(clips.count) to Resolve…" }
+        else { title = "Send to Resolve…" }
+        return InspectorButton(title: title, glyph: "arrow.up.forward.app", dim: off || busy,
+                               help: "Open these clips in Resolve: DNG sequences are mounted and sized, "
+                                   + "movies are imported as they are") {
+            guard !busy else { return }
+            resolveSendClips = clips
+        }
+    }
+
+    /// The companion to Move: the same destination panel, the source left where it is.
+    private func copyButton(off: Bool) -> some View {
+        let busy = model.moveProgress != nil
+        return InspectorButton(title: "Copy to volume…", glyph: "plus.square.on.square", keys: "⇧⌘D",
+                               dim: off || busy,
+                               help: busy ? "A file operation is already running"
+                                          : "Copy to another folder or volume (⇧⌘D)") {
+            model.chooseCopyDestination(for: model.actionIds(for: clip))
+        }
+        .disabled(busy)
     }
 
     private func moveButton(title: String, off: Bool) -> some View {

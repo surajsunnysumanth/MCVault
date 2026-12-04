@@ -20,9 +20,9 @@ content creators and curious beginners who have started shooting this way and no
 clips they cannot easily look through. It turns that drive into a library you can browse, rate and search,
 and it helps you hand the good takes to DaVinci Resolve.
 
-## Two ways to shoot, one library
+## Three kinds of footage, one library
 
-MotionCam records in two ways, and MCVault understands both.
+MCVault understands three kinds of footage, and keeps them in one library.
 
 **RAW video (`.mcraw`)** keeps the untouched data from the sensor for every frame, much like a digital
 negative for each moment of a recording. It gives you the most freedom to change colour and brightness
@@ -37,6 +37,11 @@ instantly, but the original sensor data is gone — you cannot re-develop the im
 
 Both kinds sit side by side in the same library, and every clip is labelled so you can tell which is which
 without remembering a file extension.
+
+**Magic Lantern MLV (`.mlv`)** comes from Canon cameras running Magic Lantern, and holds the same kind of
+untouched sensor data as RAW video. MCVault catalogues these recordings too, gives them a date and a
+desqueezed poster, and can present them to Resolve as a DNG sequence for grading. MLV has no in-app player:
+it is prepared for Resolve rather than played here.
 
 ## What you can do
 
@@ -54,7 +59,7 @@ without remembering a file extension.
 - Cull from the keyboard: `X` rejects the clip under the cursor and moves to the next one, `⇧X` picks, `U`
   clears. With a Picks or Rejects filter on, the view updates underneath you as you go.
 - Search and filter by camera, lens, frame rate, resolution, tag, rating, pick or reject, shooting day,
-  media type (RAW or DirectLog), and whether a proxy exists. Save any combination as a view to come back to.
+  media type (RAW, MLV or DirectLog), and whether a proxy exists. Save any combination as a view to come back to.
 - Find duplicate recordings, even when the copies are on different drives.
 
 **Keep it organised**
@@ -80,7 +85,8 @@ Resolve can switch between the proxy and the original without the picture jumpin
 your footage or in MCVault's own folder. When you want to grade the original sensor data, MCVault can
 present a RAW clip to Resolve as a DNG sequence — a series of standard raw photo files, one per frame —
 and it can export a single frame as a DNG still. DirectLog files are ordinary movies, so they go into
-Resolve as they are.
+Resolve as they are. MLV clips are presented as DNG sequences the same way, with their own sampling and
+rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline.
 
 ## Getting started
 
@@ -119,6 +125,7 @@ cd MCVault
   straight technical conversion, not a creative grade, so there is no tone mapping and no look beyond it.
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
+- MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
 
 ## Feedback, licence and credits
 
@@ -130,5 +137,5 @@ Licence: MIT. See [LICENSE](LICENSE).
 Credits: MCVault is an independent tool, not affiliated with MotionCam or with the decoder it uses.
 MotionCam is a separate app made by its own developers. RAW playback and proxies use
 [**mcraw4vulkan**](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh**, a separate program
-(GPL-3.0) that MCVault invokes — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full,
-specific attribution.
+(GPL-3.0) that MCVault invokes. MLV support uses **mlvhelper**, a separate GPL-3.0 reader bundled with the
+app — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full, specific attribution.

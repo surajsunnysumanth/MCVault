@@ -23,6 +23,8 @@ public enum Scanner {
                 switch url.pathExtension.lowercased() {
                 case "mcraw":
                     found.append(url)
+                case "mlv":
+                    found.append(url)
                 case "mov":
                     // Only MotionCam's DirectLog recordings: the same drives hold project proxies and
                     // renders as .mov, and a shot catalogue is not a media library.
@@ -53,6 +55,7 @@ public enum Scanner {
 
     public static func indexOne(url: URL) throws -> Catalog.IndexResult {
         if url.pathExtension.lowercased() == "mov" { return try DirectLog.indexOne(url: url) }
+        if url.pathExtension.lowercased() == "mlv" { return try MLV.indexOne(url: url) }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
         let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0

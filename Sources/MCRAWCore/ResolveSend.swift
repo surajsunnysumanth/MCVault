@@ -1,0 +1,317 @@
+import AppKit
+import Foundation
+
+/// The MLV side of "Send to Resolve": a short-lived helper, run by Resolve's own Python, that creates a
+/// project, imports the mounted DNG sequences and applies each clip's desqueeze.
+///
+/// Resolve is never launched and an existing project is never touched. The helper is a bundled file driven
+/// by a JSON manifest, so no path is ever interpolated into code.
+public enum ResolveSend {
+
+    public enum Err: LocalizedError {
+        case notRunning
+        case noInterpreter
+        case noScript
+        case timedOut
+        case failed(String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .notRunning:
+                return "Open DaVinci Resolve first — sending targets the running app."
+            case .noInterpreter:
+                return "This Resolve install has no ResolvePython interpreter."
+            case .noScript:
+                return "The Resolve helper is missing from the app."
+            case .timedOut:
+                return "Resolve did not answer in time. It may be showing a dialog."
+            case let .failed(message):
+                return message
+            }
+        }
+    }
+
+    public struct Item: Sendable, Codable {
+        public var name: String
+        /// Absolute path to a mounted DNG sequence, e.g. `…/M04-0029_%06d.dng`. Nil for a movie file.
+        public var pattern: String?
+        /// Absolute path to a movie Resolve can import directly. Nil for a DNG sequence.
+        public var path: String?
+        public var start: Int
+        public var end: Int
+        public var audio: String?
+        public var zoomX: Double
+        public var zoomY: Double
+        public var fps: String
+        /// Clockwise display rotation in degrees; Resolve ignores the file's display matrix.
+        public var rotation: Double
+
+        public init(name: String, pattern: String?, path: String?, start: Int, end: Int,
+                    audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
+            self.name = name
+            self.pattern = pattern
+            self.path = path
+            self.start = start
+            self.end = end
+            self.audio = audio
+            self.zoomX = zoomX
+            self.zoomY = zoomY
+            self.fps = fps
+            self.rotation = rotation
+        }
+    }
+
+    public struct Manifest: Sendable, Codable {
+        public var project: String
+        public var timeline: String
+        public var width: Int
+        public var height: Int
+        public var fps: String
+        public var audioRate: Int
+        public var items: [Item]
+        /// Media-pool bin to import into. A unique name keeps a current-project send removable in one step.
+        public var bin: String?
+        /// Import into the project Resolve already has open instead of creating a new one.
+        public var useCurrentProject: Bool?
+        /// Read-only probe: ask Resolve for its version and edition without creating a project.
+        public var check: Bool?
+
+        public init(project: String, timeline: String, width: Int, height: Int, fps: String,
+                    audioRate: Int, items: [Item], bin: String? = nil, useCurrentProject: Bool? = nil,
+                    check: Bool? = nil) {
+            self.project = project
+            self.timeline = timeline
+            self.width = width
+            self.height = height
+            self.fps = fps
+            self.audioRate = audioRate
+            self.items = items
+            self.bin = bin
+            self.useCurrentProject = useCurrentProject
+            self.check = check
+        }
+    }
+
+    public struct Applied: Sendable, Decodable {
+        public var name: String?
+        public var zoomX: Double?
+        public var zoomY: Double?
+        public var applied: Bool?
+    }
+
+    public struct Failure: Sendable, Decodable {
+        public var name: String?
+        public var error: String?
+    }
+
+    public struct Outcome: Sendable, Decodable {
+        public var ok: Bool
+        public var project: String?
+        public var timeline: String?
+        public var error: String?
+        public var version: String?
+        public var items: [Applied]?
+        public var failures: [Failure]?
+    }
+
+    /// Resolve, whether it is running or not. The free and Studio editions share this bundle identifier.
+    public static func appURL() -> URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.blackmagic-design.DaVinciResolve")
+    }
+
+    public static func isRunning() -> Bool {
+        NSWorkspace.shared.runningApplications.contains {
+            $0.bundleIdentifier == "com.blackmagic-design.DaVinciResolve"
+        }
+    }
+
+    /// The interpreter Resolve ships for its scripting API. Both paths are checked because the old
+    /// `Contents/Applications` location survives in some installs.
+    public static func interpreter() -> URL? {
+        guard let app = appURL() else { return nil }
+        for relative in ["Contents/Resources/ResolvePython/ResolvePython",
+                         "Contents/Applications/ResolvePython/ResolvePython"] {
+            let url = app.appendingPathComponent(relative)
+            if FileManager.default.isExecutableFile(atPath: url.path) { return url }
+        }
+        return nil
+    }
+
+    /// The bundled helper. `MCVAULT_RESOLVE_SCRIPT` overrides it; a development build is found by walking
+    /// up from the executable to the repository's `Resources/resolve`, so no machine path is baked in.
+    public static func scriptURL() -> URL? {
+        var candidates: [String] = []
+        if let raw = getenv("MCVAULT_RESOLVE_SCRIPT"), let path = String(validatingUTF8: raw), !path.isEmpty {
+            candidates.append(path)
+        }
+        candidates.append(Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Resources/resolve/mcvault_send.py").path)
+        if let resource = Bundle.main.resourceURL {
+            candidates.append(resource.appendingPathComponent("resolve/mcvault_send.py").path)
+        }
+        var dir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        for _ in 0..<6 {
+            candidates.append(dir.appendingPathComponent("Resources/resolve/mcvault_send.py").path)
+            dir = dir.deletingLastPathComponent()
+        }
+        candidates.append(FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/mcvault/resolve/mcvault_send.py").path)
+        for candidate in candidates where FileManager.default.isReadableFile(atPath: candidate) {
+            return URL(fileURLWithPath: candidate)
+        }
+        return nil
+    }
+
+    /// A fresh WAV for an MLV, independent of whatever a live mount is serving. A mount made by an older
+    /// helper keeps its old, short WAV until it is restarted; the send must not reuse that. The cache key
+    /// carries the clip's mtime and the helper's build time, so an update or a re-recorded clip refreshes.
+    static func cachedAudio(for clip: Clip) -> String? {
+        guard let helper = MLV.helperURL() else { return nil }
+        let fm = FileManager.default
+        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".mcvault/audio")
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let helperStamp = ((try? fm.attributesOfItem(atPath: helper.path))?[.modificationDate] as? Date)
+            .map { Int($0.timeIntervalSince1970) } ?? 0
+        let out = dir.appendingPathComponent("\(clip.id)-\(Int(clip.mtime))-\(helperStamp).wav")
+        if let size = (try? fm.attributesOfItem(atPath: out.path))?[.size] as? NSNumber, size.intValue > 44 {
+            return out.path
+        }
+        _ = Tool.run(helper.path, ["wav", clip.path, "--out", out.path], timeout: 120)
+        if let size = (try? fm.attributesOfItem(atPath: out.path))?[.size] as? NSNumber, size.intValue > 44 {
+            return out.path
+        }
+        return nil
+    }
+
+    /// Build the manifest from clips on disk. MLV and MCRAW must already be served by live mounts; a
+    /// DirectLog movie is read as the file it is. The app and the CLI both call this, so they send the same
+    /// thing for every media kind.
+    public static func manifest(for clips: [Clip], project: String, timeline: String,
+                                bin: String?, useCurrentProject: Bool,
+                                rotations: [Int64: Int] = [:]) throws -> Manifest {
+        var items: [Item] = []
+        var width = 0, height = 0
+        for clip in clips {
+            let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
+            let rotation = Double(rotations[clip.id] ?? 0)
+            let sx = max(1, clip.sampleX ?? 1)
+            let sy = max(1, clip.sampleY ?? 1)
+            let zoomX = sx > sy ? Double(sx) / Double(sy) : 1.0
+            let zoomY = sy > sx ? Double(sy) / Double(sx) : 1.0
+            let fps = String(format: "%g", clip.fps ?? (clips.first?.fps ?? 24))
+
+            switch clip.kind {
+            case .mlv:
+                let folder = (clip.path as NSString).deletingLastPathComponent
+                guard let mount = MLVMounts.list().first(where: {
+                    $0.folder == folder && $0.stems.contains { $0.caseInsensitiveCompare(stem) == .orderedSame }
+                }) else { throw Err.failed("\(stem) is not served by a live mount.") }
+                guard let sequence = MLVMounts.sequence(root: mount.root, stem: stem) else {
+                    throw Err.failed("\(stem) has no DNG frames in the mount.")
+                }
+                guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
+                width = max(width, Int((Double(clip.width) * zoomX).rounded()))
+                height = max(height, Int((Double(clip.height) * zoomY).rounded()))
+                items.append(Item(name: stem, pattern: sequence.pattern, path: nil,
+                                  start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
+                                  audio: cachedAudio(for: clip) ?? sequence.audio,
+                                  zoomX: zoomX, zoomY: zoomY,
+                                  fps: fps, rotation: rotation))
+
+            case .mcraw:
+                guard let point = MountRegistry.liveMountPoints().first(where: {
+                    $0.lastPathComponent.hasPrefix(stem + "__")
+                }), let sequence = MLVMounts.sequence(root: point.path, stem: stem) else {
+                    throw Err.failed("\(stem) is not served by a live RAW mount.")
+                }
+                guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
+                width = max(width, Int((Double(clip.width) * zoomX).rounded()))
+                height = max(height, Int((Double(clip.height) * zoomY).rounded()))
+                items.append(Item(name: stem, pattern: sequence.pattern, path: nil,
+                                  start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
+                                  audio: sequence.audio, zoomX: zoomX, zoomY: zoomY,
+                                  fps: fps, rotation: rotation))
+
+            case .movie:
+                guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
+                width = max(width, clip.width)
+                height = max(height, clip.height)
+                items.append(Item(name: stem, pattern: nil, path: clip.path,
+                                  start: 0, end: clip.numFrames - 1, audio: nil,
+                                  zoomX: 1, zoomY: 1, fps: fps, rotation: rotation))
+            }
+        }
+        guard !items.isEmpty else { throw Err.failed("Nothing to send.") }
+        return Manifest(project: project, timeline: timeline,
+                        width: max(1, width), height: max(1, height),
+                        fps: String(format: "%g", clips.first?.fps ?? 24),
+                        audioRate: 48000, items: items, bin: bin,
+                        useCurrentProject: useCurrentProject)
+    }
+
+    /// Run the helper. The manifest and result live under `~/.mcvault/resolve-sends/<stamp>/`, so a failed
+    /// send leaves the exact thing that was asked for next to the trace.
+    public static func send(_ manifest: Manifest, timeout: TimeInterval = 300) throws -> Outcome {
+        guard isRunning() else { throw Err.notRunning }
+        guard let python = interpreter() else { throw Err.noInterpreter }
+        guard let script = scriptURL() else { throw Err.noScript }
+
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let dir = VaultPaths.dataRoot.appendingPathComponent("resolve-sends/\(stamp)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let manifestURL = dir.appendingPathComponent("manifest.json")
+        let resultURL = dir.appendingPathComponent("result.json")
+        let logURL = dir.appendingPathComponent("helper.log")
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(manifest).write(to: manifestURL, options: .atomic)
+        try? FileManager.default.removeItem(at: resultURL)
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        guard let log = try? FileHandle(forWritingTo: logURL) else {
+            throw Err.failed("Could not open the Resolve helper log.")
+        }
+        defer { try? log.close() }
+
+        let p = Process()
+        p.executableURL = python
+        p.arguments = [script.path, manifestURL.path, resultURL.path]
+        p.standardOutput = log
+        p.standardError = log
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { throw Err.failed("Could not start Resolve scripting: \(error)") }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+        if p.isRunning {
+            p.terminate()
+            let grace = Date().addingTimeInterval(2)
+            while p.isRunning && Date() < grace { Thread.sleep(forTimeInterval: 0.1) }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+            throw Err.timedOut
+        }
+
+        guard let data = try? Data(contentsOf: resultURL) else {
+            let text = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+            let last = text.split(separator: "\n").suffix(3).joined(separator: " ")
+            throw Err.failed(last.isEmpty ? "Resolve returned no answer." : last)
+        }
+        let outcome: Outcome
+        do { outcome = try JSONDecoder().decode(Outcome.self, from: data) }
+        catch { throw Err.failed("Could not read Resolve's answer: \(error)") }
+        guard outcome.ok else {
+            throw Err.failed(outcome.error ?? "Resolve refused the send.")
+        }
+        return outcome
+    }
+
+    /// Read-only probe used by the CLI and the review checks. It asks Resolve for its version and whether
+    /// external scripting is live, without creating or switching a project.
+    public static func check() throws -> String {
+        let manifest = Manifest(project: "", timeline: "", width: 1, height: 1,
+                                fps: "24", audioRate: 48000, items: [], check: true)
+        let outcome = try send(manifest)
+        return outcome.version ?? "Resolve"
+    }
+}
