@@ -1,0 +1,66 @@
+#!/usr/bin/perl
+# The fake phone's `content query`, for the stock-camera self-tests. It answers MediaStore queries from
+# $FAKE_ADB_ROOT/mediastore/<video|images>.rows, one row per line as TAB-separated key=value pairs, and
+# prints them the way Android's `content` does: `Row: N key=value, key=value, …` in projection order, with
+# NULL for a column the row does not have. The --where clause is logged, not applied: MCVault filters every
+# row itself, so the test is stricter for it.
+#
+# Env: FAKE_ADB_CONTENT_MISSING=col1,col2   columns this "phone" does not have (an old Android): a query
+#                                           naming one gets the provider's "Invalid column" error, exit 0
+#      FAKE_ADB_CONTENT_GARBAGE=1           answer with something that is not rows
+use strict;
+use warnings;
+
+my ($cmd, @args) = @ARGV;
+if (!defined $cmd || $cmd ne 'query') { print STDERR "usage: content query --uri URI ...\n"; exit 1; }
+my ($uri, $proj, $where) = ('', '', '');
+while (@args) {
+    my $a = shift @args;
+    if ($a eq '--uri') { $uri = shift @args; }
+    elsif ($a eq '--projection') { $proj = shift @args; }
+    elsif ($a eq '--where') { $where = shift @args; }
+    elsif ($a eq '--sort') { shift @args; }
+}
+if (my $log = $ENV{FAKE_ADB_LOG}) {
+    open(my $fh, '>>', $log); print $fh "content-query uri=$uri where=$where\n"; close $fh;
+}
+if ($ENV{FAKE_ADB_CONTENT_GARBAGE}) { print "Segmentation fault?\n"; exit 0; }
+
+my @cols = split /:/, $proj;
+my %missing = map { $_ => 1 } grep { length } split /,/, ($ENV{FAKE_ADB_CONTENT_MISSING} // '');
+for my $c (@cols, ($where =~ /(\w+) LIKE/ ? ($1) : ())) {
+    if ($missing{$c}) {
+        print STDERR "Error while accessing provider:media\n";
+        print STDERR "java.lang.IllegalArgumentException: Invalid column $c\n";
+        print STDERR "\tat android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:172)\n";
+        exit 0;
+    }
+}
+
+my ($kind) = $uri =~ m{content://media/external/(video|images)/media};
+if (!$kind) {
+    print STDERR "Error while accessing provider:media\njava.lang.IllegalArgumentException: Unknown URI $uri\n";
+    exit 0;
+}
+my $file = "$ENV{FAKE_ADB_ROOT}/mediastore/$kind.rows";
+my @rows;
+if (open(my $fh, '<:encoding(UTF-8)', $file)) {
+    while (my $line = <$fh>) {
+        chomp $line;
+        next if $line eq '' || $line =~ /^#/;
+        my %r;
+        for my $pair (split /\t/, $line) {
+            my ($k, $v) = split /=/, $pair, 2;
+            $r{$k} = $v;
+        }
+        push @rows, \%r;
+    }
+    close $fh;
+}
+binmode STDOUT, ':encoding(UTF-8)';
+if (!@rows) { print "No result found.\n"; exit 0; }
+my $n = 0;
+for my $r (@rows) {
+    print "Row: $n " . join(', ', map { "$_=" . (defined $r->{$_} ? $r->{$_} : 'NULL') } @cols) . "\n";
+    $n++;
+}

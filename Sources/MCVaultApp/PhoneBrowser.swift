@@ -14,11 +14,19 @@ struct PendingTransfer: Identifiable {
     let id = UUID()
     let origin: Origin
     let files: [AndroidOffload.RemoteFile]
-    let source: String
+    /// The phone's MotionCam folders. A batch may draw from several; each file is filed relative to its own.
+    let roots: [String]
     let serial: String
     let mode: AndroidOffload.Mode
     let destination: URL
-    var bytes: Int64 { files.reduce(0) { $0 + $1.size } }
+    /// Stock-camera items picked with (or instead of) the MotionCam files. Copy only: a batch holding any is
+    /// never an Offload (`PhoneGallery.batch` refuses that before one is made).
+    var stock: [StockCamera.StockItem] = []
+    var bytes: Int64 { files.reduce(0) { $0 + $1.size } + stock.reduce(0) { $0 + $1.size } }
+    /// The roots this batch's files actually come from.
+    var usedRoots: [String] { AndroidOffload.roots(of: files, in: roots) }
+    /// What the receipt calls the source: the one root, or the folder above them all.
+    var source: String { AndroidOffload.batchSource(files, roots: roots, fallback: roots.first ?? AndroidOffload.defaultSource) }
 }
 
 struct TransferSummary: Identifiable {
@@ -26,6 +34,36 @@ struct TransferSummary: Identifiable {
     let origin: PendingTransfer.Origin
     let mode: AndroidOffload.Mode
     let report: AndroidOffload.Report
+    /// Only stock-camera items: no MotionCam file, so no receipt was expected (receipts are MotionCam's
+    /// record of what left the phone, and what "new since" counts from).
+    var stockOnly = false
+}
+
+/// A request to make thumbnails for phone clips that do not have one yet. The sheet confirms the cost:
+/// an MCRAW or DirectLog file has to be pulled in full before a frame can be decoded, even though the
+/// temporary copy is removed once the JPEG exists.
+struct PhoneThumbRequest: Identifiable {
+    let id = UUID()
+    let serial: String
+    let entries: [AndroidOffload.RemoteEntry]
+    var bytes: Int64 { entries.reduce(0) { $0 + $1.size } }
+}
+
+/// The running thumbnail fetch. It is deliberately not a `TransferBatch`: nothing is filed in the
+/// library, no receipt is written, and the phone is never touched. It is one decode at a time.
+struct PhoneThumbJob: Identifiable {
+    let id = UUID()
+    let serial: String
+    let total: Int
+    let totalBytes: Int64
+    var done = 0
+    var doneBytes: Int64 = 0
+    var saved = 0
+    var failed = 0
+    var current: String?
+    var running = true
+    var stopping = false
+    var startedAt = Date()
 }
 
 /// The batch the phone screen shows: the one running, or after it ends, the last one, until the next starts.
@@ -36,6 +74,13 @@ struct TransferBatch {
     let files: [AndroidOffload.RemoteFile]
     let destination: URL
     let verified: Bool
+    /// The phone folders the batch draws from (one, or `DCIM` and `Documents` together).
+    var sourceRoots: [String] = []
+    /// When it started and ended, and its speed: sampled from the bytes that have actually landed, every
+    /// time the part file is read (twice a second), so the peek shows a rate rather than a guess.
+    let startedAt: Date
+    private(set) var endedAt: Date?
+    private(set) var meter: TransferMeter
     private let order: [String: Int]
     private(set) var results: [Int: AndroidOffload.FileResult] = [:]
     /// The file being pulled, its partial file, and how much of it has landed.
@@ -50,12 +95,72 @@ struct TransferBatch {
     private(set) var receiptURL: URL?
     private(set) var receiptError: String?
     var indexed: Int?
+    /// The stock-camera items in the batch, by phone path. They come after the MotionCam files in `files`,
+    /// are copied by `StockCamera.copy` (size-checked, never deleted) and are in no receipt.
+    let stock: [String: StockCamera.StockItem]
+    /// Cataloguing the stock copies after the batch: under way, then how many rows (new ones among them).
+    var stockIndexing = false
+    var stockIndexed: Int?
+    var stockIndexNew = 0
+    var stockIndexFailures = 0
 
     init(mode: AndroidOffload.Mode, serial: String, files: [AndroidOffload.RemoteFile], destination: URL,
-         verified: Bool) {
-        self.mode = mode; self.serial = serial; self.files = files; self.destination = destination
+         verified: Bool, sourceRoots: [String] = [], stock: [StockCamera.StockItem] = [], startedAt: Date = Date()) {
+        self.mode = mode; self.serial = serial; self.destination = destination
         self.verified = verified
-        order = Dictionary(files.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
+        self.sourceRoots = sourceRoots
+        self.startedAt = startedAt
+        // A stock item is listed once even if the caller also passed its file.
+        let stockPaths = Set(stock.map(\.remotePath))
+        let all = files.filter { !stockPaths.contains($0.path) } + stock.map(TransferBatch.remoteFile(for:))
+        self.files = all
+        self.stock = Dictionary(stock.map { ($0.remotePath, $0) }, uniquingKeysWith: { a, _ in a })
+        meter = TransferMeter(startedAt: startedAt)
+        order = Dictionary(all.enumerated().map { ($1.path, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    static func remoteFile(for item: StockCamera.StockItem) -> AndroidOffload.RemoteFile {
+        AndroidOffload.RemoteFile(path: item.remotePath, size: item.size,
+                                  mtime: item.captureDate.map { Int64($0.timeIntervalSince1970) })
+    }
+
+    var hasStock: Bool { !stock.isEmpty }
+    var stockCount: Int { stock.count }
+    var motionCamCount: Int { files.count - stock.count }
+    func isStock(_ path: String) -> Bool { stock[path] != nil }
+    /// A receipt is MotionCam's: a batch of stock items alone writes none, and none is missing.
+    var expectsReceipt: Bool { motionCamCount > 0 }
+    /// Stock items that landed (copied, or already on disk at their size).
+    var stockLanded: Int { results.values.filter { $0.outcome != .failed && stock[$0.remotePath] != nil }.count }
+
+    /// Bytes actually pulled: the files that landed by a pull, and the part of the current one written so
+    /// far. A file skipped as already on disk moved nothing, so it does not count towards the speed.
+    var transferredBytes: Int64 {
+        results.values.filter { $0.outcome == .copied }.reduce(0) { $0 + $1.size } + (current != nil ? currentBytes : 0)
+    }
+
+    /// The batch's bytes accounted for so far, the current file's partial bytes included.
+    var shownBytes: Int64 { doneBytes + (running ? currentBytes : 0) }
+
+    /// Seconds the batch has run (or ran).
+    func elapsed(at now: Date) -> TimeInterval { (endedAt ?? now).timeIntervalSince(startedAt) }
+
+    /// The whole run's speed: what was pulled over how long it took.
+    func averageRate(at now: Date) -> Double? {
+        let e = elapsed(at: now)
+        guard e >= 0.5, transferredBytes > 0 else { return nil }
+        return Double(transferredBytes) / e
+    }
+
+    /// Seconds left at the smoothed speed, for what is neither landed nor skipped yet.
+    var eta: TimeInterval? {
+        guard running else { return nil }
+        return meter.eta(remaining: max(0, totalBytes - shownBytes))
+    }
+
+    mutating func sample(at now: Date) {
+        guard running else { return }
+        meter.record(bytes: transferredBytes, at: now)
     }
 
     enum RowState: Equatable {
@@ -108,38 +213,68 @@ struct TransferBatch {
 
     mutating func finish(_ index: Int, _ result: AndroidOffload.FileResult, receipt: URL?) {
         results[index] = result
-        if current == index { current = nil; currentPart = nil }
+        // The file's bytes now count through `results`; the part counter starts again for the next one, so
+        // the landed file is not counted twice before the transfer's own tally catches up.
+        if current == index { current = nil; currentPart = nil; currentBytes = 0 }
         if let receipt { receiptURL = receipt }
     }
 
-    mutating func end(_ report: AndroidOffload.Report, receiptError: String?) {
-        running = false; current = nil; currentPart = nil
+    mutating func end(_ report: AndroidOffload.Report, receiptError: String?, at now: Date = Date()) {
+        running = false; current = nil; currentPart = nil; currentBytes = 0
+        endedAt = now
         self.report = report
         if let url = report.receiptURL { receiptURL = url }
-        self.receiptError = report.receiptURL == nil ? (receiptError ?? "unknown") : nil
+        self.receiptError = report.receiptURL == nil && expectsReceipt ? (receiptError ?? "unknown") : nil
         for (i, r) in report.results.enumerated() where results[i] == nil { results[i] = r }
     }
 
     /// The verification-only stand-in `--snapshot --batch` draws: the first `done` files landed and
     /// verified (and removed, for Offload), the next one part-way through its pull, the rest queued.
+    ///
+    /// The speed is staged too: the batch is given a start time that a pull at `rate` bytes a second would
+    /// need to have reached this point, and twelve seconds of samples around that rate (with the jitter a
+    /// polled part file really has), so the peek's speed, elapsed and ETA are the meter's own output.
     static func simulated(mode: AndroidOffload.Mode, serial: String, files: [AndroidOffload.RemoteFile],
-                          destination: URL, done: Int, receipt: URL?) -> TransferBatch {
-        var b = TransferBatch(mode: mode, serial: serial, files: files, destination: destination, verified: true)
+                          destination: URL, done: Int, receipt: URL?, sourceRoots: [String] = [],
+                          stock: [StockCamera.StockItem] = [],
+                          rate: Double = 41_600_000, now: Date = Date()) -> TransferBatch {
+        let all = files + stock.map(remoteFile(for:))
+        let landed = all.prefix(done).reduce(Int64(0)) { $0 + $1.size }
+        let partial = done < all.count ? all[done].size * 41 / 100 : 0
+        let moved = landed + partial
+        let started = now.addingTimeInterval(-max(4, Double(moved) / rate))
+        var b = TransferBatch(mode: mode, serial: serial, files: files, destination: destination, verified: true,
+                              sourceRoots: sourceRoots, stock: stock, startedAt: started)
         var organiser = DateFolderOrganiser(root: destination)
-        for (i, f) in files.prefix(done).enumerated() {
-            let day = organiser.relativePath(forFileName: f.name) ?? ""
-            let local = destination.appendingPathComponent(day).appendingPathComponent(f.name).path
-            b.results[i] = AndroidOffload.FileResult(remotePath: f.path, localPath: local, size: f.size,
-                                                     outcome: .copied, phoneDeleted: mode == .offload)
+        for (i, f) in b.files.prefix(done).enumerated() {
+            if let item = b.stock[f.path] {
+                // Where `StockCamera.copy` files it: its capture day, never a `Stock/` folder.
+                let local = StockCamera.target(for: item, in: destination, organiser: &organiser)?.path
+                b.results[i] = AndroidOffload.FileResult(remotePath: f.path, localPath: local, size: f.size,
+                                                         outcome: .copied, sourceRoot: PhoneGallery.stockSource)
+            } else {
+                let day = organiser.relativePath(forFileName: f.name) ?? ""
+                let local = destination.appendingPathComponent(day).appendingPathComponent(f.name).path
+                b.results[i] = AndroidOffload.FileResult(remotePath: f.path, localPath: local, size: f.size,
+                                                         outcome: .copied, phoneDeleted: mode == .offload,
+                                                         sourceRoot: AndroidOffload.sourceRoot(for: f.path, in: sourceRoots))
+            }
             b.doneBytes += f.size
         }
-        b.done = min(done, files.count)
-        if done < files.count {
+        b.done = min(done, all.count)
+        if done < all.count {
             b.current = done
             b.currentPart = destination.appendingPathComponent(".snapshot.mcvault-part")
-            b.currentBytes = files[done].size * 41 / 100
+            b.currentBytes = partial
+            let jitter: [Double] = [0.94, 1.07, 0.98, 1.03, 0.91, 1.05, 1.0, 0.96, 1.08, 0.99, 1.02, 0.97,
+                                    1.04, 0.95, 1.01, 1.06, 0.98, 1.0, 0.97, 1.03, 0.99, 1.02, 0.96, 1.0]
+            var bytes = moved - Int64(rate * 12)
+            for (k, j) in jitter.enumerated() {
+                bytes += Int64(rate * 0.5 * j)
+                b.meter.record(bytes: min(bytes, moved), at: now.addingTimeInterval(-12 + Double(k + 1) * 0.5))
+            }
         }
-        b.receiptURL = receipt
+        b.receiptURL = b.expectsReceipt ? receipt : nil
         return b
     }
 }
@@ -172,8 +307,7 @@ extension LibraryModel {
         guard !phoneDiscovering else { return }
         lastPhoneDiscovery = Date()
         phoneDiscovering = true
-        let roots = Dictionary(uniqueKeysWithValues: offloadDevices.map { ($0.serial, phoneRoot(for: $0.serial)) })
-        let fallbackRoot = phoneRoot(for: "")
+        let chosen = chosenPhoneRoots()
         Task { @MainActor in
             struct Found: Sendable {
                 var adbMissing = false
@@ -182,6 +316,7 @@ extension LibraryModel {
                 var storage: [String: AndroidOffload.Storage] = [:]
                 var fresh: [String: AndroidOffload.NewSince] = [:]
                 var files: [String: [AndroidOffload.RemoteFile]] = [:]
+                var roots: [String: [String]] = [:]
             }
             let found = await Task.detached(priority: .utility) { () -> Found in
                 var f = Found()
@@ -190,9 +325,12 @@ extension LibraryModel {
                 let receipts = ReceiptStore.load().map(\.receipt)
                 for d in f.devices where d.isUsable {
                     f.storage[d.serial] = try? AndroidOffload.storage(serial: d.serial)
-                    // One recursive listing per phone, for the "new since" badge.
-                    let files = (try? AndroidOffload.list(source: roots[d.serial] ?? fallbackRoot,
-                                                          serial: d.serial, timeout: 30)) ?? []
+                    // A folder the person chose wins; otherwise every MotionCam folder that holds anything.
+                    let roots = chosen[d.serial].map { [$0] } ?? AndroidOffload.discoverSources(serial: d.serial)
+                    f.roots[d.serial] = roots
+                    // One recursive listing per root, for the "new since" badge and the sidebar. A root that
+                    // cannot be read drops out on its own; the others are still counted.
+                    let files = AndroidOffload.list(roots: roots, serial: d.serial, timeout: 30).files
                     f.files[d.serial] = files
                     if let n = AndroidOffload.newSince(files, receipt: ReceiptStore.newest(for: d.serial, in: receipts)) {
                         f.fresh[d.serial] = n
@@ -207,6 +345,7 @@ extension LibraryModel {
             phoneStorage = found.storage
             phoneNew = found.fresh
             phoneClipFiles = found.files
+            for (serial, roots) in found.roots { applyPhoneRoots(roots, for: serial) }
             if offloadSerial == nil || !found.devices.contains(where: { $0.serial == offloadSerial }) {
                 offloadSerial = found.devices.first(where: \.isUsable)?.serial
             }
@@ -222,18 +361,74 @@ extension LibraryModel {
 
     // MARK: per-phone source folder
 
-    func phoneRoot(for serial: String) -> String {
-        let saved = UserDefaults.standard.dictionary(forKey: "phoneSources") as? [String: String]
-        return saved?[serial] ?? offloadSource
+    /// The folder the browser shows when it shows every MotionCam folder of the phone at once. Not a phone
+    /// path: nothing on a phone can be called this, so it can never be mistaken for one.
+    static let phoneCombined = "mcvault:motioncam"
+
+    /// Folders the person chose by hand, per serial. These win over discovery.
+    ///
+    /// Until a phone could have more than one folder, discovery *saved* what it found under `phoneSources`,
+    /// in the same place a hand-typed folder went — so a phone whose `DCIM/MotionCam` was found first was
+    /// pinned to it for good, and `Documents/MotionCam` never appeared. A saved value that is one of the
+    /// candidates is therefore read as discovery's, not the person's; anything else in it was typed and
+    /// still wins. New choices are written to `phoneChosenSources` only.
+    func chosenPhoneRoots() -> [String: String] {
+        let defaults = UserDefaults.standard
+        var chosen = defaults.dictionary(forKey: "phoneChosenSources") as? [String: String] ?? [:]
+        let candidates = Set(AndroidOffload.candidateSources)
+        for (serial, path) in defaults.dictionary(forKey: "phoneSources") as? [String: String] ?? [:]
+        where chosen[serial] == nil && !candidates.contains(path) {
+            chosen[serial] = path
+        }
+        return chosen
     }
 
+    /// Every folder the phone page reads for this phone, in priority order.
+    func phoneRootList(for serial: String) -> [String] {
+        if let chosen = chosenPhoneRoots()[serial] { return [chosen] }
+        if let found = phoneRoots[serial], !found.isEmpty { return found }
+        return [offloadSource]
+    }
+
+    /// The first of them, where one folder is all a control has room for.
+    func phoneRoot(for serial: String) -> String { phoneRootList(for: serial)[0] }
+
+    /// "Source Folder…": browse exactly this folder on this phone, from now on.
     func setPhoneRoot(_ path: String, for serial: String) {
         let trimmed = path.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return }
-        var saved = UserDefaults.standard.dictionary(forKey: "phoneSources") as? [String: String] ?? [:]
+        guard !trimmed.isEmpty, !AppSnapshot.active else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: "phoneChosenSources") as? [String: String] ?? [:]
         saved[serial] = trimmed
-        UserDefaults.standard.set(saved, forKey: "phoneSources")
+        UserDefaults.standard.set(saved, forKey: "phoneChosenSources")
+        phoneRoots[serial] = [trimmed]
         if selectedPhone == serial { openPhoneFolder(trimmed) }
+    }
+
+    /// Forget a chosen folder and go back to every MotionCam folder discovery finds.
+    func useAllPhoneRoots(for serial: String) {
+        guard !AppSnapshot.active else { return }
+        for key in ["phoneChosenSources", "phoneSources"] {
+            var saved = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
+            saved[serial] = nil
+            UserDefaults.standard.set(saved, forKey: key)
+        }
+        phoneRoots[serial] = nil
+        if selectedPhone == serial { resolvePhoneRoots(for: serial) }
+    }
+
+    var phoneHasChosenRoot: Bool { selectedPhone.map { chosenPhoneRoots()[$0] != nil } ?? false }
+
+    /// What discovery found. The page follows only when it was showing a home that no longer matches —
+    /// the combined view with one folder left, or the one folder with a second one now present — so a
+    /// person who has opened a subfolder is never moved out of it by a refresh.
+    func applyPhoneRoots(_ roots: [String], for serial: String) {
+        let before = phoneRootList(for: serial)
+        phoneRoots[serial] = roots
+        guard selectedPhone == serial else { return }
+        let after = phoneRootList(for: serial)
+        guard before != after else { return }
+        let wasHome = phoneFolder == Self.phoneCombined || (before.count == 1 && phoneFolder == before[0])
+        if wasHome { openPhoneHome() }
     }
 
     // MARK: browsing
@@ -242,42 +437,48 @@ extension LibraryModel {
         let changed = selectedPhone != serial
         // A preview belongs to the phone page it was opened from: a different phone must not inherit
         // a strip playing a clip from the last one.
-        if changed { closePhonePreview() }
+        if changed {
+            closePhonePreview()
+            // A stock listing on its way belongs to the phone it was asked of.
+            phoneStockToken += 1
+            phoneStockLoading = false
+            phoneStockError = nil
+            phoneStockShown = true
+        }
         selectedPhone = serial
+        if changed, isPhoneStockEnabled(serial) { refreshPhoneStock(for: serial) }
         if changed || phoneEntries.isEmpty {
             phoneEntries = []
-            // A root the person has chosen is respected. Otherwise ask the phone where it keeps its
-            // recordings: a folder that no longer exists (or never did on this Android version) used to
-            // leave the browser empty with no explanation.
-            if savedPhoneRoot(for: serial) != nil {
-                openPhoneFolder(phoneRoot(for: serial))
+            // A root the person has chosen is respected; so are the folders discovery has already found.
+            // Otherwise ask the phone where it keeps its recordings: a folder that no longer exists (or never
+            // did on this Android version) used to leave the browser empty with no explanation.
+            if chosenPhoneRoots()[serial] != nil || !(phoneRoots[serial] ?? []).isEmpty {
+                openPhoneHome()
             } else {
-                resolvePhoneRoot(for: serial)
+                resolvePhoneRoots(for: serial)
             }
         }
     }
 
-    /// One adb round trip, off the main thread, to find MotionCam's folder on this phone.
-    func resolvePhoneRoot(for serial: String) {
+    /// Off the main thread: every MotionCam folder this phone has that holds anything.
+    func resolvePhoneRoots(for serial: String) {
         phoneLoading = true
         phoneFolder = phoneRoot(for: serial)
         Task { @MainActor in
             let found = await Task.detached(priority: .userInitiated) {
-                AndroidOffload.discoverSource(serial: serial)
+                AndroidOffload.discoverSources(serial: serial)
             }.value
             guard selectedPhone == serial else { return }
-            if let found {
-                setPhoneRoot(found, for: serial)
-                offloadSource = found
-            } else {
-                openPhoneFolder(phoneRoot(for: serial))
-            }
+            phoneRoots[serial] = found
+            openPhoneHome()
         }
     }
 
-    private func savedPhoneRoot(for serial: String) -> String? {
-        let saved = UserDefaults.standard.dictionary(forKey: "phoneSources") as? [String: String]
-        return saved?[serial]
+    /// The page a phone opens on: every MotionCam folder together when it has more than one, else the one.
+    func openPhoneHome() {
+        guard let serial = selectedPhone else { return }
+        let roots = phoneRootList(for: serial)
+        openPhoneFolder(roots.count > 1 ? Self.phoneCombined : roots[0])
     }
 
     /// Leaving the phone page stops the preview. The strip used to vanish while its decoder kept
@@ -285,6 +486,8 @@ extension LibraryModel {
     /// playing a file nobody had asked for again.
     func leavePhone() {
         closePhonePreview()
+        phoneStockToken += 1
+        phoneStockLoading = false
         phoneFocus = nil
         selectedPhone = nil
     }
@@ -358,7 +561,9 @@ extension LibraryModel {
     }
 
     private func openPreviewCopy(_ url: URL, entry: AndroidOffload.RemoteEntry?) {
-        guard let indexed = try? Scanner.indexOne(url: url) else {
+        let indexed: Catalog.IndexResult? = entry.flatMap { try? Self.previewIndex(url, entry: $0) }
+            ?? (try? Scanner.indexOne(url: url))
+        guard let indexed else {
             phonePreviewPending = nil
             phonePreviewRemote = nil
             notice = "The preview copy of \(url.lastPathComponent) could not be read."
@@ -368,14 +573,14 @@ extension LibraryModel {
         phonePreviewRotation = indexed.rotation
         phonePreviewRemote = entry?.path
         phonePreviewPending = nil
-        notice = "Previewing a temporary copy — the phone still has the original."
+        notice = indexed.clip.kind == .still ? "Showing a temporary copy of the photo — the phone still has the original."
+                                             : "Previewing a temporary copy — the phone still has the original."
         // The copy is on disk now, so the tile can have a picture. One decode, off the main thread.
         if let entry {
-            let serial = selectedPhone, mid = (indexed.clip.durationS ?? 1) / 2
+            let serial = selectedPhone
             Task { @MainActor in
                 let made = await Task.detached(priority: .utility) {
-                    AndroidOffload.renderThumb(from: url, remote: entry.path, size: entry.size,
-                                               serial: serial, at: mid)
+                    self.renderPhoneThumb(from: url, entry: entry, indexed: indexed, serial: serial)
                 }.value
                 if made != nil { phoneThumbVersion += 1 }
             }
@@ -408,31 +613,42 @@ extension LibraryModel {
         reloadPhoneFolder()
     }
 
-    var phoneCurrentRoot: String { selectedPhone.map(phoneRoot(for:)) ?? offloadSource }
+    /// The selected phone's MotionCam folders.
+    var phoneCurrentRoots: [String] { selectedPhone.map(phoneRootList(for:)) ?? [offloadSource] }
 
+    /// The folder that holds the one being shown, or the first when the view is the combined one.
+    var phoneCurrentRoot: String {
+        AndroidOffload.sourceRoot(for: phoneFolder, in: phoneCurrentRoots) ?? phoneCurrentRoots[0]
+    }
+
+    /// The combined view: every MotionCam folder of the phone, listed together.
+    var phoneShowingCombined: Bool { phoneFolder == Self.phoneCombined }
+
+    /// More than one folder, so rows say which one they are in.
+    var phoneHasManyRoots: Bool { phoneCurrentRoots.count > 1 }
+
+    /// Up: a subfolder to its parent, a root to the combined view when there is one.
     var phoneCanGoUp: Bool {
-        let root = phoneCurrentRoot.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let here = phoneFolder.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        return here.count > root.count && here.hasPrefix(root)
+        guard !phoneShowingCombined else { return false }
+        guard let root = AndroidOffload.sourceRoot(for: phoneFolder, in: phoneCurrentRoots) else { return false }
+        return phoneFolder != root || phoneHasManyRoots
     }
 
     func phoneUp() {
         guard phoneCanGoUp else { return }
+        if phoneCurrentRoots.contains(phoneFolder) { openPhoneFolder(Self.phoneCombined); return }
         openPhoneFolder((phoneFolder as NSString).deletingLastPathComponent)
     }
 
-    /// Breadcrumb from the source folder down to the current one.
-    var phoneBreadcrumb: [(name: String, path: String)] {
-        let root = phoneCurrentRoot.hasSuffix("/") && phoneCurrentRoot.count > 1
-            ? String(phoneCurrentRoot.dropLast()) : phoneCurrentRoot
-        var crumbs = [(name: (root as NSString).lastPathComponent, path: root)]
-        guard phoneFolder.hasPrefix(root + "/") else { return crumbs }
-        var path = root
-        for part in phoneFolder.dropFirst(root.count + 1).split(separator: "/") {
-            path += "/" + part
-            crumbs.append((String(part), path))
-        }
-        return crumbs
+    /// The `DCIM` / `DOCUMENTS` tag for a phone path, when the phone has more than one MotionCam folder.
+    func phoneSourceLabel(for path: String) -> String? {
+        guard phoneHasManyRoots, let root = AndroidOffload.sourceRoot(for: path, in: phoneCurrentRoots) else { return nil }
+        return AndroidOffload.sourceLabel(root)
+    }
+
+    /// What the current folder is called in a sentence ("Reading …").
+    var phoneFolderTitle: String {
+        phoneShowingCombined ? phoneCurrentRoots.map(AndroidOffload.sourceName).joined(separator: " + ") : phoneFolder
     }
 
     func reloadPhoneFolder() {
@@ -440,50 +656,65 @@ extension LibraryModel {
         phoneListingToken += 1
         let token = phoneListingToken
         let folder = phoneFolder
+        // The combined view reads the top of every root; one root failing leaves the others on screen.
+        let dirs = folder == Self.phoneCombined ? phoneRootList(for: serial) : [folder]
         phoneLoading = true
         phoneError = nil
         Task { @MainActor in
-            let result: Result<[AndroidOffload.RemoteEntry], Error> = await Task.detached(priority: .userInitiated) {
-                Result { try AndroidOffload.listFolder(folder, serial: serial) }
+            let listing = await Task.detached(priority: .userInitiated) {
+                AndroidOffload.listFolders(dirs, serial: serial)
             }.value
             guard token == phoneListingToken else { return }   // the user has moved on
             phoneLoading = false
-            switch result {
-            case .success(let entries):
-                phoneEntries = entries
-                phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
-                fillPhoneThumbs()
-            case .failure(let error):
+            if listing.failures.count == dirs.count, let first = dirs.first, let error = listing.failures[first] {
                 phoneEntries = []
-                phoneError = "\(error)"
+                phoneListingWarning = nil
+                phoneError = dirs.count == 1 ? error
+                    : dirs.map { "\(AndroidOffload.sourceLabel($0)): \(listing.failures[$0] ?? "")" }.joined(separator: "\n")
+                return
             }
+            phoneEntries = listing.entries
+            phoneListingWarning = listing.failures.isEmpty ? nil
+                : listing.failures.keys.sorted().map { "\(AndroidOffload.sourceName($0)) could not be read" }
+                    .joined(separator: " · ")
+            phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
+            fillPhoneThumbs()
         }
+        ensurePhoneStock()
     }
 
     /// Folders first (by name), then clips in the app's current sort order, filtered by the toolbar's
-    /// filter field.
+    /// filter field. MotionCam's recordings, and the stock source's items while its chip is lit at a
+    /// MotionCam home (`phoneStockIncluded`), sorted together.
     var phoneVisible: [AndroidOffload.RemoteEntry] {
-        let q = search.lowercased()
-        let rows = phoneEntries.filter { ($0.isDirectory || $0.isClip) && (q.isEmpty || $0.name.lowercased().contains(q)) }
-        let dirs = rows.filter(\.isDirectory)
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        var clips = rows.filter(\.isClip)
-        switch sortKey {
-        case .shot: clips.sort { ($0.mtime, $0.name) < ($1.mtime, $1.name) }
-        case .size: clips.sort { ($0.size, $0.name) < ($1.size, $1.name) }
-        default:    clips.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let sort: PhoneGallery.Sort = switch sortKey {
+        case .shot: .shot
+        case .size: .size
+        default: .name
         }
-        return dirs + (sortAscending ? clips : clips.reversed())
+        return PhoneGallery.arrange(phoneEntries, stock: phoneStockItemsHere, includeStock: phoneStockIncluded,
+                                    query: search, sort: sort, ascending: sortAscending)
     }
 
+    /// Everything selectable in view: MotionCam recordings and, when included, stock items.
     var phoneVisibleClips: [AndroidOffload.RemoteEntry] { phoneVisible.filter(\.isClip) }
 
+    /// The MotionCam recordings in view, for the counts that were always MotionCam's.
+    var phoneVisibleRecordings: [AndroidOffload.RemoteEntry] { phoneVisibleClips.filter(\.isRecording) }
+
+    /// Every entry the page knows for this phone: the folder listing and the stock source's items.
+    var phoneAllEntries: [AndroidOffload.RemoteEntry] {
+        phoneEntries + phoneStockItemsHere.map(AndroidOffload.RemoteEntry.init(stock:))
+    }
+
     /// Stable ids for SelectionState, which works in Int64. Kept for the session so a refresh does not
-    /// lose the selection.
+    /// lose the selection. Keyed on the phone as well as the path: two phones share every folder name, and
+    /// the full path already keeps `DCIM/…` and `Documents/…` apart.
     func phoneId(_ path: String) -> Int64 {
-        if let id = phoneIds[path] { return id }
+        let key = (selectedPhone ?? "") + "\n" + path
+        if let id = phoneIds[key] { return id }
         let id = Int64(phoneIds.count + 1)
-        phoneIds[path] = id
+        phoneIds[key] = id
         return id
     }
 
@@ -503,11 +734,13 @@ extension LibraryModel {
     var phoneFocusEntry: AndroidOffload.RemoteEntry? {
         guard let phoneFocus else { return nil }
         return phoneEntries.first { !$0.isDirectory && $0.path == phoneFocus }
+            ?? phoneStockItemsHere.first { $0.remotePath == phoneFocus }.map(AndroidOffload.RemoteEntry.init(stock:))
     }
 
-    /// The transform the phone preview bakes into its frames, or nil to show them as recorded.
+    /// The transform the phone preview bakes into its frames, or nil to show them as recorded. A stock movie
+    /// is shown as recorded: it is the phone camera's Rec.709 video, never DirectLog, whatever its name says.
     var phonePreviewLook: DirectLogCST.Profile? {
-        guard !showLog, let clip = phonePreviewClip else { return nil }
+        guard !showLog, let clip = phonePreviewClip, !clip.isStock else { return nil }
         return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
                                     colorSpace: clip.colorSpace, transfer: clip.transfer)
     }
@@ -520,6 +753,8 @@ extension LibraryModel {
             DirectLog.recognise(filename: (path as NSString).lastPathComponent)?.transfer ?? fallback
         }
         var transfer: String?
+        // A stock item carries no log to develop: it is shown as the phone recorded it.
+        if phoneFocusEntry?.isStock == true || phonePreviewClip?.isStock == true { return "As recorded" }
         if let entry = phoneFocusEntry {
             transfer = named(entry.path, nil)
         } else if let clip = phonePreviewClip {
@@ -528,7 +763,16 @@ extension LibraryModel {
             transfer = named(clip.path, clip.transfer)
         }
         let name = transfer ?? "Apple Log"
-        return showLog ? name : "\(name) → Rec.709"
+        if showLog { return name }
+        // A user look plays on MCRAW only; a DirectLog or phone clip in front keeps its CST.
+        if case .user = activeLook.source, colourFrontIsRaw, let look = selectedUserLook { return look.shortName }
+        return "\(name) → Rec.709"
+    }
+
+    /// True when the clip the colour chip describes plays through the MCRAW chain (or nothing is in front).
+    var colourFrontIsRaw: Bool {
+        if phoneFocusEntry != nil || phonePreviewClip != nil { return false }
+        return (selectedClip?.kind ?? .mcraw) == .mcraw
     }
 
     /// The tile's own picture once the clip has been previewed: the frame ffmpeg took of the copy in the
@@ -547,7 +791,7 @@ extension LibraryModel {
     /// decode of a file that is already here. Sequential: each one is an ffmpeg run.
     func fillPhoneThumbs() {
         guard let serial = selectedPhone, !phoneThumbsRunning else { return }
-        let pending = phoneEntries.filter { entry in
+        let pending = phoneAllEntries.filter { entry in
             guard !entry.isDirectory else { return false }
             return AndroidOffload.cachedThumb(remote: entry.path, size: entry.size, serial: serial) == nil
                 && AndroidOffload.cachedPreview(remote: entry.path, size: entry.size, serial: serial) != nil
@@ -560,10 +804,8 @@ extension LibraryModel {
                 guard let copy = AndroidOffload.cachedPreview(remote: entry.path, size: entry.size,
                                                               serial: serial) else { continue }
                 let made = await Task.detached(priority: .utility) { () -> URL? in
-                    guard let indexed = try? Scanner.indexOne(url: copy) else { return nil }
-                    let mid = (indexed.clip.durationS ?? 1) / 2
-                    return AndroidOffload.renderThumb(from: copy, remote: entry.path, size: entry.size,
-                                                      serial: serial, at: mid)
+                    guard let indexed = try? LibraryModel.previewIndex(copy, entry: entry) else { return nil }
+                    return self.renderPhoneThumb(from: copy, entry: entry, indexed: indexed, serial: serial)
                 }.value
                 if made != nil { phoneThumbVersion += 1 }
             }
@@ -571,8 +813,128 @@ extension LibraryModel {
         }
     }
 
+    /// The selected clips in the phone view.
     var phoneSelectedEntries: [AndroidOffload.RemoteEntry] {
         phoneVisibleClips.filter { phoneSelection.contains(phoneId($0.path)) }
+    }
+
+    /// The clips a Fetch Thumbnails action would cover: the selection when there is one, else the
+    /// visible clips. Only clips without a cached tile are included.
+    var phoneThumbnailCandidates: [AndroidOffload.RemoteEntry] {
+        guard let serial = selectedPhone else { return [] }
+        let chosen = phoneSelectedEntries
+        let base = chosen.isEmpty ? phoneVisibleClips : chosen
+        return base.filter { entry in
+            AndroidOffload.cachedThumb(remote: entry.path, size: entry.size, serial: serial) == nil
+        }
+    }
+
+    /// Open the confirmation for a thumbnail fetch. Nothing is pulled until the sheet is accepted.
+    func requestPhoneThumbnails() {
+        guard let serial = selectedPhone, phoneThumbJob?.running != true,
+              !offloadRunning, !phoneLoading else { return }
+        let entries = phoneThumbnailCandidates
+        guard !entries.isEmpty else {
+            notice = "Every clip in this view already has a thumbnail."
+            return
+        }
+        phoneThumbRequest = PhoneThumbRequest(serial: serial, entries: entries)
+    }
+
+    /// Pull, decode and cache one thumbnail at a time. MCRAW needs the raw decoder; DirectLog can use the
+    /// movie path. A temporary copy is removed after its JPEG exists unless it is the clip being previewed.
+    func startPhoneThumbnails(_ request: PhoneThumbRequest) {
+        guard phoneThumbJob?.running != true, !offloadRunning else { return }
+        let stop = StopFlag()
+        phoneThumbStop = stop
+        phoneThumbRequest = nil
+        var job = PhoneThumbJob(serial: request.serial, total: request.entries.count,
+                                totalBytes: request.bytes)
+        phoneThumbJob = job
+
+        Task { @MainActor in
+            for entry in request.entries {
+                if stop.isSet { break }
+                job.current = entry.name
+                job.stopping = stop.isSet
+                phoneThumbJob = job
+                let hadCopy = AndroidOffload.cachedPreview(remote: entry.path, size: entry.size,
+                                                           serial: request.serial) != nil
+                struct Outcome { var made = false; var copy: URL?; var error: String? }
+                let outcome = await Task.detached(priority: .utility) { () -> Outcome in
+                    var result = Outcome()
+                    do {
+                        let copy = try AndroidOffload.cachedPreview(remote: entry.path, size: entry.size,
+                                                                     serial: request.serial)
+                            ?? AndroidOffload.fetchForPreview(entry.path, size: entry.size, serial: request.serial)
+                        result.copy = hadCopy ? nil : copy
+                        guard let indexed = try? LibraryModel.previewIndex(copy, entry: entry) else {
+                            result.error = "the copy could not be read"
+                            return result
+                        }
+                        result.made = self.renderPhoneThumb(from: copy, entry: entry, indexed: indexed,
+                                                            serial: request.serial) != nil
+                        if !result.made { result.error = "the thumbnail could not be rendered" }
+                    } catch {
+                        result.error = "\(error)"
+                    }
+                    return result
+                }.value
+
+                // The copy was only pulled to make one frame. Keep it if it is the preview on screen, or
+                // if it was already in the cache before this job (the person may want it).
+                if let copy = outcome.copy, phonePreviewRemote != entry.path {
+                    try? FileManager.default.removeItem(at: copy)
+                }
+                job.done += 1
+                job.doneBytes += entry.size
+                if outcome.made { job.saved += 1; phoneThumbVersion += 1 } else { job.failed += 1 }
+                if let error = outcome.error { notice = "Thumbnail \(entry.name): \(error)" }
+                phoneThumbJob = job
+            }
+            job.running = false
+            job.stopping = false
+            job.current = nil
+            phoneThumbJob = job
+            phoneThumbStop = nil
+            if job.failed == 0 {
+                notice = "Fetched \(job.saved) thumbnail\(job.saved == 1 ? "" : "s")."
+            } else {
+                notice = "Fetched \(job.saved) thumbnail\(job.saved == 1 ? "" : "s") · \(job.failed) failed."
+            }
+            fillPhoneThumbs()
+        }
+    }
+
+    func stopPhoneThumbnails() {
+        phoneThumbStop?.set(true)
+        phoneThumbJob?.stopping = true
+    }
+
+    /// A phone thumbnail for a copy that is already on this Mac. A DirectLog movie can be read by ffmpeg,
+    /// but an MCRAW container cannot: it needs the raw decoder, or every MCRAW tile stays on the film
+    /// placeholder and the Preview card never gets a poster. `PosterGenerator` is the same renderer the
+    /// library uses, so the tile matches a library poster rather than inventing a second look.
+    nonisolated private func renderPhoneThumb(from copy: URL, entry: AndroidOffload.RemoteEntry,
+                                  indexed: Catalog.IndexResult, serial: String?) -> URL? {
+        let clip = indexed.clip
+        let out = AndroidOffload.thumbURL(remote: entry.path, size: entry.size, serial: serial)
+        // A photo is read by ImageIO, upright; a stock movie by ffmpeg like DirectLog, below.
+        if clip.kind == .still {
+            return PhoneGallery.renderStillThumb(from: copy, remote: entry.path, size: entry.size, serial: serial)
+        }
+        if clip.kind == .mcraw {
+            let request = PosterGenerator.Request(clipId: 0, path: copy.path,
+                                                  width: clip.width, height: clip.height,
+                                                  fps: clip.fps ?? 24, rotation: indexed.rotation,
+                                                  frameCount: clip.numFrames, kind: .mcraw)
+            if case .written(let url) = PosterGenerator.render(request, to: out, maxWidth: 480) {
+                return url
+            }
+            return nil
+        }
+        return AndroidOffload.renderThumb(from: copy, remote: entry.path, size: entry.size,
+                                          serial: serial, at: (clip.durationS ?? 1) / 2)
     }
 
     /// A local clip with the same file name and size: the same recording, already decoded once, so its
@@ -582,7 +944,8 @@ extension LibraryModel {
     }
 
     func phoneSidecar(for entry: AndroidOffload.RemoteEntry) -> AndroidOffload.RemoteEntry? {
-        AndroidOffload.sidecars(for: entry, in: phoneEntries).first
+        guard !entry.isStock else { return nil }
+        return AndroidOffload.sidecars(for: entry, in: phoneEntries).first
     }
 
     func phoneSidecarImage(_ sidecar: AndroidOffload.RemoteEntry) async -> NSImage? {
@@ -602,88 +965,173 @@ extension LibraryModel {
 
     /// Validate and stage a batch. Copy starts at once; Offload waits for the confirmation sheet.
     /// A batch that will not fit on the destination is refused here, with the shortfall.
-    func requestTransfer(files: [AndroidOffload.RemoteFile], source: String, serial: String,
-                         mode: AndroidOffload.Mode, origin: PendingTransfer.Origin) {
-        guard !offloadRunning, !files.isEmpty else { return }
+    func requestTransfer(files: [AndroidOffload.RemoteFile], roots: [String], serial: String,
+                         mode: AndroidOffload.Mode, origin: PendingTransfer.Origin,
+                         stock: [StockCamera.StockItem] = []) {
+        guard !offloadRunning, !files.isEmpty || !stock.isEmpty else { return }
+        // The stock source has no delete path: an Offload carrying any of it never becomes a batch.
+        if mode == .offload, !stock.isEmpty {
+            offloadStatus = "Refusing to start: \(PhoneGallery.BatchError.stockIsCopyOnly(stock.count))"
+            return
+        }
         let destination = URL(fileURLWithPath: NSString(string: offloadDestination).expandingTildeInPath)
-        do {
-            try AndroidOffload.checkSpace(files, source: source, destination: destination, mode: mode)
-        } catch {
+        let pending = PendingTransfer(origin: origin, files: files, roots: roots, serial: serial,
+                                      mode: mode, destination: destination, stock: stock)
+        do { try checkSpace(pending) } catch {
             offloadStatus = "Refusing to start: \(error)"
             return
         }
-        let pending = PendingTransfer(origin: origin, files: files, source: source, serial: serial,
-                                      mode: mode, destination: destination)
         if mode == .offload { pendingTransfer = pending } else { startTransfer(pending) }
     }
 
+    /// The phone page's Copy / Offload button: the selection split by source. A selection with any stock item
+    /// in it is Copy only — refused as an Offload here, before anything is staged.
+    func requestPhoneBatch(_ entries: [AndroidOffload.RemoteEntry], mode: AndroidOffload.Mode) {
+        guard let serial = selectedPhone else { return }
+        do {
+            let batch = try PhoneGallery.batch(entries, mode: mode)
+            guard !batch.isEmpty else { return }
+            // Every root of the phone, not just the one in view: a selection may span DCIM and Documents, and
+            // each file is filed relative to its own folder.
+            requestTransfer(files: batch.motionCam, roots: phoneRootList(for: serial), serial: serial,
+                            mode: mode, origin: .browser, stock: batch.stock)
+        } catch {
+            offloadStatus = "Refusing to start: \(error)"
+        }
+    }
+
+    private func checkSpace(_ p: PendingTransfer) throws {
+        try PhoneGallery.checkSpace(PhoneGallery.Batch(motionCam: p.files, stock: p.stock), source: p.source,
+                                    sourceRoots: p.roots, destination: p.destination, mode: p.mode)
+    }
+
+    /// One batch on the phone page, whatever its sources: the MotionCam files through `AndroidOffload.transfer`
+    /// (Copy or Offload, with its receipt), then the stock items through `StockCamera.copy` (Copy only, into the
+    /// same destination's day folders). The same `TransferBatch` draws both — one progress bar, one Stop, one
+    /// row state per file — and what landed is indexed afterwards: MotionCam by the scan the Options switch asks
+    /// for, stock always, from this batch's own results.
     func startTransfer(_ p: PendingTransfer) {
         guard !offloadRunning else { return }
+        guard p.mode == .copy || p.stock.isEmpty else {
+            offloadStatus = "Refusing to start: \(PhoneGallery.BatchError.stockIsCopyOnly(p.stock.count))"
+            return
+        }
         // Again, in case the disk filled while the confirmation sheet was up.
-        do { try AndroidOffload.checkSpace(p.files, source: p.source, destination: p.destination, mode: p.mode) }
-        catch { offloadStatus = "Refusing to start: \(error)"; return }
+        do { try checkSpace(p) } catch { offloadStatus = "Refusing to start: \(error)"; return }
 
         // Offload always verifies md5; there is deliberately no way to switch that off here.
         let verify = p.mode == .offload ? true : copyVerifyHash
         let model = offloadDevices.first { $0.serial == p.serial }?.model
+        let used = p.usedRoots
         let writer = ReceiptWriter(OffloadReceipt(serial: p.serial, model: model, source: p.source,
+                                                  sources: used.count > 1 ? used : nil,
                                                   destination: p.destination.path, mode: p.mode,
                                                   hashVerified: verify))
         let stop = StopFlag()
         transferStop = stop
-        transferBatch = TransferBatch(mode: p.mode, serial: p.serial, files: p.files, destination: p.destination,
-                                      verified: verify)
+        let batch = TransferBatch(mode: p.mode, serial: p.serial, files: p.files, destination: p.destination,
+                                  verified: verify, sourceRoots: used, stock: p.stock)
+        let started = batch.startedAt
+        transferBatch = batch
         offloadRunning = true
         offloadProgress = 0
         offloadStatus = p.mode == .offload ? "Offloading…" : "Copying…"
         let indexAfter = offloadIndexAfter
         let dbURL = catalog?.url
+        let total = batch.files.count
+        let first = p.files.count      // where the stock items start in the batch
 
         pollPartFile()
         Task { @MainActor in
-            let report = await Task.detached(priority: .userInitiated) {
-                AndroidOffload.transfer(p.files, source: p.source, to: p.destination, serial: p.serial,
-                                        mode: p.mode, verifyHash: verify, receipt: writer,
-                                        progress: { done, total, bytes in
-                    let fraction = Double(done) / Double(max(1, total))
-                    let text = "\(done)/\(total) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
-                    Task { @MainActor in
-                        self.offloadProgress = fraction; self.offloadStatus = text
-                        self.transferBatch?.done = done; self.transferBatch?.doneBytes = bytes
-                    }
-                }, shouldStop: { stop.isSet },
-                fileStarted: { index, part in
-                    Task { @MainActor in self.transferBatch?.begin(index, part: part) }
-                }, fileFinished: { index, result in
-                    let url = writer.url
-                    Task { @MainActor in self.transferBatch?.finish(index, result, receipt: url) }
-                })
-            }.value
+            var report = AndroidOffload.Report()
+            if !p.files.isEmpty {
+                report = await Task.detached(priority: .userInitiated) {
+                    AndroidOffload.transfer(p.files, source: p.source, sourceRoots: p.roots,
+                                            to: p.destination, serial: p.serial,
+                                            mode: p.mode, verifyHash: verify, receipt: writer,
+                                            progress: { done, _, bytes in
+                        Task { @MainActor in self.batchTick(done, of: total, bytes: bytes) }
+                    }, shouldStop: { stop.isSet },
+                    fileStarted: { index, part in
+                        Task { @MainActor in self.transferBatch?.begin(index, part: part) }
+                    }, fileFinished: { index, result in
+                        let url = writer.url
+                        Task { @MainActor in self.transferBatch?.finish(index, result, receipt: url) }
+                    })
+                }.value
+            }
+
+            var stockReport: StockCamera.CopyReport?
+            if !p.stock.isEmpty {
+                if stop.isSet {
+                    report.stopped = true   // the stock items were not reached
+                } else {
+                    // What the MotionCam part accounted for, so the bar carries on from where it stopped.
+                    let base = report.results.filter { $0.outcome != .failed }.reduce(Int64(0)) { $0 + $1.size }
+                    let items = p.stock
+                    let byPath = Dictionary(items.map { ($0.remotePath, $0) }, uniquingKeysWith: { a, _ in a })
+                    let copied = await Task.detached(priority: .userInitiated) {
+                        StockCamera.copy(items, to: p.destination, serial: p.serial,
+                                         progress: { done, _, bytes in
+                            Task { @MainActor in self.batchTick(first + done, of: total, bytes: base + bytes) }
+                        }, shouldStop: { stop.isSet },
+                        fileStarted: { index, part in
+                            Task { @MainActor in self.transferBatch?.begin(first + index, part: part) }
+                        }, fileFinished: { index, result in
+                            let file = PhoneGallery.fileResult(result, item: byPath[result.remotePath])
+                            Task { @MainActor in self.transferBatch?.finish(first + index, file, receipt: nil) }
+                        })
+                    }.value
+                    stockReport = copied
+                    report.results += copied.results.map { PhoneGallery.fileResult($0, item: byPath[$0.remotePath]) }
+                    report.copied += copied.copied
+                    report.skipped += copied.skipped
+                    report.failed += copied.failed
+                    report.bytes += copied.bytes
+                    report.stopped = report.stopped || copied.stopped
+                }
+            }
+
             offloadRunning = false
             offloadProgress = 1
             transferBatch?.end(report, receiptError: writer.lastError.map { "\($0)" })
             var status = "Copied \(report.copied), skipped \(report.skipped), failed \(report.failed) · \(bytes(report.bytes))"
             if p.mode == .offload { status += " · deleted \(report.deleted) from phone" }
             if report.stopped { status += " · stopped" }
-            if report.receiptURL == nil { status += " · RECEIPT NOT WRITTEN: \(writer.lastError.map { "\($0)" } ?? "unknown")" }
+            if !p.files.isEmpty, report.receiptURL == nil {
+                status += " · RECEIPT NOT WRITTEN: \(writer.lastError.map { "\($0)" } ?? "unknown")"
+            }
             offloadStatus = status
-            transferSummary = TransferSummary(origin: p.origin, mode: p.mode, report: report)
+            transferSummary = TransferSummary(origin: p.origin, mode: p.mode, report: report, stockOnly: p.files.isEmpty)
             refreshReceipts()
             if p.origin == .sheet { offloadFiles = [] }
             if selectedPhone == p.serial { reloadPhoneFolder() }
-            discoverPhones(force: true)
+            if !p.files.isEmpty { discoverPhones(force: true) }
 
-            if indexAfter, report.copied + report.skipped > 0, let dbURL {
+            // Stock first: its marker is written, so the scan below leaves those files to it.
+            if let stockReport {
+                await indexStockCopy(stockReport, items: p.stock, serial: p.serial, batchStarted: started)
+            }
+            let motionCamLanded = report.results.filter { $0.outcome != .failed && $0.sourceRoot != PhoneGallery.stockSource }.count
+            if indexAfter, motionCamLanded > 0, let dbURL {
                 let destination = p.destination
                 let ok = await Task.detached(priority: .utility) { () -> Int in
                     guard let catalog = try? Catalog(url: dbURL) else { return 0 }
                     return Scanner.scan(roots: [destination], catalog: catalog) { _ in }.ok
                 }.value
                 notice = "Indexed \(ok) clip(s) from \(destination.lastPathComponent)"
-                transferBatch?.indexed = ok
+                if transferBatch?.startedAt == started { transferBatch?.indexed = ok }
                 reload()
             }
         }
+    }
+
+    /// One progress report from either part of a batch, counted across the whole batch.
+    func batchTick(_ done: Int, of total: Int, bytes: Int64) {
+        guard offloadRunning else { return }
+        offloadProgress = Double(done) / Double(max(1, total))
+        offloadStatus = "\(done)/\(total) · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))"
+        transferBatch?.done = done; transferBatch?.doneBytes = bytes
     }
 
     /// Stops between files; the file in flight finishes (or fails) normally.
@@ -693,7 +1141,8 @@ extension LibraryModel {
     }
 
     /// The pull itself reports nothing, so the row's "Pulling · 41%" is the partial file's size against
-    /// the phone's, read twice a second while a batch runs. It only reads.
+    /// the phone's, read twice a second while a batch runs. It only reads. Each read is also a sample for
+    /// the batch's speed, so the peek's MB/s is measured over the last few seconds, not one tick.
     private func pollPartFile() {
         Task { @MainActor in
             while offloadRunning {
@@ -703,6 +1152,7 @@ extension LibraryModel {
                     }.value
                     if transferBatch?.currentPart == part, let size { transferBatch?.currentBytes = size }
                 }
+                transferBatch?.sample(at: Date())
                 try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
@@ -799,21 +1249,43 @@ extension LibraryModel {
         return crumbs
     }
 
-    /// At or under the phone's source folder: the browser opens these. Above it is context only.
+    /// At or under one of the phone's source folders (or the combined view of them): the browser opens these.
+    /// Above them is context only.
     func phoneReachable(_ path: String) -> Bool {
-        let root = Self.trimmed(phoneCurrentRoot)
-        return path == root || path.hasPrefix(root + "/")
+        if path == Self.phoneCombined { return phoneHasManyRoots }
+        return phoneCurrentRoots.contains { AndroidOffload.isUnder(path, root: $0) }
     }
 
-    /// Clips under a phone's source folder, from the listing discovery already made for "new since".
+    /// The browser's breadcrumb. One folder: its path from the phone's storage, as it always was. Several:
+    /// `MotionCam` (all of them) › the folder's root (`Documents`) › the subfolders under it — so two roots
+    /// that both hold a `Trip` folder are never confused, and the way back to the combined view is one click.
+    var phoneBrowserCrumbs: [PhoneCrumb] {
+        guard phoneHasManyRoots else { return phoneCrumbs(phoneFolder) }
+        var crumbs = [PhoneCrumb(name: "MotionCam", path: Self.phoneCombined)]
+        guard let root = AndroidOffload.sourceRoot(for: phoneFolder, in: phoneCurrentRoots) else { return crumbs }
+        crumbs.append(PhoneCrumb(name: AndroidOffload.sourceName(root), path: root))
+        var acc = root
+        for part in phoneFolder.dropFirst(root.count).split(separator: "/") {
+            acc += "/" + part
+            crumbs.append(PhoneCrumb(name: String(part), path: acc))
+        }
+        return crumbs
+    }
+
+    /// Clips under a phone's source folders, from the listing discovery already made for "new since".
     func phoneClipCount(_ serial: String) -> Int? { phoneClipFiles[serial]?.count }
 
     /// The sidebar's Folders · Phone: the source folder's path from the storage root, then every folder
     /// beneath it that holds clips, each with its subtotal. Above the source folder the subtotal is the
     /// source folder's, since nothing else is listed.
+    ///
+    /// With more than one source folder: `MotionCam` (the combined view) at the top with everything's total,
+    /// each source folder under it with its own, and each one's clip folders under that.
     var phoneTree: [FolderNode] {
         guard let serial = selectedPhone else { return [] }
-        let root = Self.trimmed(phoneCurrentRoot)
+        let roots = phoneCurrentRoots.map(Self.trimmed)
+        if roots.count > 1 { return phoneTree(roots: roots, files: phoneClipFiles[serial] ?? []) }
+        let root = roots[0]
         let files = (phoneClipFiles[serial] ?? []).filter { $0.path.hasPrefix(root + "/") }
         var counts: [String: Int] = [:]
         for f in files {
@@ -848,6 +1320,41 @@ extension LibraryModel {
         return nodes
     }
 
+    private func phoneTree(roots: [String], files: [AndroidOffload.RemoteFile]) -> [FolderNode] {
+        var top = FolderNode(path: Self.phoneCombined, name: "MotionCam", depth: 0)
+        top.subtotal = files.filter { f in roots.contains { AndroidOffload.isUnder(f.path, root: $0) } }.count
+        top.children = roots
+        var nodes = [top]
+        for root in roots {
+            let mine = files.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }
+            var counts: [String: Int] = [:]
+            for f in mine {
+                var dir = (f.path as NSString).deletingLastPathComponent
+                while dir.count > root.count {
+                    counts[dir, default: 0] += 1
+                    dir = (dir as NSString).deletingLastPathComponent
+                }
+            }
+            var node = FolderNode(path: root, name: AndroidOffload.sourceName(root), depth: 1)
+            node.subtotal = mine.count
+            node.children = counts.keys.filter { ($0 as NSString).deletingLastPathComponent == root }
+            nodes.append(node)
+            let below = counts.keys.sorted {
+                $0.split(separator: "/").lexicographicallyPrecedes($1.split(separator: "/")) {
+                    $0.localizedStandardCompare($1) == .orderedAscending
+                }
+            }
+            for dir in below {
+                var n = FolderNode(path: dir, name: (dir as NSString).lastPathComponent,
+                                   depth: 1 + dir.dropFirst(root.count).split(separator: "/").count)
+                n.subtotal = counts[dir] ?? 0
+                n.children = counts.keys.filter { ($0 as NSString).deletingLastPathComponent == dir }
+                nodes.append(n)
+            }
+        }
+        return nodes
+    }
+
     /// `261121_151521_VIDEO_117mm.mcraw` → `15:15:21`, read from the name MotionCam gives a clip.
     static func phoneShotTime(_ name: String) -> String? {
         let c = Array(name)
@@ -878,20 +1385,36 @@ extension LibraryModel {
         return allClips.filter { $0.path.hasPrefix(root) }.count
     }
 
-    /// Where `names` would be filed: the same `DateFolderOrganiser` the transfer runs, asked in advance.
-    /// Remembered per destination and batch, since the card is redrawn on every progress tick.
-    func destinationPlan(for names: [String]) -> DestinationPlan {
+    /// Where `files` would be filed: the same `DateFolderOrganiser` the transfer runs, asked in advance — by the
+    /// name's date for a MotionCam clip, by MediaStore's capture day for a stock item (`stock`, by phone path),
+    /// which lands in the same day folders. Remembered per destination and batch, since the card is redrawn on
+    /// every progress tick.
+    func destinationPlan(for files: [(name: String, stock: StockCamera.StockItem?)]) -> DestinationPlan {
         let dest = offloadDestinationURL
-        let key = dest.path + "\n" + names.joined(separator: "\n")
+        let key = dest.path + "\n" + files.map { $0.name + ($0.stock.map { "@" + StockCamera.dayFolder(for: $0) } ?? "") }
+            .joined(separator: "\n")
         if let cached = destinationPlanCache, cached.key == key { return cached.plan }
         let fm = FileManager.default
         var organiser = DateFolderOrganiser(root: dest)
         var counts: [String: Int] = [:]
         var pattern: [String: String] = [:]
         var plan = DestinationPlan()
-        for name in names {
-            guard let folder = organiser.relativePath(forFileName: name) else { plan.undated += 1; continue }
-            if counts[folder] == nil { pattern[folder] = "\(name.prefix(6))_*.mcraw" }
+        for (name, stock) in files {
+            let folder: String
+            let shape: String
+            if let stock {
+                folder = StockCamera.relativeFolder(for: stock, organiser: &organiser)
+                shape = stock.kind == .still ? "stock stills" : "stock movies"
+            } else {
+                guard let day = organiser.relativePath(forFileName: name) else { plan.undated += 1; continue }
+                folder = day
+                shape = "\(name.prefix(6))_*.mcraw"
+            }
+            if let had = pattern[folder], had != shape {
+                pattern[folder] = had.hasPrefix("stock") && shape.hasPrefix("stock") ? "stock stills + movies" : "mixed"
+            } else if pattern[folder] == nil {
+                pattern[folder] = shape
+            }
             counts[folder, default: 0] += 1
         }
         plan.folders = counts.keys.sorted().map {
@@ -923,22 +1446,46 @@ extension LibraryModel {
     /// Verification only (`--snapshot --batch <n>`): selects the folder's first `count` clips and draws
     /// an Offload batch over them part-way through, without adb or a disk being touched. With `done`
     /// equal to `count` the batch is ended as a finished one is, for the card's "Last batch" state.
-    func simulateBatch(count: Int, done: Int) {
+    func simulateBatch(count: Int, done: Int, mode: AndroidOffload.Mode = .offload, stock: Int = 0) {
         guard let serial = selectedPhone else { return }
-        let picked = Array(phoneVisibleClips.prefix(count))
-        phoneSelection.selectAll(picked.map { phoneId($0.path) })
-        transferMode = .offload
+        // With two MotionCam folders the staged batch takes from both in turn, so the picture shows a batch
+        // that spans them — the case a single-root batch could never draw.
+        let roots = phoneRootList(for: serial)
+        var picked: [AndroidOffload.RemoteEntry]
+        if roots.count > 1 {
+            let byRoot = roots.map { root in phoneVisibleClips.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root } }
+            picked = []
+            var i = 0
+            while picked.count < count, byRoot.contains(where: { i < $0.count }) {
+                for list in byRoot where i < list.count && picked.count < count { picked.append(list[i]) }
+                i += 1
+            }
+        } else {
+            picked = Array(phoneVisibleRecordings.prefix(count))
+        }
+        // `stock` stock items join the batch after the MotionCam files, as a mixed Copy has them. A batch with
+        // any is a Copy: the stock source cannot be offloaded, and the staged picture must not claim otherwise.
+        let stockPicked = Array(phoneVisibleClips.filter(\.isStock).prefix(stock))
+        let mode: AndroidOffload.Mode = stockPicked.isEmpty ? mode : .copy
+        phoneSelection.selectAll((picked + stockPicked).map { phoneId($0.path) })
+        transferMode = mode
         let receipt = ReceiptStore.directory.appendingPathComponent("snapshot-receipt.json")
-        var batch = TransferBatch.simulated(mode: .offload, serial: serial, files: picked.map(\.remoteFile),
-                                            destination: offloadDestinationURL, done: done, receipt: receipt)
-        if done >= picked.count, !picked.isEmpty {
+        let files = picked.map(\.remoteFile)
+        let items = stockPicked.compactMap(\.stock)
+        var batch = TransferBatch.simulated(mode: mode, serial: serial, files: files,
+                                            destination: offloadDestinationURL, done: done, receipt: receipt,
+                                            sourceRoots: AndroidOffload.roots(of: files, in: roots), stock: items)
+        let total = batch.files.count
+        if done >= total, total > 0 {
             var report = AndroidOffload.Report()
-            report.results = (0 ..< picked.count).compactMap { batch.result(at: $0) }
+            report.results = (0 ..< total).compactMap { batch.result(at: $0) }
             report.copied = report.results.count
             report.deleted = report.results.filter(\.phoneDeleted).count
             report.bytes = batch.doneBytes
-            report.receiptURL = receipt
+            report.receiptURL = files.isEmpty ? nil : receipt
             batch.end(report, receiptError: nil)
+            // Drawn, not run: the stock rows a real batch would index next. The count is the batch's own.
+            if !items.isEmpty { batch.stockIndexed = items.count; batch.stockIndexNew = items.count }
             transferBatch = batch
             offloadRunning = false
             offloadProgress = 1
@@ -946,8 +1493,8 @@ extension LibraryModel {
         }
         transferBatch = batch
         offloadRunning = true
-        offloadProgress = Double(done) / Double(max(1, picked.count))
-        offloadStatus = "\(done)/\(picked.count)"
+        offloadProgress = Double(done) / Double(max(1, total))
+        offloadStatus = "\(done)/\(total)"
     }
 }
 
@@ -1139,6 +1686,9 @@ struct PhoneGrid: View {
                 .foregroundStyle(Theme.Text.primary)
                 .lineLimit(2).multilineTextAlignment(.center)
                 .padding(.horizontal, GridMetrics.pad)
+            if model.phoneShowingCombined, let source = model.phoneSourceLabel(for: e.path) {
+                PhoneSourceTag(text: source, small: small)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .aspectRatio(GridMetrics.aspect, contentMode: .fit)
@@ -1168,14 +1718,34 @@ private struct PhoneTile: View {
         let selected = model.phoneSelection.contains(model.phoneId(entry.path))
         let isNew = model.selectedPhone.flatMap { model.phoneNew[$0] }?.paths.contains(entry.path) == true
         let onDisk = model.localClipId(for: entry) != nil
+        // In the combined view, which folder the clip is in: first in the caption, or a corner pill where the
+        // small tile has no caption.
+        // A stock item says where it is from (`STOCK`) and what it is (`MOVIE`/`STILL`) in the same quiet
+        // pills; the folder tags are MotionCam's.
+        let stock = entry.stock
+        let source = stock != nil ? nil : (model.phoneShowingCombined ? model.phoneSourceLabel(for: entry.path) : nil)
+        let when = stock.map { $0.captureDate.map(LibraryModel.dateFmt.string(from:)) ?? "undated" }
+            ?? LibraryModel.dateFmt.string(from: entry.date)
+        let detail = [stock.map { _ in "STOCK" }, source, model.bytes(entry.size), when]
+            .compactMap { $0 }.joined(separator: " · ")
         ArtTile(small: small, selected: selected, landscape: landscape,
                 title: small ? ClipTile.shortName(entry.name) : entry.name,
-                detail: small ? nil : "\(model.bytes(entry.size)) · \(LibraryModel.dateFmt.string(from: entry.date))") {
+                detail: small ? nil : detail) {
             PhoneThumb(entry: entry, model: model, large: true) { size in landscape = size.width > size.height }
         } lead: {
             if isNew { ArtPill(text: "New", small: small) }
+            if let stock {
+                ArtPill(text: stock.kind == .still ? "STILL" : "MOVIE", small: small)
+                    .help(stock.kind == .still ? "A photograph from the phone’s camera app"
+                                               : "A video from the phone’s camera app")
+            }
             if landscape { OrientationGlyph() }
         } trail: {
+            if small, let source { ArtPill(text: source, small: true).help("In \(source) on the phone") }
+            if stock != nil {
+                ArtPill(text: "STOCK", small: small)
+                    .help("Stock camera · \(StockCamera.ownerLabel(stock?.ownerPackage)) · copy only, never deleted from the phone")
+            }
             if onDisk { ArtPill(text: "On disk", small: small).help("Already in the library") }
         }
         .contentShape(Rectangle())
@@ -1189,7 +1759,8 @@ private struct PhoneTile: View {
         .overlay { previewPill }
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.1), value: hovering)
-        .help("\(entry.name) — double-click or hover to preview")
+        .help(entry.isStock ? "\(entry.name) — stock camera · double-click or hover to preview"
+                            : "\(entry.name) — double-click or hover to preview")
     }
 
     /// Centred rather than in a corner: in a 108 pt tile the corners belong to the badges, and a
@@ -1247,11 +1818,12 @@ struct PhoneThumb: View {
                     if large {
                         // No picture to show: the tile's caption already gives the name, size and date.
                         Theme.Surface.art
-                        Image(systemName: "film").font(.system(size: 18, weight: .light))
+                        Image(systemName: entry.isStill ? "photo" : "film").font(.system(size: 18, weight: .light))
                             .foregroundStyle(Theme.Surface.artMeta)
                     } else {
                         Theme.Surface.field
-                        Image(systemName: "iphone").font(.system(size: 10)).foregroundStyle(Theme.Text.tertiary.opacity(0.6))
+                        Image(systemName: entry.isStill ? "photo" : "iphone").font(.system(size: 10))
+                            .foregroundStyle(Theme.Text.tertiary.opacity(0.6))
                     }
                 }
             }
@@ -1272,6 +1844,51 @@ struct PhoneThumb: View {
 }
 
 // MARK: - Confirmation + summary
+
+/// Confirmation before a thumbnail fetch. It is not a transfer and writes nothing to the library, but it
+/// does pull every chosen clip in full, so the number and bytes are shown before anything starts.
+struct PhoneThumbConfirmSheet: View {
+    let request: PhoneThumbRequest
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let n = request.entries.count
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "photo.stack")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(Theme.Accent.text)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Fetch \(n) thumbnail\(n == 1 ? "" : "s")?")
+                        .font(Theme.Typography.system(15, weight: Theme.Typography.weightSemibold))
+                        .foregroundStyle(Theme.Text.primary)
+                    Text("\(model.bytes(request.bytes)) · from \(model.selectedDevice.map(LibraryModel.phoneName) ?? "the phone")")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.secondary)
+                    Text("MCRAW and DirectLog files must be pulled in full before one frame can be decoded. Each temporary copy is removed once its thumbnail is written; the phone is never changed.")
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Fetch") {
+                    let req = request
+                    dismiss()
+                    model.startPhoneThumbnails(req)
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 500)
+        .onExitCommand { dismiss() }
+    }
+}
 
 /// The only door to deleting anything from a phone. Cancel is the default button (Return), so the
 /// destructive choice always takes a deliberate click.
@@ -1345,6 +1962,10 @@ struct TransferSummarySheet: View {
                 if let url = r.receiptURL {
                     Button("Reveal Receipt") { model.revealReceipts(url) }
                     Text(url.lastPathComponent).font(.system(size: 9, design: .monospaced)).foregroundStyle(Theme.Text.tertiary)
+                } else if summary.stockOnly {
+                    // Receipts are MotionCam's; a stock copy leaves the phone as it was and writes none.
+                    Text("Stock camera copy · no receipt · the phone was not changed")
+                        .font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
                 } else {
                     Text("The receipt could not be written.").font(.system(size: 11)).foregroundStyle(Theme.Status.error)
                 }
@@ -1371,8 +1992,13 @@ struct TransferSummarySheet: View {
             Text("\(title.uppercased())  \(items.count)")
                 .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(1.2)
                 .foregroundStyle(tint).padding(.top, 6)
+            // A batch drawn from more than one phone folder says which each file came from — as its receipt does.
+            let spans = Set(summary.report.results.compactMap(\.sourceRoot)).count > 1
             ForEach(Array(items.enumerated()), id: \.offset) { _, f in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if spans, let root = f.sourceRoot {
+                        if root == PhoneGallery.stockSource { StockTag() } else { PhoneSourceTag(text: AndroidOffload.sourceLabel(root)) }
+                    }
                     Text(f.name).font(.system(size: 11, design: .monospaced)).lineLimit(1)
                     Text(f.note ?? model.bytes(f.size)).font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
                         .lineLimit(2).truncationMode(.middle)

@@ -1,8 +1,8 @@
 import AppKit
 import Foundation
 
-/// The MLV side of "Send to Resolve": a short-lived helper, run by Resolve's own Python, that creates a
-/// project, imports the mounted DNG sequences and applies each clip's desqueeze.
+/// "Send to Resolve": a short-lived helper, run by Resolve's own Python, that creates (or adds to) a project,
+/// imports the mounted DNG sequences, movies and stills, and applies each clip's desqueeze and rotation.
 ///
 /// Resolve is never launched and an existing project is never touched. The helper is a bundled file driven
 /// by a JSON manifest, so no path is ever interpolated into code.
@@ -32,11 +32,24 @@ public enum ResolveSend {
     }
 
     public struct Item: Sendable, Codable {
+        /// How the helper brings a source into Resolve. Written into the manifest so the Python side branches
+        /// on what the source is, never on which of `pattern` / `path` happens to be set.
+        public enum Route: String, Sendable, Codable {
+            /// A mounted DNG sequence (MCRAW, MLV): `pattern` plus a frame range, FPS set on import.
+            case dngSequence
+            /// A movie file Resolve imports as it is (DirectLog, stock video): `path`, the movie's own rate.
+            case movie
+            /// One picture (a stock JPEG/PNG/HEIC): `path`, a short source range, no FPS, no audio.
+            case still
+        }
+
         public var name: String
-        /// Absolute path to a mounted DNG sequence, e.g. `…/M04-0029_%06d.dng`. Nil for a movie file.
+        public var route: Route
+        /// Absolute path to a mounted DNG sequence, e.g. `…/M04-0029_%06d.dng`. Nil for a movie or a still.
         public var pattern: String?
-        /// Absolute path to a movie Resolve can import directly. Nil for a DNG sequence.
+        /// Absolute path to a movie or still Resolve can import directly. Nil for a DNG sequence.
         public var path: String?
+        /// Source range, inclusive at both ends. A still's range is how long it holds on the timeline.
         public var start: Int
         public var end: Int
         public var audio: String?
@@ -46,9 +59,10 @@ public enum ResolveSend {
         /// Clockwise display rotation in degrees; Resolve ignores the file's display matrix.
         public var rotation: Double
 
-        public init(name: String, pattern: String?, path: String?, start: Int, end: Int,
+        public init(name: String, route: Route, pattern: String?, path: String?, start: Int, end: Int,
                     audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
             self.name = name
+            self.route = route
             self.pattern = pattern
             self.path = path
             self.start = start
@@ -183,14 +197,33 @@ public enum ResolveSend {
         return nil
     }
 
-    /// Build the manifest from clips on disk. MLV and MCRAW must already be served by live mounts; a
-    /// DirectLog movie is read as the file it is. The app and the CLI both call this, so they send the same
-    /// thing for every media kind.
+    /// How long a still holds on the timeline: one second at the send's rate, never a zero-frame clip.
+    public static func stillFrames(fps: Double) -> Int { max(1, Int(fps.rounded())) }
+
+    /// Build the manifest from clips on disk. MLV and MCRAW must already be served by live mounts; a movie
+    /// (DirectLog or stock video) is read as the file it is; a still is imported as one picture. The app and
+    /// the CLI both call this, so they send the same thing for every media kind.
     public static func manifest(for clips: [Clip], project: String, timeline: String,
                                 bin: String?, useCurrentProject: Bool,
                                 rotations: [Int64: Int] = [:]) throws -> Manifest {
+        try manifest(for: clips, project: project, timeline: timeline, bin: bin,
+                     useCurrentProject: useCurrentProject, rotations: rotations,
+                     rawMountPoints: MountRegistry.liveMountPoints)
+    }
+
+    /// The same, with the live RAW mount points supplied by the caller: the tests stand a folder of DNGs in
+    /// for a FUSE mount, which they cannot make.
+    static func manifest(for clips: [Clip], project: String, timeline: String,
+                         bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
+                         rawMountPoints: () -> [URL]) throws -> Manifest {
         var items: [Item] = []
         var width = 0, height = 0
+        // A still's size only shapes a new project's timeline when nothing with motion is sent: a 50 MP
+        // photo must not turn a 4K edit into an 8K one. Resolve scales it to fit either way.
+        var stillWidth = 0, stillHeight = 0
+        // The send's rate comes from the first clip that has one; a still has none.
+        let baseFPS = clips.lazy.compactMap(\.fps).first(where: { $0 > 0 }) ?? 24
+        let manifestFPS = String(format: "%g", baseFPS)
         for clip in clips {
             let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
             let rotation = Double(rotations[clip.id] ?? 0)
@@ -198,9 +231,21 @@ public enum ResolveSend {
             let sy = max(1, clip.sampleY ?? 1)
             let zoomX = sx > sy ? Double(sx) / Double(sy) : 1.0
             let zoomY = sy > sx ? Double(sy) / Double(sx) : 1.0
-            let fps = String(format: "%g", clip.fps ?? (clips.first?.fps ?? 24))
+            let clipFPS = clip.fps.flatMap { $0 > 0 ? $0 : nil } ?? baseFPS
+            let fps = String(format: "%g", clipFPS)
 
             switch clip.kind {
+            case .still:
+                // One picture, never a DNG sequence or a raw frame: no mount, no FPS, no audio.
+                guard FileManager.default.fileExists(atPath: clip.path) else {
+                    throw Err.failed("\(stem) is not on disk.")
+                }
+                stillWidth = max(stillWidth, clip.width)
+                stillHeight = max(stillHeight, clip.height)
+                items.append(Item(name: stem, route: .still, pattern: nil, path: clip.path,
+                                  start: 0, end: stillFrames(fps: baseFPS) - 1, audio: nil,
+                                  zoomX: 1, zoomY: 1, fps: manifestFPS, rotation: rotation))
+
             case .mlv:
                 let folder = (clip.path as NSString).deletingLastPathComponent
                 guard let mount = MLVMounts.list().first(where: {
@@ -212,14 +257,14 @@ public enum ResolveSend {
                 guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
                 width = max(width, Int((Double(clip.width) * zoomX).rounded()))
                 height = max(height, Int((Double(clip.height) * zoomY).rounded()))
-                items.append(Item(name: stem, pattern: sequence.pattern, path: nil,
+                items.append(Item(name: stem, route: .dngSequence, pattern: sequence.pattern, path: nil,
                                   start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
                                   audio: cachedAudio(for: clip) ?? sequence.audio,
                                   zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
 
             case .mcraw:
-                guard let point = MountRegistry.liveMountPoints().first(where: {
+                guard let point = rawMountPoints().first(where: {
                     $0.lastPathComponent.hasPrefix(stem + "__")
                 }), let sequence = MLVMounts.sequence(root: point.path, stem: stem) else {
                     throw Err.failed("\(stem) is not served by a live RAW mount.")
@@ -227,24 +272,33 @@ public enum ResolveSend {
                 guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
                 width = max(width, Int((Double(clip.width) * zoomX).rounded()))
                 height = max(height, Int((Double(clip.height) * zoomY).rounded()))
-                items.append(Item(name: stem, pattern: sequence.pattern, path: nil,
+                items.append(Item(name: stem, route: .dngSequence, pattern: sequence.pattern, path: nil,
                                   start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
                                   audio: sequence.audio, zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
 
             case .movie:
-                guard clip.numFrames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
+                // DirectLog and stock video travel the same way: the file as it is, with its own rate and
+                // sound. Nothing here carries DirectLog's colour; Resolve reads what the file says. A stock
+                // movie's frame count is only known when the phone or AVFoundation reported it, so fall back
+                // to its duration before giving up.
+                var frames = clip.numFrames
+                if frames <= 0, clip.isStock, let seconds = clip.durationS, seconds > 0 {
+                    frames = Int((seconds * clipFPS).rounded())
+                }
+                guard frames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
                 width = max(width, clip.width)
                 height = max(height, clip.height)
-                items.append(Item(name: stem, pattern: nil, path: clip.path,
-                                  start: 0, end: clip.numFrames - 1, audio: nil,
+                items.append(Item(name: stem, route: .movie, pattern: nil, path: clip.path,
+                                  start: 0, end: frames - 1, audio: nil,
                                   zoomX: 1, zoomY: 1, fps: fps, rotation: rotation))
             }
         }
         guard !items.isEmpty else { throw Err.failed("Nothing to send.") }
+        if width == 0 || height == 0 { width = stillWidth; height = stillHeight }
         return Manifest(project: project, timeline: timeline,
                         width: max(1, width), height: max(1, height),
-                        fps: String(format: "%g", clips.first?.fps ?? 24),
+                        fps: manifestFPS,
                         audioRate: 48000, items: items, bin: bin,
                         useCurrentProject: useCurrentProject)
     }

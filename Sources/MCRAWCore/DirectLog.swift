@@ -9,6 +9,9 @@ public enum MediaKind: String, Sendable, Codable {
     /// Magic Lantern MLV: Canon raw video, read by the separate `mlvhelper` binary and served to Resolve as
     /// a DNG mount rather than decoded by the RAW engine.
     case mlv
+    /// A single photograph (a stock camera's JPEG or HEIC). One picture, no frames, no timeline: never a
+    /// movie, never a DNG sequence. Only the stock-camera source writes these rows.
+    case still
 }
 
 /// MotionCam's DirectLog mode: raw-to-log encoding at capture time.

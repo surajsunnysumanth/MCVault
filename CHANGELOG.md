@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0 — 7 December 2026
+
+A new Aperture interface, Apple Log looks for preview, and the phone's stock camera in the same gallery as
+MotionCam.
+
+- **Aperture**: a graphite contact sheet with a true-aspect grid, list and calendar; tools under the picture,
+  review and organise before the metadata, and Send always reachable.
+- **Looks**: import `.cube` LUTs built for Apple Log and audition them in the player. Preview only — posters,
+  proxies and Resolve handoffs keep the standard look; looks are never bundled or sent.
+- **Expanded player as a sheet**, and closing it stops the sound.
+- **DNG still saves confirm where the file went**; scrubbing is smoother after a clip has played through.
+- **Both MotionCam phone folders** are listed together, with percentage, speed, bytes and time left during a
+  copy.
+- **Stock camera**: enable it per phone and its video and stills join the phone gallery, marked STOCK, with
+  the same selection and previews. Copy only, filed by shooting day.
+- **Send to Resolve** now carries stock video and stills too, mixed with RAW, MLV and DirectLog.
+
 ## 0.4.0 — 4 December 2026
 
 Magic Lantern MLV recordings now sit in the same library as MotionCam footage, and Send to Resolve handles

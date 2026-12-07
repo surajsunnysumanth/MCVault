@@ -1,0 +1,55 @@
+# MCVault 0.5.0
+
+A new way to look through your footage, preview looks made for Apple Log, and the phone's own camera roll
+alongside MotionCam — then all of it into Resolve.
+
+## The Aperture interface
+
+MCVault now opens as a quiet, graphite contact sheet built around the footage rather than the controls.
+
+- **A real grid** that keeps each clip's shape, with list and calendar beside it.
+- **An inspector that follows the work**: tools sit under the picture, review and organise above the
+  metadata, and Send stays where it is reachable.
+- **Bulk work stays on one panel** instead of opening a different window for every action.
+- **Sheets, not stray windows**, for sending, mounting and the expanded player. Closing the expanded player
+  stops its sound.
+- **Scrubbing is smoother** once a clip has been played through, and a DNG still now confirms where it went.
+
+## Looks, in preview only
+
+- **Import `.cube` LUTs built for Apple Log** into MCVault's own Look Library, then choose one from the player.
+- **The look is preview only.** Posters, thumbnails, proxies and Resolve handoffs keep the standard look, so
+  a look you are auditioning is never baked into the footage.
+- **A copy stays on this Mac.** Looks are not bundled with MCVault and are never sent to Resolve.
+- Non-Apple-Log LUTs are refused rather than guessed at.
+
+## The phone page
+
+- **Both MotionCam folders** are listed as one source: the DCIM folder and Documents/MotionCam.
+- **Copy progress says what is happening** — percentage, speed, bytes written and time left — with a Stop
+  that holds the batch.
+- **The stock camera is now part of the gallery.** Turn on *Stock camera (DCIM/Camera)* for a phone and its
+  videos and stills appear beside MotionCam, with the same selection, previews, list and grid. They are
+  marked **STOCK** and never passed off as recordings.
+- **Stock camera media is Copy only.** The phone is never changed, Offload is refused, and copies follow the
+  same shooting-day folders as everything else.
+- **Stock camera video and stills can be sent to Resolve**, alongside RAW, MLV and DirectLog in one batch.
+  A still is placed on the timeline as a still, not as a DNG frame.
+
+## Also
+
+- Phone previews render and play MCRAW through the raw decoder, and can be filled in from a cached preview.
+- The library treats stock-camera video and stills as their own media kind, with the owning app recorded.
+- Copies from a phone are filed by capture day, whether they came from MotionCam or the stock camera.
+
+## Installing
+
+Download **MCVault-0.5.0.dmg**, open it, and drag MCVault into Applications. Replacing an older copy is all an
+update needs: your library, ratings, flags and saved views carry across.
+
+The first launch needs **right-click → Open** — MCVault is signed locally but not notarised — and after that
+it opens normally. RAW playback needs the free `mcraw4vulkan` decoder, which Settings → Decoder engine
+installs for you. DirectLog `.mov` files play without it. MLV clips do not need a decoder for cataloguing; the
+bundled reader prepares them for Resolve.
+
+Requirements: Apple silicon, macOS 14 or later.

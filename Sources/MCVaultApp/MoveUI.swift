@@ -4,10 +4,28 @@ import SwiftUI
 import UniformTypeIdentifiers
 import MCRAWCore
 
-/// A finished move/undo/import batch, as presented in the summary sheet.
+/// A finished move/undo/import batch, as presented in the summary sheet and the transfer peek.
 struct MoveSummary: Identifiable {
     let id = UUID()
     let report: ClipMover.Report
+    /// What ran and where to, and how long it took. Absent for a summary built without running a batch.
+    var job: MoveJob?
+    var elapsed: TimeInterval?
+
+    /// Bytes streamed over the whole run: nil for a run of renames, or one too short to divide.
+    var averageRate: Double? {
+        guard let elapsed, elapsed >= 0.5, report.copiedBytes > 0 else { return nil }
+        return Double(report.copiedBytes) / elapsed
+    }
+}
+
+/// A library batch's identity, for the peek: the verb the person chose and the folder it writes into.
+struct MoveJob: Equatable {
+    enum Kind: String { case copy = "Copy", move = "Move", undo = "Undo", importing = "Import" }
+    let kind: Kind
+    /// The destination folder; nil for Undo, which puts each file back where it came from.
+    let destination: String?
+    let startedAt: Date
 }
 
 // MARK: - Model
@@ -60,7 +78,7 @@ extension LibraryModel {
     /// The originals stay, so nothing needs stopping: the preview keeps reading its own file.
     func copy(_ ids: [Int64], to folder: URL) {
         guard !ids.isEmpty else { return }
-        runBatch(total: ids.count) { catalog, progress in
+        runBatch(.copy, destination: folder.path, total: ids.count) { catalog, progress in
             ClipMover.copy(clipIds: ids, to: folder, catalog: catalog, progress: progress)
         }
     }
@@ -69,30 +87,33 @@ extension LibraryModel {
         guard !ids.isEmpty else { return }
         // The preview decoder holds the file open; a cross-volume move would leave it reading a deleted inode.
         if let playing = previewClipId, ids.contains(playing) { stopPreview() }
-        runBatch(total: ids.count) { catalog, progress in
+        runBatch(.move, destination: folder.path, total: ids.count) { catalog, progress in
             ClipMover.move(clipIds: ids, to: folder, catalog: catalog, progress: progress)
         }
     }
 
     func undoLastMove() {
         if previewClipId != nil { stopPreview() }
-        runBatch(total: 1) { catalog, progress in
+        runBatch(.undo, destination: nil, total: 1) { catalog, progress in
             ClipMover.undoLast(catalog: catalog, progress: progress)
         }
     }
 
     func importFiles(_ urls: [URL], into folder: URL) {
-        runBatch(total: urls.count) { catalog, progress in
+        runBatch(.importing, destination: folder.path, total: urls.count) { catalog, progress in
             ClipMover.importFiles(urls, into: folder, catalog: catalog, progress: progress)
         }
     }
 
     /// File work runs off the main thread on its own catalogue connection (sqlite connections are not
     /// shared across threads); the window's connection just reloads when the batch is done.
-    private func runBatch(total: Int,
+    private func runBatch(_ kind: MoveJob.Kind, destination: String?, total: Int,
                           _ work: @escaping @Sendable (Catalog, @escaping (ClipMover.Progress) -> Void) -> ClipMover.Report) {
         guard moveProgress == nil, let dbURL = catalog?.url else { return }
+        let job = MoveJob(kind: kind, destination: destination, startedAt: Date())
         moveProgress = ClipMover.Progress(index: 0, total: total, name: "", fileFraction: 0)
+        moveJob = job
+        moveMeter = TransferMeter(startedAt: job.startedAt)
         Task { @MainActor in
             let report = await Task.detached(priority: .userInitiated) { () -> ClipMover.Report in
                 guard let catalog = try? Catalog(url: dbURL) else {
@@ -102,11 +123,19 @@ extension LibraryModel {
                 let throttle = ProgressThrottle()
                 return work(catalog) { p in
                     guard throttle.shouldPost(p) else { return }
-                    Task { @MainActor in self.moveProgress = p }
+                    let at = Date()
+                    Task { @MainActor in
+                        // A tick that lands after the batch has ended must not bring the live state back.
+                        guard self.moveJob == job else { return }
+                        self.moveProgress = p
+                        self.moveMeter?.record(bytes: p.copiedBytes, at: at)
+                    }
                 }
             }.value
             moveProgress = nil
-            moveSummary = MoveSummary(report: report)
+            moveJob = nil
+            moveMeter = nil
+            moveSummary = MoveSummary(report: report, job: job, elapsed: Date().timeIntervalSince(job.startedAt))
             lastMove = moveSummary
             notice = report.summary
             canUndoMove = ClipMover.canUndo()

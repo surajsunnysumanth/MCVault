@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Drive Resources/resolve/mcvault_send.py against a fake Resolve scripting module.
+
+Resolve itself is never contacted: `DaVinciResolveScript` is replaced in-process by the recorder below, so
+this proves the helper's branching (which route imports how, which item gets an FPS, which source range a
+still takes, what happens when Resolve refuses a still), not that Resolve accepts the calls. The real
+end-to-end check needs DaVinci Resolve Studio open and is done by hand.
+
+    python3 scripts/resolve-send-selftest.py
+
+Uses scripts/fixtures/resolve-send-mixed.json (synthetic names) with `{root}` pointed at a scratch folder.
+"""
+import copy
+import importlib.util
+import json
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+HELPER = REPO / "Resources/resolve/mcvault_send.py"
+FIXTURE = REPO / "scripts/fixtures/resolve-send-mixed.json"
+
+
+class Item:
+    """A media-pool item."""
+
+    def __init__(self, source):
+        self.source = source
+        self.properties = {}
+
+    def SetClipProperty(self, key, value):
+        self.properties[key] = value
+        return True
+
+    def is_still(self):
+        return isinstance(self.source, str) and self.source.lower().endswith((".jpg", ".png", ".heic"))
+
+
+class TimelineItem:
+    def __init__(self, clip, start):
+        self.clip = clip
+        self.start = start
+        self.props = {}
+
+    def SetProperties(self, props):
+        self.props.update(props)
+        return True
+
+    def GetStart(self):
+        return self.start
+
+    def GetName(self):
+        return str(self.clip.source)
+
+
+class Timeline:
+    def __init__(self, name):
+        self.name = name
+        self.video = []
+        self.audio = []
+        self.linked = []
+
+    def GetItemListInTrack(self, kind, index):
+        return list(self.video if kind == "video" else self.audio)
+
+    def SetClipsLinked(self, items, on):
+        self.linked.append(tuple(items))
+        return True
+
+    def GetName(self):
+        return self.name
+
+    def add(self, spec):
+        clip = spec["mediaPoolItem"]
+        frames = spec["endFrame"] - spec["startFrame"]
+        if spec.get("mediaType") == 2:
+            item = TimelineItem(clip, spec.get("recordFrame", 86400))
+            self.audio.append(item)
+        else:
+            start = 86400 + sum(v.frames for v in self.video)
+            item = TimelineItem(clip, start)
+            item.frames = frames
+            item.spec = spec
+            self.video.append(item)
+        return item
+
+
+class Pool:
+    def __init__(self, refuse_stills_in_create=False, refuse_still_append=False):
+        self.imports = []
+        self.timelines = []
+        self.current = None
+        self.refuse_stills_in_create = refuse_stills_in_create
+        self.refuse_still_append = refuse_still_append
+
+    def GetRootFolder(self):
+        return "root"
+
+    def AddSubFolder(self, parent, name):
+        self.bin = name
+        return name
+
+    def SetCurrentFolder(self, folder):
+        return True
+
+    def ImportMedia(self, sources):
+        self.imports.append(sources)
+        return [Item(sources[0] if isinstance(sources[0], str) else dict(sources[0]))]
+
+    def CreateTimelineFromClips(self, name, specs):
+        if self.refuse_stills_in_create and any(s["mediaPoolItem"].is_still() for s in specs):
+            return None
+        timeline = Timeline(name)
+        for spec in specs:
+            timeline.add(spec)
+        self.timelines.append(timeline)
+        self.current = timeline
+        return timeline
+
+    def CreateEmptyTimeline(self, name):
+        timeline = Timeline(name)
+        self.timelines.append(timeline)
+        self.current = timeline
+        return timeline
+
+    def AppendToTimeline(self, specs):
+        if self.refuse_still_append and any(s["mediaPoolItem"].is_still() for s in specs):
+            return None
+        return [self.current.add(spec) for spec in specs]
+
+
+class Project:
+    def __init__(self, name, pool, rate="24"):
+        self.name = name
+        self.pool = pool
+        self.settings = {"timelineFrameRate": rate}
+
+    def SetSettings(self, settings):
+        self.settings.update(settings)
+        return True
+
+    def GetSetting(self, key):
+        return self.settings.get(key)
+
+    def GetMediaPool(self):
+        return self.pool
+
+    def SetCurrentTimeline(self, timeline):
+        self.pool.current = timeline
+        return True
+
+    def GetName(self):
+        return self.name
+
+
+class Manager:
+    def __init__(self, pool, current_rate):
+        self.pool = pool
+        self.current = Project("Open Project", pool, current_rate)
+        self.created = None
+
+    def CreateProject(self, name):
+        self.created = Project(name, self.pool)
+        return self.created
+
+    def GetCurrentProject(self):
+        return self.current
+
+    def SaveProject(self):
+        return True
+
+
+class Resolve:
+    def __init__(self, manager):
+        self.manager = manager
+
+    def IsStudio(self):
+        return True
+
+    def GetVersionString(self):
+        return "fake"
+
+    def GetProjectManager(self):
+        return self.manager
+
+
+def load_helper():
+    spec = importlib.util.spec_from_file_location("mcvault_send", HELPER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def run(manifest, root, current_rate="24", **pool_options):
+    pool = Pool(**pool_options)
+    manager = Manager(pool, current_rate)
+    fake = types.ModuleType("DaVinciResolveScript")
+    fake.scriptapp = lambda name: Resolve(manager)
+    sys.modules["DaVinciResolveScript"] = fake
+    manifest_path = root / "manifest.json"
+    result_path = root / "result.json"
+    manifest_path.write_text(json.dumps(manifest))
+    code = load_helper().main(["mcvault_send.py", str(manifest_path), str(result_path)])
+    return code, json.loads(result_path.read_text()), pool
+
+
+def fixture(root):
+    text = FIXTURE.read_text().replace("{root}", str(root))
+    manifest = json.loads(text)
+    for entry in manifest["items"]:
+        for key in ("path", "audio"):
+            if entry.get(key):
+                Path(entry[key]).parent.mkdir(parents=True, exist_ok=True)
+                Path(entry[key]).write_bytes(b"\0")
+    return manifest
+
+
+def check(condition, message):
+    if not condition:
+        raise AssertionError(message)
+    print(f"ok  {message}")
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="mcvault-resolve-selftest-") as tmp:
+        root = Path(tmp)
+        base = fixture(root)
+
+        # 1. A new project with all three routes.
+        code, result, pool = run(copy.deepcopy(base), root)
+        check(code == 0 and result["ok"], "mixed send succeeds")
+        check([i["route"] for i in result["items"]] == ["dngSequence", "movie", "still"],
+              "the timeline holds a DNG sequence, a movie and a still, in order")
+        dng_import, movie_import, still_import = pool.imports[0], pool.imports[1], pool.imports[2]
+        check(isinstance(dng_import[0], dict) and dng_import[0]["StartIndex"] == 1, "DNG imports as a sequence")
+        check(movie_import == [base["items"][1]["path"]], "movie imports by plain path")
+        check(still_import == [base["items"][2]["path"]], "still imports by plain path, not as a sequence")
+        timeline = pool.timelines[0]
+        clips = [v.clip for v in timeline.video]
+        check(clips[0].properties.get("FPS") == "24", "the DNG sequence gets its FPS")
+        check("FPS" not in clips[1].properties, "the movie keeps its own rate")
+        check("FPS" not in clips[2].properties, "no FPS is set on the still")
+        check(timeline.video[2].spec["startFrame"] == 0 and timeline.video[2].spec["endFrame"] == 24,
+              "the still holds one second (24 frames, endFrame exclusive)")
+        check(timeline.video[0].spec["endFrame"] == 4, "the DNG range is unchanged (end + 1)")
+        check(timeline.video[2].props.get("RotationAngle") == 270.0, "the still's rotation is applied")
+        check(len(timeline.audio) == 1 and len(result["audio"]) == 1, "only the DNG sequence brings audio")
+
+        # 2. The open project at 30 fps: the still holds 30 frames there.
+        current = copy.deepcopy(base)
+        current["useCurrentProject"] = True
+        code, result, pool = run(current, root, current_rate="30")
+        check(code == 0 and pool.timelines[0].video[2].spec["endFrame"] == 30,
+              "in an open 30 fps project the still holds 30 frames")
+
+        # 3. Resolve refuses a still in the timeline and on append: the rest lands, the still is reported.
+        code, result, pool = run(copy.deepcopy(base), root, refuse_stills_in_create=True, refuse_still_append=True)
+        check(code == 0 and result["ok"], "a refused still does not fail the send")
+        check([i["route"] for i in result["items"]] == ["dngSequence", "movie"], "the moving clips still land")
+        check(any(f["name"] == "20260314_091502" and "bin" in f["error"] for f in result["failures"]),
+              "the refused still is reported, and said to be in the bin")
+        check(pool.imports[2] == [base["items"][2]["path"]], "the refused still was imported into the bin")
+
+        # 4. Refused in the timeline but accepted on append: it goes on after the moving clips.
+        code, result, pool = run(copy.deepcopy(base), root, refuse_stills_in_create=True)
+        check(code == 0 and [i["route"] for i in result["items"]] == ["dngSequence", "movie", "still"],
+              "a still Resolve refuses in CreateTimelineFromClips is appended instead")
+
+        # 5. Stills only, and none will go on a timeline: a clear failure, not a traceback.
+        stills = copy.deepcopy(base)
+        stills["items"] = [stills["items"][2]]
+        code, result, pool = run(stills, root, refuse_stills_in_create=True, refuse_still_append=True)
+        check(code == 1 and not result["ok"] and "stills" in result["error"],
+              "a stills-only send that cannot be placed fails clearly")
+
+        # 6. A manifest from before routes: pattern means DNG, path means movie.
+        legacy = copy.deepcopy(base)
+        legacy["items"] = [dict(i) for i in legacy["items"][:2]]
+        for entry in legacy["items"]:
+            entry.pop("route")
+        code, result, pool = run(legacy, root)
+        check(code == 0 and [i["route"] for i in result["items"]] == ["dngSequence", "movie"],
+              "a manifest without routes still sends")
+    print("resolve-send selftest: all passed")
+
+
+if __name__ == "__main__":
+    main()

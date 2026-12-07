@@ -47,6 +47,7 @@ enum LookCheck {
     /// `renderer` picks the ffmpeg chain or the Metal path; the source reports which one actually ran.
     static func liveFrames(path: String, width: Int, height: Int, fps: Double, rotation: Int,
                            frameCount: Int, wanted: ClosedRange<Int>, log: Bool = false,
+                           look: ResolvedLook? = nil,
                            renderer: LiveFrameSource.Renderer = .ffmpeg,
                            maxWidth: Int = LiveFrameSource.previewMaxWidth, recovery: Double = 0)
         throws -> (frames: [Int: Image], geometry: LiveFrameSource.Geometry, ran: LiveFrameSource.Renderer) {
@@ -68,7 +69,7 @@ enum LookCheck {
         src.onEnd = { lock.lock(); done = true; lock.unlock() }
         src.onError = { m in lock.lock(); done = true; lock.unlock(); FileHandle.standardError.write(Data("live: \(m)\n".utf8)) }
         try src.start(path: path, width: width, height: height, fps: fps, rotationDegrees: rotation,
-                      maxWidth: maxWidth, frameCount: frameCount, log: log)
+                      maxWidth: maxWidth, frameCount: frameCount, log: log, look: look)
         guard let geo = src.geometry else { throw Failure.live("no geometry") }
         let deadline = Date().addingTimeInterval(300)
         while Date() < deadline {
@@ -82,6 +83,48 @@ enum LookCheck {
         var frames: [Int: Image] = [:]
         for (i, data) in raw { frames[i] = image(bgra: data, width: geo.width, height: geo.height) }
         return (frames, geo, src.activeRenderer)
+    }
+
+    /// A user look from a `.cube` file, imported into a scratch library in the temporary directory — never
+    /// `~/.mcvault/looks` — so a licensed LUT can be checked locally without a lasting copy. Call `cleanup`
+    /// when done; it removes the scratch copy and its derived cube.
+    static func scratchLook(_ path: String, output: DisplayEncoding?) throws
+        -> (resolved: ResolvedLook, look: UserLook, library: LookLibrary, cleanup: () -> Void) {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-lookcheck-\(UUID().uuidString)")
+        let library = LookLibrary(root: base.appendingPathComponent("looks"))
+        let cleanup = { try? FileManager.default.removeItem(at: base); LookTableCache.evict() }
+        let outcomes = library.importFiles([URL(fileURLWithPath: path)])
+        var entry: UserLook?
+        switch outcomes.first?.kind {
+        case .added(let l), .notAppleLog(let l): entry = l
+        case .rejected(let why): cleanup(); throw Failure.live("\(path): \(why)")
+        default: break
+        }
+        guard var look = entry else { cleanup(); throw Failure.live("\(path): not imported") }
+        // A check of the cube itself: play it whatever its name says it was built for.
+        if look.inputSpace != .appleLog { try library.setInputSpace(id: look.id, .appleLog) }
+        if let output { try library.setOutput(id: look.id, output) }
+        look = library.look(id: look.id) ?? look
+        let resolved = ResolvedLook.resolve(.user(look.id), library: library)
+        if let why = resolved.notice { cleanup(); throw Failure.live(why) }
+        return (resolved, look, library, cleanup)
+    }
+
+    /// An RGB image as an 8-bit PNG (sRGB-tagged, which is how the app's untagged BGRA reaches a viewer).
+    static func writePNG(_ img: Image, to url: URL) throws {
+        var bytes = [UInt8](repeating: 255, count: img.width * img.height * 4)
+        for p in 0 ..< img.width * img.height {
+            for c in 0 ..< 3 { bytes[p * 4 + c] = UInt8(min(255, max(0, (img.px[p * 3 + c] * 255).rounded()))) }
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let cg = CGImage(width: img.width, height: img.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                               bytesPerRow: img.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                               provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
+        else { throw Failure.still("cannot encode \(url.path)") }
+        CGImageDestinationAddImage(dest, cg, nil)
+        guard CGImageDestinationFinalize(dest) else { throw Failure.still("cannot write \(url.path)") }
     }
 
     /// Tightly packed ffmpeg-style `bgra` bytes as an RGB image.

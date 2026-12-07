@@ -18,6 +18,16 @@ public struct MountedClip: Identifiable, Sendable, Equatable {
     /// is a stale leftover from a killed daemon, and is reported rather than silently listed as usable.
     public let live: Bool
 
+    public init(mountPoint: URL, clipID: Int64?, clipPath: String?, displayName: String,
+                frameCount: Int, live: Bool) {
+        self.mountPoint = mountPoint
+        self.clipID = clipID
+        self.clipPath = clipPath
+        self.displayName = displayName
+        self.frameCount = frameCount
+        self.live = live
+    }
+
     public var audioURL: URL? {
         let wav = mountPoint.appendingPathComponent(displayName + ".wav")
         return FileManager.default.fileExists(atPath: wav.path) ? wav : nil

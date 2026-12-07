@@ -251,9 +251,7 @@ extension LibraryModel {
         if let fps = filterFPS { parts.append(String(format: "%.2f fps", fps)) }
         if let resolution = filterResolution { parts.append(resolution) }
         if let proxy = filterProxy { parts.append(proxy ? "with proxy" : "without proxy") }
-        if let kind = filterKind {
-            parts.append(kind == .movie ? "DirectLog" : kind == .mlv ? "MLV" : "MCRAW")
-        }
+        if let format = filterFormat { parts.append(ClipFormat.facet(format)) }
         if filterMountedOnly { parts.append("mounted") }
         if let day = filterDay {
             parts.append(Self.dayFmt.string(from: day))
@@ -417,18 +415,18 @@ struct DeleteConfirmSheet: View {
     var body: some View {
         let n = pending.names.count
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "trash")
-                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
+            HStack(alignment: .top, spacing: 14) {
+                SheetGlyph(symbol: "trash", badge: pending.permanent ? "exclamationmark.triangle.fill" : nil)
                 VStack(alignment: .leading, spacing: 6) {
                     Text(pending.permanent ? "Permanently delete \(n) file\(n == 1 ? "" : "s")?"
                          : "Move \(n) clip\(n == 1 ? "" : "s") to the Trash?")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(Theme.Typography.display(15))
                     if let view = pending.view {
-                        Text("From \(view)" + (pending.filters.map { " — filtered to \($0)" } ?? "")
-                             + (pending.mode == .purge ? "" : " · \(model.clips.count) in view"))
-                            .font(Theme.Typography.system(Theme.Typography.caption))
-                            .foregroundStyle(Theme.Accent.text)
+                        Text(("From \(view)" + (pending.filters.map { " — filtered to \($0)" } ?? "")
+                             + (pending.mode == .purge ? "" : " · \(model.clips.count) in view")).uppercased())
+                            .font(Theme.Typography.mono(10))
+                            .tracking(Theme.Typography.tracking(0.06, size: 10))
+                            .foregroundStyle(Theme.Text.primary)
                             .lineLimit(2)
                     }
                     Text("\(model.bytes(pending.bytes)) · \(pending.names.prefix(3).joined(separator: ", "))"
@@ -463,19 +461,22 @@ struct DeleteConfirmSheet: View {
                 TextField("Type DELETE to confirm", text: $confirmation)
                     .textFieldStyle(.roundedBorder)
             }
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
+                // Cancel stays the default: the safe answer is the one Return gives.
                 Button("Cancel", role: .cancel) { model.pendingDelete = nil; dismiss() }
+                    .buttonStyle(SheetButtonStyle(kind: .defaultWhite))
                     .keyboardShortcut(.defaultAction)
                 Button(pending.permanent ? "Delete Permanently" : "Move to Trash", role: .destructive) {
                     model.confirmDelete(confirmation: confirmation)
                     dismiss()
                 }
+                .buttonStyle(SheetButtonStyle(kind: .destructive))
                 .disabled(!pending.canConfirm(confirmation))
             }
         }
-        .padding(20)
-        .frame(width: 430)
+        .padding(22)
+        .frame(width: 452)
     }
 }
 
@@ -593,38 +594,69 @@ struct UnmountBlockedSheet: View {
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
 
+    /// `06-mount`: Finder's "in use by …" alert, in Aperture. An app glyph with a lock badge, the same copy
+    /// as before, a recessed row naming what is held and by whom, and one white default button — white,
+    /// not orange, because it is not Send.
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "eject.slash")
-                    .font(.system(size: 24)).foregroundStyle(Theme.Status.warning)
-                VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 16) {
+                SheetGlyph(symbol: "square.stack.3d.up", badge: "lock.fill")
+                VStack(alignment: .leading, spacing: 5) {
                     Text(problem.count == 1
                          ? "That DNG sequence is still mounted"
                          : "\(problem.count) DNG sequences are still mounted")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(Theme.Typography.display(15))
+                        .foregroundStyle(Theme.Text.primary)
                     Text(problem.holders.isEmpty
                          ? "macOS would not remove the disk."
                          : "\(problem.holders.joined(separator: ", ")) still has the frames open. "
                            + "macOS will not remove a disk another app is using.")
-                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .font(Theme.Typography.system(12.5))
+                        .lineSpacing(2)
                         .foregroundStyle(Theme.Text.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Remove those clips from its media pool, or quit it, then unmount again. "
                          + "The clips themselves are untouched.")
-                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .font(Theme.Typography.system(12.5))
+                        .lineSpacing(2)
                         .foregroundStyle(Theme.Text.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            // `.held`: what stayed mounted, and who holds it.
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(problem.count == 1 ? "1 DNG SEQUENCE" : "\(problem.count) DNG SEQUENCES")
+                        .font(Theme.Typography.mono(11.5))
+                        .foregroundStyle(Theme.Text.primary)
+                    MonoLabel(text: "Still mounted", size: 9.5, tracking: 0.08)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 6) {
+                    LED(state: .warn)
+                    MonoLabel(text: problem.holders.isEmpty ? "Holder unknown" : problem.holders.joined(separator: ", "),
+                              size: 9.5, tracking: 0.08, ink: Theme.Status.warning)
+                }
+            }
+            .padding(.vertical, 9)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(nsColor: Theme.color("#141517"))))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
+            .padding(.leading, 60)
+            .padding(.top, 16)
             HStack {
                 Spacer()
                 Button("OK") { model.unmountProblem = nil; dismiss() }
+                    .buttonStyle(SheetButtonStyle(kind: .defaultWhite))
                     .keyboardShortcut(.defaultAction)
             }
+            .padding(.top, 18)
         }
-        .padding(20)
-        .frame(width: 450)
+        .padding(.top, 22)
+        .padding(.horizontal, 22)
+        .padding(.bottom, 18)
+        .frame(width: 452)
     }
 }
 

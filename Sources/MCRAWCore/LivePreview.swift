@@ -151,6 +151,23 @@ public final class LiveFrameSource {
         didSet { metal?.recovery = highlightRecovery }
     }
 
+    /// The look the chain applies. `start(look:)` sets it; setting it on a running Metal source swaps the
+    /// table from the next frame. ffmpeg reads its cube at start, so a caller restarts (seeks) for that path.
+    public private(set) var look: ResolvedLook = .standard
+    /// True when `start` was given a user look it could not read and is playing Standard instead.
+    public private(set) var lookFellBack = false
+
+    /// Swap the look on a running source. True when Metal took it live; false when the caller has to restart
+    /// the chain (ffmpeg, or no renderer up).
+    @discardableResult
+    public func setLook(_ new: ResolvedLook) -> Bool {
+        look = new
+        guard let metal, activeRenderer == .metal, let url = new.cubeURL(),
+              let table = try? LookTableCache.table(for: url) else { return false }
+        do { try metal.setLook(table: table, analytic: new.analytic) } catch { return false }
+        return true
+    }
+
     /// Requested renderer; set before `start`. Defaults to ffmpeg so existing callers are unchanged.
     public var renderer: Renderer = .ffmpeg
     /// What `start` actually brought up.
@@ -259,13 +276,25 @@ public final class LiveFrameSource {
     /// before closing stdout. Told the count, ffmpeg emits the last frame on time and `onEnd` fires as
     /// soon as it is read, instead of the clip freezing on its penultimate frame every loop.
     ///
-    /// There are no colour arguments: the chain always applies `ColourLUT.standardURL()`, so the app,
-    /// `mcindex preview` and `mcindex lookcheck` cannot disagree about the transform.
+    /// The one colour argument is the look: Standard (`ColourLUT.standardURL()`) unless told otherwise, so
+    /// the app, `mcindex preview` and `mcindex lookcheck` cannot disagree about the transform. `log: true`
+    /// is shorthand for `look: .log`; an explicit `look` wins.
     public func start(path: String, width: Int, height: Int, fps: Double,
                       rotationDegrees: Int, maxWidth: Int = LiveFrameSource.previewMaxWidth,
-                      frameCount: Int = 0, log: Bool = false, startFrame: Int = 0) throws {
+                      frameCount: Int = 0, log: Bool = false, look: ResolvedLook? = nil,
+                      startFrame: Int = 0) throws {
         stop()
         stopped = false
+        self.look = look ?? (log ? .log : .standard)
+        // A user look whose cube went missing or unreadable since it was resolved (deleted behind the app's
+        // back between two seeks) plays Standard: a frame, never a failure card.
+        lookFellBack = false
+        if case .user = self.look.source,
+           self.look.cubeURL().flatMap({ try? LookTableCache.table(for: $0) }) == nil {
+            lastLog += "look cube unreadable; playing Standard\n"
+            self.look = .standard
+            lookFellBack = true
+        }
         // Frames before `startFrame` are decoded and discarded by the filter, so the first delivered
         // frame carries the right index and PTS. Cheaper than it sounds for scrubbing: the cost is one
         // sequential decode up to that point, not a random access.
@@ -307,7 +336,7 @@ public final class LiveFrameSource {
         if renderer == .metal {
             do {
                 try startMetal(path: path, width: width, height: height, rotation: rotated,
-                               outW: outW, outH: outH, frameCount: frameCount, seek: seek, log: log,
+                               outW: outW, outH: outH, frameCount: frameCount, seek: seek,
                                run: run, tail: tail)
                 activeRenderer = .metal
                 return
@@ -340,7 +369,7 @@ public final class LiveFrameSource {
             "-framerate", String(format: "%.6f", fps > 1 ? fps : 24),
             "-i", "pipe:0",
             "-vf", (seek > 0 ? "select='gte(n\\,\(seek))'," : "")
-                + Self.filterChain(rotation: rotated, width: outW, height: outH, log: log,
+                + Self.filterChain(rotation: rotated, width: outW, height: outH, look: self.look,
                                    recovery: highlightRecovery),
         ] + (frameCount > 0 ? ["-frames:v", "\(max(0, frameCount - seek))"] : []) + [
             "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1",
@@ -408,14 +437,20 @@ public final class LiveFrameSource {
     /// ~216 MB of slots at 4000x3000) is set up before the decoder is spawned, so a failure leaves
     /// nothing running and the caller can fall back cleanly.
     private func startMetal(path: String, width: Int, height: Int, rotation: Int, outW: Int, outH: Int,
-                            frameCount: Int, seek: Int, log: Bool, run: DecoderRun,
+                            frameCount: Int, seek: Int, run: DecoderRun,
                             tail: StderrTail) throws {
-        guard let lut = log ? ColourLUT.stillURL() : ColourLUT.standardURL() else {
+        guard let lut = look.cubeURL() else {
             throw MetalFrameRenderer.Err.lut("cube could not be written")
         }
+        // Through the table cache: every seek, loop and resume builds a new renderer, and none of them
+        // should re-read and re-parse the cube the previous one was already playing.
+        let table: CubeFile
+        do { table = try LookTableCache.table(for: lut) }
+        catch { throw MetalFrameRenderer.Err.lut("\(lut.lastPathComponent): \(error)") }
         let renderer = try MetalFrameRenderer(sourceWidth: width, sourceHeight: height,
-                                              outWidth: outW, outHeight: outH, rotation: rotation, lutURL: lut,
-                                              recovery: log ? 0 : highlightRecovery, standardLook: !log)
+                                              outWidth: outW, outHeight: outH, rotation: rotation,
+                                              table: table, analytic: look.analytic,
+                                              recovery: look.analytic ? highlightRecovery : 0)
         let slots = try (0 ..< Self.metalSlots).map { _ in try renderer.makeSlot() }
 
         let link = Pipe()
@@ -558,6 +593,19 @@ public final class LiveFrameSource {
     /// `recovery` > 0 swaps in the standard cube's highlight-recovery variant (ignored with `log`).
     public static func filterChain(rotation: Int, width: Int, height: Int, log: Bool = false,
                                    recovery: Double = 0) -> String {
+        filterChain(rotation: rotation, width: width, height: height, look: log ? .log : .standard,
+                    recovery: recovery)
+    }
+
+    /// The same chain for any look: its cube replaces the standard one in the single lut3d slot.
+    public static func filterChain(rotation: Int, width: Int, height: Int, look: ResolvedLook,
+                                   recovery: Double = 0) -> String {
+        filterChain(rotation: rotation, width: width, height: height,
+                    lutURL: look.cubeURL(recovery: look.analytic ? recovery : 0))
+    }
+
+    /// The chain with an explicit cube (nil: no cube at all, as when the standard one could not be written).
+    public static func filterChain(rotation: Int, width: Int, height: Int, lutURL: URL?) -> String {
         let rot: String
         switch rotation {
         case 90: rot = "transpose=1,"
@@ -567,10 +615,27 @@ public final class LiveFrameSource {
         }
         var chain = "\(rot)scale=\(width):\(height):in_color_matrix=bt2020nc"
             + ":in_range=tv:out_range=pc:flags=area"
-        if let lut = log ? ColourLUT.stillURL() : ColourLUT.standardURL(recovery: recovery) {
-            chain += ",format=rgb48le,lut3d=\(lut.path)"
+        if let lut = lutURL {
+            chain += ",format=rgb48le,lut3d=\(filtergraphEscaped(lut.path))"
         }
         return chain + ",format=bgra"
+    }
+
+    /// A path as a filter option value inside a filtergraph: escaped once for the option parser (`\`, `'`,
+    /// `:`) and once for the graph (`\`, `'`, `[`, `]`, `,`, `;`). The app's own cubes have plain names; this
+    /// is the safety net for a home folder or data root whose path does not.
+    public static func filtergraphEscaped(_ path: String) -> String {
+        var level1 = ""
+        for ch in path {
+            if ch == "\\" || ch == "'" || ch == ":" { level1.append("\\") }
+            level1.append(ch)
+        }
+        var level2 = ""
+        for ch in level1 {
+            if "\\'[],;".contains(ch) { level2.append("\\") }
+            level2.append(ch)
+        }
+        return level2
     }
 }
 

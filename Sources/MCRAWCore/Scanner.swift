@@ -27,8 +27,12 @@ public enum Scanner {
                     found.append(url)
                 case "mov":
                     // Only MotionCam's DirectLog recordings: the same drives hold project proxies and
-                    // renders as .mov, and a shot catalogue is not a media library.
-                    if DirectLog.recognise(filename: url.lastPathComponent) != nil { found.append(url) }
+                    // renders as .mov, and a shot catalogue is not a media library. A movie the stock source
+                    // copied into a day folder (its stock marker lists it) is the phone camera's, never
+                    // DirectLog, whatever its name says; it is catalogued by `StockCamera.index`, not by a scan.
+                    // Photos and phone .mp4s are never discovered at all, marker or not.
+                    if DirectLog.recognise(filename: url.lastPathComponent) != nil,
+                       !StockCamera.isStockPath(url.path) { found.append(url) }
                 default:
                     break
                 }
@@ -53,7 +57,12 @@ public enum Scanner {
         return "Macintosh HD"
     }
 
+    /// One file's row. A file the stock marker vouches for (or under the legacy `Stock/<day>/`) with a photo or
+    /// video extension is a stock row (a Trash restore, say); `discover` never hands such a file to a scan.
     public static func indexOne(url: URL) throws -> Catalog.IndexResult {
+        if StockCamera.isStockPath(url.path), StockCamera.mediaKind(forExtension: url.pathExtension) != nil {
+            return try StockCamera.indexResult(url: url, item: nil, device: nil)
+        }
         if url.pathExtension.lowercased() == "mov" { return try DirectLog.indexOne(url: url) }
         if url.pathExtension.lowercased() == "mlv" { return try MLV.indexOne(url: url) }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)

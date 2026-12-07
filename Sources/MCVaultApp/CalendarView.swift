@@ -2,70 +2,45 @@ import AppKit
 import MCRAWCore
 import SwiftUI
 
-// MARK: - The calendar: month and day detail
+// MARK: - The calendar: an index, not a heatmap
 //
-// Drawn from `design/mockup.html` screen 4 (`.wk`, `.month`, `.day`, `.day.out`, `.day.today`, `.day.has`,
-// `.mos`, `.shade`, `.cnt`, `.lens`, `.offb`, `.day.pick`, `.big`, `.strip`) in `Theme` tokens. The month
-// is a 7-column grid of `--field` days; a shooting day becomes art — up to three posters side by side
-// under an `--artScrim` shade, with the count, the lenses and, when its disk is unplugged, an amber
-// badge. Clicking a day sets the Day filter, rings it, and turns the inspector's column into the day
-// detail (design/NOTES.md): the one 88 pt figure in the app, the day's ledger and its clips.
+// Aperture's `03-calendar.html`: each shooting day shows its count as a 26 pt mono figure and the volume
+// it lives on; days with nothing shot are flat. The picked day is framed in **white** with crop marks,
+// because picking a day is navigation — orange is for the clip. A drawer under the month shows the picked
+// day's clips at true aspect; the only orange on the screen is a selected clip among them. Nothing scrolls
+// under the chrome here, so the OSD and the status capsule are the solid twin of the Smoke.
+//
+// The inspector's column stays the day's (as before): its figures, its ledger and the month's other
+// shooting days, drawn as instruments.
 
-/// The mockup's calendar literals: the CSS writes these as px, not as tokens.
+/// The calendar's literals (`.cal`, `.days`, `.day`, `.drawer`, `.strip`).
 enum CalendarMetrics {
-    /// The month title: `font-size:var(--type-display);line-height:40px`
-    static let titleLine: CGFloat = 40
-    /// `.wk{gap:8px;margin:16px 24px 0}`, `.wk div{padding-left:4px}`
-    static let weekTop: CGFloat = 16
-    static let side: CGFloat = 24
-    static let weekLead: CGFloat = 4
-    /// `.month{grid-auto-rows:136px;gap:8px;margin:8px 24px 0}`
-    static let monthTop: CGFloat = 8
-    static let gap: CGFloat = 8
-    static let cellHeight: CGFloat = 136
-    static let bottom: CGFloat = 24
-    /// `.day{padding:10px 12px}`
-    static let padV: CGFloat = 10
-    static let padH: CGFloat = 12
-    /// `.day.today .tdot{right:12px;top:12px;gap:4px}`, `i{6px}`
-    static let todayInset: CGFloat = 12
-    static let todayDot: CGFloat = 6
-    /// `.day.has .cnt b{line-height:26px}`
-    static let countLine: CGFloat = 26
-    /// `.day.has .lens{right:10px;bottom:12px}`, `.offb{right:10px;top:9px}`
-    static let lensRight: CGFloat = 10
-    static let lensBottom: CGFloat = 12
-    static let badgeTop: CGFloat = 9
-    /// Below this a shooting day drops to its compact labels: the corners would otherwise collide.
-    static let compactWidth: CGFloat = 100
-    static let compactHeight: CGFloat = 96
-    static let compactInset: CGFloat = 6
-    /// The shade: `linear-gradient(180deg,--artScrim,transparent 40%,--artScrim 70%)`
-    static let shadeClear: CGFloat = 0.40
-    static let shadeDark: CGFloat = 0.70
-    /// Posters in a shooting day's mosaic.
-    static let mosaic = 3
-    /// The day detail: `.ic{padding:18px 18px 16px}`, the figure row `margin-top:6px;gap:12px`, its
-    /// side text `padding-bottom:14px`, the ledger `margin-top:10px`, `.hr{margin:12px 0}`
-    static let detailTop: CGFloat = 18
-    static let detailSide: CGFloat = 18
-    static let detailBottom: CGFloat = 16
-    static let figureTop: CGFloat = 6
-    static let figureGap: CGFloat = 12
-    static let figureDrop: CGFloat = 14
-    static let ledgerTop: CGFloat = 10
-    static let rule: CGFloat = 12
-    /// `.strip{grid-template-columns:repeat(7,1fr);gap:4px}`, `.strip img{border-radius:5px}`
-    static let stripColumns = 7
-    static let stripGap: CGFloat = 4
-    static let stripRadius: CGFloat = 5
-    /// Four rows of the strip; a longer day ends in a "+N" cell.
-    static let stripMax = 28
-    /// The buttons: `margin-top:14px`, In Grid `width:110px`
-    static let buttonsTop: CGFloat = 14
-    static let gridButton: CGFloat = 110
-    /// "Also this month" lists this many days, then says how many more.
+    static let titleLine: CGFloat = 38
+    /// `.cal{padding:54px 8px 0}`
+    static let side: CGFloat = 8
+    static let weekLead: CGFloat = 10
+    /// `.days{grid-auto-rows:108px;gap:3px}`
+    static let gap: CGFloat = 3
+    static let cellHeight: CGFloat = 108
+    static let padV: CGFloat = 9
+    static let padH: CGFloat = 10
+    /// `.drawer{bottom:58px;height:218px}`, `.strip{height:150px}`
+    static let drawerHeight: CGFloat = 218
+    static let drawerBottom: CGFloat = 58
+    static let stripHeight: CGFloat = 150
+    /// How many of the day's clips the drawer lays out before "+N · open in Grid".
+    static let stripMax = 24
+    /// The day detail column.
+    static let detailSide: CGFloat = 20
     static let otherDaysMax = 12
+
+    /// `.day` grounds, on the black browser.
+    static let dayEmpty = Color(nsColor: Theme.color("#0b0b0c"))
+    static let dayEmptyHover = Color(nsColor: Theme.color("#121316"))
+    static let dayHas = Color(nsColor: Theme.color("#161719"))
+    static let dayHasHover = Color(nsColor: Theme.color("#1e1f23"))
+    static let dayPicked = Color(nsColor: Theme.color("#202125"))
+    static let dayKeyEdge = Color(nsColor: Theme.color("#2c2e33"))
 }
 
 @MainActor
@@ -84,13 +59,23 @@ enum CalendarFormat {
 
     /// "November 2026"
     static let month = formatter("MMMMyyyy")
+    /// "November"
+    static let monthName = fixed("MMMM")
+    static let year = fixed("yyyy")
+    /// "DEC 2025" in the OSD
+    static let monthShort = fixed("MMM yyyy")
     /// "Saturday · 21 November 2026"
     static let heading = fixed("EEEE · d MMMM yyyy")
+    /// "Saturday"
+    static let weekday = fixed("EEEE")
+    /// "21 November 2026"
+    static let dayMonthYear = fixed("d MMMM yyyy")
     /// "Tue 17 Nov"
     static let short = fixed("EEE d MMM")
     /// "Dec 1", for the days of the next and previous month
     static let outside = fixed("MMM d")
     static let hm = fixed("HH:mm")
+    static let hms = fixed("HH:mm:ss")
 }
 
 /// The clips grouped by the day they were shot, keyed by the start of that day.
@@ -114,12 +99,18 @@ struct ShootingDays {
         return byDay.filter { cal.isDate($0.key, equalTo: month, toGranularity: .month) }
     }
 
-    /// The lenses a day was shot on, as the day's pill reads them: "23 · 117 mm".
+    /// The lenses a day was shot on: "23 · 117 mm".
     static func lenses(_ clips: [Clip]) -> String? {
         let mm = Array(Set(clips.compactMap(\.lensMM).map { Int($0.rounded()) })).sorted()
         guard !mm.isEmpty else { return nil }
         let shown = mm.prefix(3).map(String.init).joined(separator: " · ")
         return shown + (mm.count > 3 ? " +" : "") + " mm"
+    }
+
+    /// Where a day's clips live: "VAULT", or "2 VOLUMES".
+    @MainActor static func source(_ clips: [Clip], model: LibraryModel) -> String {
+        let volumes = Array(Set(clips.map(\.volume))).sorted()
+        return volumes.count == 1 ? model.displayVolume(volumes[0]) : "\(volumes.count) volumes"
     }
 }
 
@@ -127,6 +118,7 @@ struct ShootingDays {
 
 struct CalendarView: View {
     @ObservedObject var model: LibraryModel
+    @Environment(\.chromeInsets) private var insets
 
     private var calendar: Calendar { Calendar.current }
 
@@ -145,31 +137,29 @@ struct CalendarView: View {
     private var weekdays: [String] {
         let symbols = calendar.shortWeekdaySymbols
         let start = calendar.firstWeekday - 1
-        return (0 ..< 7).map { symbols[(start + $0) % 7] }
+        return (0 ..< 7).map { symbols[(start + $0) % 7].uppercased() }
     }
 
     var body: some View {
         let days = ShootingDays(model.dayScope)
+        let monthDays = days.inMonth(model.calendarMonth)
         let cells = cells
         let rows = max(1, cells.count / 7)
         let picked = model.filterDay.map { calendar.startOfDay(for: $0) }
         VStack(spacing: 0) {
+            head(monthDays)
+
             // `.wk`
             HStack(spacing: CalendarMetrics.gap) {
                 ForEach(weekdays, id: \.self) { d in
-                    Text(d)
-                        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-                        .tracking(Theme.Typography.tracking(Theme.Typography.columnTracking, size: Theme.Typography.micro))
-                        .textCase(.uppercase)
-                        .foregroundStyle(Theme.Text.tertiary)
+                    MonoLabel(text: d, size: 9.5, tracking: 0.12)
                         .padding(.leading, CalendarMetrics.weekLead)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(.horizontal, CalendarMetrics.side)
-            .padding(.top, CalendarMetrics.weekTop)
+            .frame(height: 22)
 
-            // `.month`: 136 pt rows when they fit (five weeks do); a six-week month shares the height.
+            // `.days`: 108 pt rows when they fit; a six-week month or a short window shares the height.
             GeometryReader { g in
                 let height = min(CalendarMetrics.cellHeight,
                                  (g.size.height - CalendarMetrics.gap * CGFloat(rows - 1)) / CGFloat(rows))
@@ -189,10 +179,16 @@ struct CalendarView: View {
                     }
                 }
             }
-            .padding(.horizontal, CalendarMetrics.side)
-            .padding(.top, CalendarMetrics.monthTop)
-            .padding(.bottom, CalendarMetrics.bottom)
+
+            DayDrawer(model: model, day: picked, clips: picked.map { days.clips(on: $0) } ?? [],
+                      month: monthDays)
+                .frame(height: CalendarMetrics.drawerHeight)
+                .padding(.top, 10)
         }
+        .padding(.horizontal, CalendarMetrics.side)
+        .padding(.top, insets.top)
+        .padding(.bottom, CalendarMetrics.drawerBottom)
+        .background(Theme.Surface.matte)
         .onAppear {
             // A day picked elsewhere (a saved view) opens its month.
             if let day = model.filterDay, !calendar.isDate(day, equalTo: model.calendarMonth, toGranularity: .month) {
@@ -200,48 +196,119 @@ struct CalendarView: View {
             }
         }
     }
+
+    /// `.cal-head`: the month in SF Pro Display, its sums in mono, and the key.
+    private func head(_ monthDays: [Date: [Clip]]) -> some View {
+        let n = monthDays.values.reduce(0) { $0 + $1.count }
+        return HStack(alignment: .firstTextBaseline, spacing: 14) {
+            (Text(CalendarFormat.monthName.string(from: model.calendarMonth) + " ")
+             + Text(CalendarFormat.year.string(from: model.calendarMonth)).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
+                .font(Theme.Typography.display(20))
+                .tracking(Theme.Typography.tracking(-0.015, size: 20))
+                .foregroundStyle(Theme.Text.primary)
+            (Text("\(monthDays.count)").foregroundStyle(Theme.Text.primary)
+             + Text(" SHOOTING DAY\(monthDays.count == 1 ? "" : "S") · ")
+             + Text(n.formatted()).foregroundStyle(Theme.Text.primary)
+             + Text(" CLIP\(n == 1 ? "" : "S")"))
+                .font(Theme.Typography.mono(10.5))
+                .tracking(Theme.Typography.tracking(0.08, size: 10.5))
+                .foregroundStyle(Theme.Text.tertiary)
+            Spacer(minLength: 8)
+            HStack(spacing: 14) {
+                key(CalendarMetrics.dayHas, "SHOT")
+                key(CalendarMetrics.dayEmpty, "NOTHING SHOT")
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 4)
+        .padding(.top, 4)
+        .frame(height: CalendarMetrics.titleLine)
+    }
+
+    private func key(_ fill: Color, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(fill)
+                .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(CalendarMetrics.dayKeyEdge, lineWidth: 1))
+                .frame(width: 10, height: 10)
+            MonoLabel(text: label, size: 9.5, tracking: 0.1)
+        }
+    }
 }
 
-/// `.day`: a plain `--field` day, a dashed day of the next or previous month, today with its dot, or a
-/// shooting day drawn as art. A picked day takes the tile's ring.
+/// `.day`: flat when nothing was shot; raised, with its count and its volume, when something was. The
+/// picked day takes a white frame and crop marks.
 private struct DayCell: View {
     let date: Date
     let inMonth: Bool
     let clips: [Clip]
     let picked: Bool
     @ObservedObject var model: LibraryModel
+    @State private var hover = false
 
     private var number: String { "\(Calendar.current.component(.day, from: date))" }
     private var today: Bool { Calendar.current.isDateInToday(date) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
-        Group {
+        let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+        let has = !clips.isEmpty
+        let offline = clips.first { model.isOffline($0) }?.volume
+        ZStack(alignment: .topLeading) {
+            shape.fill(!inMonth ? .clear
+                       : picked ? CalendarMetrics.dayPicked
+                       : has ? (hover ? CalendarMetrics.dayHasHover : CalendarMetrics.dayHas)
+                       : (hover ? CalendarMetrics.dayEmptyHover : CalendarMetrics.dayEmpty))
             if !inMonth {
-                // `.day.out`
                 Text(CalendarFormat.outside.string(from: date))
-                    .font(Theme.Typography.system(Theme.Typography.callout))
-                    .foregroundStyle(Theme.Text.tertiary)
+                    .font(Theme.Typography.mono(11))
+                    .foregroundStyle(Theme.Text.tertiary.opacity(0.45))
                     .padding(.vertical, CalendarMetrics.padV).padding(.horizontal, CalendarMetrics.padH)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .overlay(shape.strokeBorder(Theme.Surface.hairline,
-                                                style: StrokeStyle(lineWidth: Theme.Layout.stroke, dash: [3, 3])))
-            } else if clips.isEmpty {
-                plain(shape)
             } else {
-                art(shape)
+                HStack(spacing: 6) {
+                    Text(number)
+                        .font(Theme.Typography.mono(22, weight: Theme.Typography.weightMedium))
+                        .tracking(Theme.Typography.tracking(-0.02, size: 22))
+                        .foregroundStyle(has || today ? Theme.Text.primary : Theme.Text.tertiary)
+                    if today {
+                        MonoLabel(text: "Today", size: 9, tracking: 0.1, ink: Theme.Text.secondary)
+                    }
+                }
+                .padding(.vertical, CalendarMetrics.padV).padding(.horizontal, CalendarMetrics.padH)
+                if has {
+                    GeometryReader { g in
+                        let compact = g.size.width < 100 || g.size.height < 70
+                        // `.src`: where the day lives; amber when its disk is unplugged.
+                        if !compact {
+                            HStack(spacing: 5) {
+                                LED(state: offline != nil ? .warn : .ok, size: 6)
+                                MonoLabel(text: offline ?? ShootingDays.source(clips, model: model), size: 9,
+                                          tracking: 0.1, ink: offline != nil ? Theme.Status.warning : Theme.Text.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.top, 10).padding(.trailing, 10)
+                            .padding(.leading, 28)
+                        }
+                        // `.ct`: the count supports the date; the date is the larger figure.
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Text("\(clips.count)")
+                                .font(Theme.Typography.mono(compact ? 12 : 14, weight: Theme.Typography.weightMedium))
+                                .tracking(Theme.Typography.tracking(-0.01, size: compact ? 12 : 14))
+                                .foregroundStyle(Theme.Text.secondary)
+                            if !compact {
+                                MonoLabel(text: clips.count == 1 ? "clip" : "clips", size: 9, tracking: 0.12)
+                            }
+                        }
+                        .padding(.leading, 10).padding(.bottom, 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    }
+                }
             }
-        }
-        .background {
             if picked {
-                let gap = GridMetrics.ringGap, ring = GridMetrics.ring
-                RoundedRectangle(cornerRadius: Theme.Radius.panel + gap + ring, style: .continuous)
-                    .fill(Theme.Accent.brandLine).padding(-(gap + ring))
-                RoundedRectangle(cornerRadius: Theme.Radius.panel + gap, style: .continuous)
-                    .fill(Theme.Surface.card).padding(-gap)
+                shape.strokeBorder(Color.white.opacity(0.55), lineWidth: 1)
+                CropMarks(length: 10, weight: 1.5).fill(Color.white).padding(4)
             }
         }
         .contentShape(shape)
+        .onHover { hover = $0 && inMonth }
         .highPriorityGesture(TapGesture(count: 2).onEnded {
             guard !clips.isEmpty else { return }
             model.pickDay(date)
@@ -250,256 +317,108 @@ private struct DayCell: View {
         .onTapGesture {
             // A shooting day toggles the Day filter. A picked day that the other filters have since
             // emptied can still be clicked off.
+            guard inMonth else { return }
             if picked { model.pickDay(nil) } else if !clips.isEmpty { model.pickDay(date) }
         }
         .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(inMonth ? "\(CalendarFormat.dayMonthYear.string(from: date)), "
+                            + (clips.isEmpty ? "nothing shot" : "\(clips.count) clips") : "")
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 
     private var help: String {
         guard inMonth, !clips.isEmpty else { return "" }
         var n = "\(clips.count) clip\(clips.count == 1 ? "" : "s")"
-        // A compact day drops its lens pill and offline badge; the tooltip still says both.
+        // The lenses and which disk is unplugged are in the tooltip and in the day panel.
         if let lenses = ShootingDays.lenses(clips) { n += " · \(lenses)" }
         if let offline = clips.first(where: { model.isOffline($0) })?.volume { n += " · \(offline) not connected" }
         return picked ? "\(n) · click to clear the day" : "\(n) · click to filter to this day, double-click to open it in Grid"
     }
-
-    /// `.day`, `.day.today`
-    private func plain(_ shape: RoundedRectangle) -> some View {
-        Text(number)
-            .font(Theme.Typography.system(Theme.Typography.callout, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(today ? Theme.Accent.text : Theme.Text.secondary)
-            .padding(.vertical, CalendarMetrics.padV).padding(.horizontal, CalendarMetrics.padH)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .topTrailing) {
-                if today { TodayMark(ink: Theme.Accent.text).padding(CalendarMetrics.todayInset) }
-            }
-            .background(shape.fill(Theme.Surface.field))
-            .overlay(shape.strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-    }
-
-    /// `.day.has`: the mosaic under the shade, the date, the count, the lenses, and an offline badge.
-    private func art(_ shape: RoundedRectangle) -> some View {
-        let offline = clips.first { model.isOffline($0) }?.volume
-        return ZStack {
-            // `.mos`: equal slices, each poster cropped to fill its slice. The posters sit in overlays so
-            // their fill size cannot push the day out of its row.
-            Theme.Surface.art.overlay {
-                HStack(spacing: 0) {
-                    ForEach(Self.mosaic(clips), id: \.id) { clip in
-                        Color.clear
-                            .overlay { Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art) }
-                            .clipped()
-                    }
-                }
-            }
-            LinearGradient(stops: [.init(color: Theme.Surface.artScrim, location: 0),
-                                   .init(color: .clear, location: CalendarMetrics.shadeClear),
-                                   .init(color: Theme.Surface.artScrim, location: CalendarMetrics.shadeDark)],
-                           startPoint: .top, endPoint: .bottom)
-        }
-        .overlay {
-            GeometryReader { cell in
-                if cell.size.width < CalendarMetrics.compactWidth || cell.size.height < CalendarMetrics.compactHeight {
-                    compactLabels(offline: offline)
-                } else {
-                    labels(offline: offline)
-                }
-            }
-        }
-        .clipShape(shape)
-    }
-
-    private var dateLabel: some View {
-        Text(number)
-            .font(Theme.Typography.system(Theme.Typography.callout, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(Theme.Surface.artInk)
-            .padding(.top, CalendarMetrics.padV).padding(.leading, CalendarMetrics.padH)
-    }
-
-    /// The design's day: the date, the count over "clips", the lenses, and the offline badge or Today.
-    private func labels(offline: String?) -> some View {
-        ZStack {
-            dateLabel
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            Group {
-                if let offline {
-                    OfflineBadge(text: offline)
-                        .help("\(offline) is not connected: these clips are readable, not playable")
-                        .padding(.top, CalendarMetrics.badgeTop).padding(.trailing, CalendarMetrics.lensRight)
-                } else if today {
-                    TodayMark(ink: Theme.Surface.artInk).padding(CalendarMetrics.todayInset)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            VStack(alignment: .leading, spacing: 0) {
-                Text("\(clips.count)")
-                    .font(Theme.Typography.system(Theme.Typography.title, weight: BrowserMetrics.titleWeight))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.tileTracking, size: Theme.Typography.title))
-                    .foregroundStyle(Theme.Surface.artInk)
-                    .frame(height: CalendarMetrics.countLine)
-                Text(clips.count == 1 ? "clip" : "clips")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Surface.artMeta)
-            }
-            .padding(.bottom, CalendarMetrics.padV).padding(.leading, CalendarMetrics.padH)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            Group {
-                if let lenses = ShootingDays.lenses(clips) {
-                    ArtPill(text: lenses)
-                        .padding(.bottom, CalendarMetrics.lensBottom).padding(.trailing, CalendarMetrics.lensRight)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        }
-    }
-
-    /// A day too small for the design's four corners (a narrow or short window): the date at top left,
-    /// and at bottom right the count, with the offline glyph before it. The lenses, and which disk is
-    /// unplugged, are in the day's tooltip and in the day detail.
-    private func compactLabels(offline: String?) -> some View {
-        ZStack {
-            HStack(spacing: Theme.Space.xxs) {
-                dateLabel
-                if today && offline == nil {
-                    Circle().fill(Theme.Accent.brandLine)
-                        .frame(width: CalendarMetrics.todayDot, height: CalendarMetrics.todayDot)
-                        .padding(.top, CalendarMetrics.padV)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            HStack(spacing: Theme.Space.xxs) {
-                if offline != nil { OfflineBadge(text: nil) }
-                Text("\(clips.count)")
-                    .font(Theme.Typography.system(Theme.Typography.body, weight: BrowserMetrics.titleWeight))
-                    .foregroundStyle(Theme.Surface.artInk)
-            }
-            .padding(.bottom, CalendarMetrics.compactInset).padding(.trailing, CalendarMetrics.compactInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        }
-    }
-
-    /// Up to three posters spread across the day: its first clip, its middle one and its last.
-    static func mosaic(_ clips: [Clip]) -> [Clip] {
-        guard clips.count > CalendarMetrics.mosaic else { return clips }
-        let last = clips.count - 1
-        return [0, last / 2, last].map { clips[$0] }
-    }
 }
 
-/// `.tdot`: "• Today", the dot in `--brandLine`.
-private struct TodayMark: View {
-    let ink: Color
-
-    var body: some View {
-        HStack(spacing: Theme.Space.xxs) {
-            Circle().fill(Theme.Accent.brandLine)
-                .frame(width: CalendarMetrics.todayDot, height: CalendarMetrics.todayDot)
-            Text("Today")
-        }
-        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-        .foregroundStyle(ink)
-    }
-}
-
-// MARK: - Day detail
-
-/// The inspector's column in Calendar: the picked day, then the month's other shooting days. With no
-/// day picked, the month's shooting days alone and how to pick one.
-struct DayDetailColumn: View {
+/// `.drawer`: the picked day — its name, its count and where it lives, the way into Grid or List, and its
+/// clips at true aspect. With no day picked, how to pick one.
+private struct DayDrawer: View {
     @ObservedObject var model: LibraryModel
-
-    var body: some View {
-        let days = ShootingDays(model.dayScope)
-        let day = model.filterDay.map { Calendar.current.startOfDay(for: $0) }
-        let month = day.map(LibraryModel.monthStart) ?? model.calendarMonth
-        ScrollView(.vertical) {
-            VStack(spacing: InspectorMetrics.gap) {
-                if let day {
-                    DayCard(day: day, clips: days.clips(on: day), model: model)
-                    OtherDaysCard(title: "Also this month", note: nil,
-                                  days: days.inMonth(month).filter { $0.key != day }, model: model)
-                } else {
-                    PickDayCard(month: month, days: days.inMonth(month))
-                    OtherDaysCard(title: "Shooting days", note: CalendarFormat.month.string(from: month),
-                                  days: days.inMonth(month), model: model)
-                }
-            }
-        }
-        .scrollIndicators(.never)
-    }
-}
-
-/// The day's card: the date, the count at 88 pt with where the clips are, the ledger, the clips as a
-/// strip of letterboxed posters, and the way into List or Grid.
-private struct DayCard: View {
-    let day: Date
+    let day: Date?
     let clips: [Clip]
-    @ObservedObject var model: LibraryModel
+    let month: [Date: [Clip]]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Eyebrow(text: CalendarFormat.heading.string(from: day))
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let day {
+                if clips.isEmpty {
+                    Text("No clips on \(CalendarFormat.short.string(from: day)) pass the other filters. Days with footage are the raised squares.")
+                        .font(Theme.Typography.system(12.5))
+                        .foregroundStyle(Theme.Text.tertiary)
+                        .frame(maxHeight: .infinity, alignment: .center)
+                } else {
+                    strip
+                }
+            } else {
+                let n = month.values.reduce(0) { $0 + $1.count }
+                Text(month.isEmpty
+                     ? "Nothing in view was shot this month. Step to another month with ‹ › in the strip above."
+                     : "\(n) clip\(n == 1 ? "" : "s") on \(month.count) day\(month.count == 1 ? "" : "s"). Click a day to filter to it; double-click opens it in Grid.")
+                    .font(Theme.Typography.system(12.5))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .frame(maxHeight: .infinity, alignment: .center)
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).fill(Theme.Glass.solidFill))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous)
+            .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
+    }
 
-            // `.big`: `--type-display88`, weight 650, -0.04em, on a 1.05 line. The day's clip count, as
-            // the mockup's "21 clips" reads (design/PORT-NOTES.md).
-            HStack(alignment: .bottom, spacing: CalendarMetrics.figureGap) {
-                Text("\(clips.count)")
-                    .font(Theme.Typography.system(Theme.Typography.display88, weight: Theme.Typography.weightDisplay))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.heroTracking, size: Theme.Typography.display88))
+    /// `.dh`
+    private var header: some View {
+        HStack(spacing: 12) {
+            if let day {
+                (Text(CalendarFormat.weekday.string(from: day) + " ")
+                 + Text(CalendarFormat.dayMonthYear.string(from: day)).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
+                    .font(Theme.Typography.display(15))
                     .foregroundStyle(Theme.Text.primary)
                     .lineLimit(1)
-                    .fixedSize()
-                    .frame(height: Theme.Typography.display88 * Theme.Typography.lineHero)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(clips.count == 1 ? "clip" : "clips")
-                        .font(Theme.Typography.system(Theme.Typography.section, weight: Theme.Typography.weightSemibold))
-                        .foregroundStyle(Theme.Text.primary)
-                    Text(location)
-                        .font(Theme.Typography.system(Theme.Typography.caption))
+                if clips.isEmpty {
+                    MonoLabel(text: "Nothing shot", size: 10.5, tracking: 0.06)
+                } else {
+                    (Text("\(clips.count)").foregroundStyle(Theme.Text.primary)
+                     + Text(" CLIP\(clips.count == 1 ? "" : "S") · \(location.uppercased())"))
+                        .font(Theme.Typography.mono(10.5))
+                        .tracking(Theme.Typography.tracking(0.06, size: 10.5))
                         .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1).truncationMode(.middle)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .padding(.bottom, CalendarMetrics.figureDrop)
-            }
-            .padding(.top, CalendarMetrics.figureTop)
-
-            if clips.isEmpty {
-                Text("Nothing on this day passes the other filters.")
-                    .font(Theme.Typography.system(Theme.Typography.callout))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .padding(.top, CalendarMetrics.ledgerTop)
-                InspectorButton(title: "Clear the day", glyph: "xmark", help: "Clear the Day filter") {
-                    model.pickDay(nil)
+                Spacer(minLength: 8)
+                if !clips.isEmpty {
+                    ApertureButton(title: "Show \(clips.count) in Grid", glyph: "square.grid.2x2", height: 28,
+                                   help: "Show this day’s clips as a contact sheet") { model.mode = .grid }
+                        .fixedSize()
+                    ApertureButton(title: "List", glyph: "list.bullet", height: 28,
+                                   help: "Show this day’s clips in the list") { model.mode = .list }
+                        .fixedSize()
+                } else {
+                    ApertureButton(title: "Clear the day", glyph: "xmark", height: 28,
+                                   help: "Clear the Day filter") { model.pickDay(nil) }
+                        .fixedSize()
                 }
-                .padding(.top, CalendarMetrics.buttonsTop)
             } else {
-                ledger.padding(.top, CalendarMetrics.ledgerTop)
-
-                Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                    .padding(.vertical, CalendarMetrics.rule)
-
-                CardHead(title: "The day’s clips") { HeadNote(text: span) }
-                strip
-
-                HStack(spacing: InspectorMetrics.rowGap) {
-                    FillButton(title: "Show \(clips.count) in List", glyph: "list.bullet",
-                               help: "Show this day’s clips in the list") { model.mode = .list }
-                    InspectorButton(title: "In Grid", glyph: "square.grid.2x2",
-                                    help: "Show this day’s clips as tiles") { model.mode = .grid }
-                        .frame(width: CalendarMetrics.gridButton)
-                }
-                .padding(.top, CalendarMetrics.buttonsTop)
+                Text("Pick a shooting day")
+                    .font(Theme.Typography.display(15))
+                    .foregroundStyle(Theme.Text.primary)
+                Spacer(minLength: 0)
             }
         }
-        .padding(.top, CalendarMetrics.detailTop + Theme.Layout.stroke)
-        .padding(.horizontal, CalendarMetrics.detailSide + Theme.Layout.stroke)
-        .padding(.bottom, CalendarMetrics.detailBottom + Theme.Layout.stroke)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .themeCard()
+        .frame(height: 30)
     }
 
-    /// "RAAJ › 20261121" when the day is one folder; otherwise how many folders and volumes.
+    /// "VAULT › 20251213" when the day is one folder; otherwise how many folders and volumes.
     private var location: String {
         let folders = Set(clips.map { ($0.path as NSString).deletingLastPathComponent })
         let volumes = Set(clips.map(\.volume))
@@ -512,32 +431,216 @@ private struct DayCard: View {
         return "\(volumes.count) volumes · \(folders.count) folders"
     }
 
-    private var times: [Date] { clips.compactMap(\.shotAt).map { Date(timeIntervalSince1970: $0) } }
+    /// `.strip`: the day's clips at true aspect, 150 pt tall, shot times as their index. Clicking one
+    /// opens it in Grid, as the day's strip always has; a day with more than fits ends in "+N".
+    private var strip: some View {
+        let shown = Array(clips.prefix(CalendarMetrics.stripMax))
+        let rest = clips.count - shown.count
+        let h = CalendarMetrics.stripHeight
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: GridMetrics.gutter) {
+                ForEach(shown, id: \.id) { clip in
+                    DrawerFrame(clip: clip, model: model, height: h)
+                }
+                if rest > 0 {
+                    Button { model.mode = .grid } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("+\(rest)")
+                                .font(Theme.Typography.mono(26, weight: Theme.Typography.weightMedium))
+                                .tracking(Theme.Typography.tracking(-0.03, size: 26))
+                                .foregroundStyle(Theme.Text.primary)
+                            MonoLabel(text: "More on this day", size: 9.5, tracking: 0.1)
+                            MonoLabel(text: "Open in Grid", size: 9.5, tracking: 0.1)
+                        }
+                        .padding(12)
+                        .frame(width: h, height: h, alignment: .bottomLeading)
+                        .background(RoundedRectangle(cornerRadius: 2).fill(CalendarMetrics.dayEmpty))
+                        .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(Theme.Surface.hairline, lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open all \(clips.count) of this day’s clips in Grid")
+                }
+            }
+        }
+        .frame(height: h)
+    }
+}
 
-    /// "13:40 → 15:22"
-    private var span: String {
-        guard let a = times.first, let b = times.last else { return "" }
-        return a == b ? CalendarFormat.hm.string(from: a) : "\(CalendarFormat.hm.string(from: a)) → \(CalendarFormat.hm.string(from: b))"
+/// A clip in the day's strip: the contact sheet's frame at a fixed height, its shot time as the index.
+private struct DrawerFrame: View {
+    let clip: Clip
+    @ObservedObject var model: LibraryModel
+    let height: CGFloat
+    @ObservedObject private var aspects = PosterAspects.shared
+    @State private var hover = false
+
+    var body: some View {
+        let selected = model.selectedIds.contains(clip.id)
+        let anchor = model.selection == clip.id
+        let width = max(40, aspects.aspect(for: clip) * height)
+        let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
+        ZStack {
+            Theme.Surface.art
+                .overlay { Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art) }
+                .clipped()
+            HStack(spacing: 8) {
+                Text(InspectorFormat.timeOfDay(clip) ?? "—").fontWeight(.medium)
+                Text(ClipFormat.tile(clip)).foregroundStyle(Color.white.opacity(0.78))
+                if clip.isStock { Text("STOCK").foregroundStyle(Color.white.opacity(0.78)) }
+                Spacer(minLength: 0)
+                if let d = clip.durationS { Text(String(format: "%.1f s", d)) }
+            }
+            .font(Theme.Typography.mono(10))
+            .tracking(Theme.Typography.tracking(0.08, size: 10))
+            .foregroundStyle(Color.white)
+            .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
+            .lineLimit(1)
+            .padding(.horizontal, 10).padding(.top, 9)
+            .frame(maxHeight: .infinity, alignment: .top)
+            if hover || anchor {
+                Text((clip.path as NSString).lastPathComponent)
+                    .font(Theme.Typography.mono(11))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1).truncationMode(.middle)
+                    .padding(.horizontal, 10).padding(.bottom, 9).padding(.top, 22)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+            if anchor { CropMarks(length: 14, weight: 1.5).fill(Color.white).padding(GridMetrics.marksInset) }
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .overlay { if selected { shape.strokeBorder(Theme.Signal.fill, lineWidth: 2) } }
+        .contentShape(shape)
+        .onHover { hover = $0 }
+        .onTapGesture {
+            model.mode = .grid
+            model.click(clip)
+        }
+        .help("\((clip.path as NSString).lastPathComponent) · open in Grid")
+    }
+}
+
+// MARK: - Day detail
+
+/// The inspector's column in Calendar: the picked day as instruments, then the month's other shooting
+/// days. With no day picked, the month's shooting days alone and how to pick one.
+struct DayDetailColumn: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let days = ShootingDays(model.dayScope)
+        let day = model.filterDay.map { Calendar.current.startOfDay(for: $0) }
+        let month = day.map(LibraryModel.monthStart) ?? model.calendarMonth
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                if let day {
+                    DayPanel(day: day, clips: days.clips(on: day), model: model)
+                    OtherDays(title: "Also this month", note: nil,
+                              days: days.inMonth(month).filter { $0.key != day }, model: model)
+                } else {
+                    PickDayPanel(month: month, days: days.inMonth(month))
+                    OtherDays(title: "Shooting days", note: CalendarFormat.monthShort.string(from: month),
+                              days: days.inMonth(month), model: model)
+                }
+            }
+            .padding(.bottom, 18)
+        }
+        .scrollIndicators(.never)
+    }
+}
+
+/// The picked day: its name, four readouts, its ledger, and the way into List or Grid.
+private struct DayPanel: View {
+    let day: Date
+    let clips: [Clip]
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let frames = clips.reduce(0) { $0 + $1.videoFrames }
+        let fpsSet = Set(clips.compactMap(\.fps).map { String(format: "%.2f", $0) })
+        VStack(alignment: .leading, spacing: 0) {
+            MonoLabel(text: CalendarFormat.heading.string(from: day), size: 10, tracking: 0.1)
+                .padding(.bottom, 8)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(clips.count)")
+                    .font(Theme.Typography.display(24))
+                    .foregroundStyle(Theme.Text.primary)
+                Text(clips.count == 1 ? "clip" : "clips")
+                    .font(Theme.Typography.display(24, weight: Theme.Typography.weightMedium))
+                    .foregroundStyle(Theme.Text.tertiary)
+            }
+            MonoLabel(text: location, size: 10, tracking: 0.1)
+                .truncationMode(.middle)
+                .padding(.top, 7)
+
+            if clips.isEmpty {
+                Text("Nothing on this day passes the other filters.")
+                    .font(Theme.Typography.system(12.5))
+                    .foregroundStyle(Theme.Text.secondary)
+                    .padding(.top, 14)
+                ApertureButton(title: "Clear the day", glyph: "xmark", help: "Clear the Day filter") {
+                    model.pickDay(nil)
+                }
+                .padding(.top, 14)
+            } else {
+                Readouts(items: [
+                    .init(value: "\(clips.count)", label: "Clips"),
+                    .init(value: frames.formatted(), label: "Frames"),
+                    .init(value: String(format: "%.1f s", clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }), label: "Duration"),
+                    .init(value: fpsSet.count > 1 ? "MIXED" : (fpsSet.first ?? "—"), label: "FPS",
+                          tone: fpsSet.count > 1 ? .warn : .normal),
+                ])
+                .padding(.top, 16)
+                ledger.padding(.top, 14)
+                HStack(spacing: 8) {
+                    ApertureButton(title: "Show \(clips.count) in List", glyph: "list.bullet",
+                                   help: "Show this day’s clips in the list") { model.mode = .list }
+                    ApertureButton(title: "In Grid", glyph: "square.grid.2x2",
+                                   help: "Show this day’s clips as a contact sheet") { model.mode = .grid }
+                }
+                .padding(.top, 14)
+            }
+        }
+        .padding(.horizontal, CalendarMetrics.detailSide)
+        .padding(.top, 18)
+        .padding(.bottom, 18)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
     }
 
+    /// "VAULT › 20261121" when the day is one folder; otherwise how many folders and volumes.
+    private var location: String {
+        let folders = Set(clips.map { ($0.path as NSString).deletingLastPathComponent })
+        let volumes = Set(clips.map(\.volume))
+        if clips.isEmpty { return "Nothing shot" }
+        if folders.count == 1, let folder = folders.first, let volume = volumes.first {
+            return "\(model.displayVolume(volume)) › \((folder as NSString).lastPathComponent)"
+        }
+        if volumes.count == 1, let volume = volumes.first {
+            return "\(model.displayVolume(volume)) · \(folders.count) folders"
+        }
+        return "\(volumes.count) volumes · \(folders.count) folders"
+    }
+
+    private var times: [Date] { clips.compactMap(\.shotAt).map { Date(timeIntervalSince1970: $0) } }
+
     private var ledger: some View {
-        let t = InspectorFormat.time
+        let t = CalendarFormat.hms
         let range = times.first.map { a in
             let b = times.last ?? a
             return a == b ? t.string(from: a) : "\(t.string(from: a)) – \(t.string(from: b))"
         } ?? "—"
-        let frames = NumberFormatter.localizedString(from: NSNumber(value: clips.reduce(0) { $0 + $1.numFrames }),
-                                                     number: .decimal)
         let fps = InspectorFormat.distinct(clips.compactMap(\.fps).map { String(format: "%.2f", $0) })
         return VStack(alignment: .leading, spacing: 0) {
-            LedgerRow(key: "Time range", value: range)
-            LedgerRow(key: "Total size", value: model.bytes(clips.reduce(0) { $0 + $1.fileSize }))
-            LedgerRow(key: "Frames", value: frames)
-            LedgerRow(key: "Devices", value: InspectorFormat.distinct(clips.map { $0.deviceModel ?? "—" }))
-            LedgerRow(key: "Lenses", value: InspectorFormat.distinct(clips.compactMap(\.lensMM).map(InspectorFormat.lens),
-                                                                     counted: true))
-            LedgerRow(key: "Frame rate", value: fps == "—" ? fps : fps + " fps")
-            LedgerRow(key: "Ratings", value: ratings)
+            DataRow(key: "Time range", value: range)
+            DataRow(key: "Total size", value: model.bytes(clips.reduce(0) { $0 + $1.fileSize }))
+            DataRow(key: "Devices", value: InspectorFormat.distinct(clips.map { $0.deviceModel ?? "—" }))
+            DataRow(key: "Lenses", value: InspectorFormat.distinct(clips.compactMap(\.lensMM).map(InspectorFormat.lens),
+                                                                    counted: true))
+            DataRow(key: "Frame rate", value: fps == "—" ? fps : fps + " fps")
+            DataRow(key: "Review", value: ratings)
         }
     }
 
@@ -552,68 +655,36 @@ private struct DayCard: View {
         if rejects > 0 { parts.append("\(rejects) reject\(rejects == 1 ? "" : "s")") }
         return parts.isEmpty ? "None set" : parts.joined(separator: " · ")
     }
-
-    /// `.strip`: seven across, each poster letterboxed in 3:4 on `--art`. Clicking one opens it in Grid.
-    private var strip: some View {
-        let overflow = clips.count > CalendarMetrics.stripMax
-        let shown = overflow ? Array(clips.prefix(CalendarMetrics.stripMax - 1)) : clips
-        let thumb = RoundedRectangle(cornerRadius: CalendarMetrics.stripRadius, style: .continuous)
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: CalendarMetrics.stripGap),
-                                        count: CalendarMetrics.stripColumns),
-                         spacing: CalendarMetrics.stripGap) {
-            ForEach(shown, id: \.id) { clip in
-                Poster(id: clip.id, version: model.posterVersion, fit: true, matte: Theme.Surface.art)
-                    .aspectRatio(GridMetrics.aspect, contentMode: .fit)
-                    .clipShape(thumb)
-                    .contentShape(thumb)
-                    .onTapGesture {
-                        model.mode = .grid
-                        model.click(clip)
-                    }
-                    .help("\((clip.path as NSString).lastPathComponent) · open in Grid")
-            }
-            if overflow {
-                Text("+\(clips.count - shown.count)")
-                    .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
-                    .foregroundStyle(Theme.Surface.artMeta)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .aspectRatio(GridMetrics.aspect, contentMode: .fit)
-                    .background(thumb.fill(Theme.Surface.art))
-            }
-        }
-    }
 }
 
 /// With no day picked: the month, and how to pick a day.
-private struct PickDayCard: View {
+private struct PickDayPanel: View {
     let month: Date
     let days: [Date: [Clip]]
 
     var body: some View {
         let n = days.values.reduce(0) { $0 + $1.count }
-        VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            Eyebrow(text: CalendarFormat.month.string(from: month))
+        VStack(alignment: .leading, spacing: 8) {
+            MonoLabel(text: CalendarFormat.month.string(from: month), size: 10, tracking: 0.1)
             Text(days.isEmpty ? "No shooting days" : "Pick a shooting day")
-                .font(Theme.Typography.system(Theme.Typography.section, weight: Theme.Typography.weightSemibold))
+                .font(Theme.Typography.display(24))
+                .tracking(Theme.Typography.tracking(-0.02, size: 24))
                 .foregroundStyle(Theme.Text.primary)
             Text(days.isEmpty
                  ? "Nothing in view was shot this month. Step to another month with ‹ ›."
                  : "\(n) clip\(n == 1 ? "" : "s") on \(days.count) day\(days.count == 1 ? "" : "s"). Click a day to filter to it; double-click opens it in Grid.")
-                .font(Theme.Typography.system(Theme.Typography.callout))
+                .font(Theme.Typography.system(12.5))
                 .foregroundStyle(Theme.Text.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, CalendarMetrics.detailTop + Theme.Layout.stroke)
-        .padding(.horizontal, CalendarMetrics.detailSide + Theme.Layout.stroke)
-        .padding(.bottom, CalendarMetrics.detailBottom + Theme.Layout.stroke)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .themeCard()
+        .padding(.horizontal, CalendarMetrics.detailSide)
+        .padding(.vertical, 18)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
     }
 }
 
-/// "Also this month": one ledger row per shooting day, newest first, with its lenses or, when its
-/// disk is unplugged, that in `--warning`. Clicking a row picks the day.
-private struct OtherDaysCard: View {
+/// The month's shooting days, newest first, one mono row each. Clicking a row picks the day.
+private struct OtherDays: View {
     let title: String
     let note: String?
     let days: [Date: [Clip]]
@@ -623,65 +694,46 @@ private struct OtherDaysCard: View {
         let ordered = days.keys.sorted(by: >)
         let shown = ordered.prefix(CalendarMetrics.otherDaysMax)
         VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: title) { if let note { HeadNote(text: note) } }
+            BlockHead(title: title, note: note?.uppercased())
             if ordered.isEmpty {
-                Text("No other shooting days this month.")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
+                SidebarNote(text: "No other shooting days this month")
+                    .padding(.horizontal, -10)
             } else {
-                // `.ledger{grid-template-columns:96px 1fr auto}`
-                Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                    ForEach(Array(shown), id: \.self) { day in
-                        row(day, clips: days[day] ?? [])
-                    }
+                ForEach(Array(shown), id: \.self) { day in
+                    row(day, clips: days[day] ?? [])
                 }
-                .font(Theme.Typography.system(Theme.Typography.callout).monospacedDigit())
                 if ordered.count > shown.count {
-                    Text("and \(ordered.count - shown.count) more")
-                        .font(Theme.Typography.system(Theme.Typography.caption))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .padding(.top, Theme.Space.xxs)
+                    MonoLabel(text: "and \(ordered.count - shown.count) more", size: 10, tracking: 0.06)
+                        .padding(.top, 4)
                 }
             }
         }
-        .inspectorCard()
+        .padding(.horizontal, CalendarMetrics.detailSide)
+        .padding(.top, 16)
     }
 
     private func row(_ day: Date, clips: [Clip]) -> some View {
         let offline = clips.first { model.isOffline($0) }?.volume
         let n = clips.count
-        let pick = { model.pickDay(day) }
-        let help = "Pick \(CalendarFormat.short.string(from: day))"
-        return GridRow {
-            Text(CalendarFormat.short.string(from: day))
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: InspectorMetrics.ledgerKey, alignment: .leading)
-                .ledgerCell(help: help, action: pick)
-            Text("\(n) clip\(n == 1 ? "" : "s") · \(model.bytes(clips.reduce(0) { $0 + $1.fileSize }))")
-                .foregroundStyle(Theme.Text.primary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .ledgerCell(help: help, action: pick)
-            Group {
+        return Button { model.pickDay(day) } label: {
+            HStack(spacing: 0) {
+                MonoLabel(text: CalendarFormat.short.string(from: day))
+                    .frame(width: 104, alignment: .leading)
+                Text("\(n) clip\(n == 1 ? "" : "s") · \(model.bytes(clips.reduce(0) { $0 + $1.fileSize }))")
+                    .foregroundStyle(Theme.Text.primary)
+                Spacer(minLength: 8)
                 if let offline {
                     Text("\(offline) offline").foregroundStyle(Theme.Status.warning)
                 } else {
                     Text(ShootingDays.lenses(clips) ?? "").foregroundStyle(Theme.Text.tertiary)
                 }
             }
-            .padding(.leading, Theme.Space.s)
-            .ledgerCell(help: help, action: pick)
-        }
-    }
-}
-
-private extension View {
-    /// A cell of the "Also this month" ledger: one line, 19 pt, and a click picks its day.
-    func ledgerCell(help: String, action: @escaping () -> Void) -> some View {
-        self
+            .font(Theme.Typography.mono(11.5))
             .lineLimit(1)
-            .frame(height: InspectorMetrics.ledgerRow)
+            .frame(height: 22)
             .contentShape(Rectangle())
-            .onTapGesture(perform: action)
-            .help(help)
+        }
+        .buttonStyle(.plain)
+        .help("Pick \(CalendarFormat.short.string(from: day))")
     }
 }

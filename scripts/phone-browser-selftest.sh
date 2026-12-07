@@ -44,8 +44,10 @@ at() { grep -n -F -- "$1" "$FAKE_ADB_LOG" | head -1 | cut -d: -f1 | grep . || ec
 sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 echo "folder listing (one batched stat per folder)"
+# With no folder named, `phone ls` lists the first MotionCam folder discovery finds — here the only one.
+check "no folder named: the discovered root" "$(mc phone ls | tail -1)" "3 folder(s), 2 clip(s) in $R"
 : > "$FAKE_ADB_LOG"
-out=$(mc phone ls)
+out=$(mc phone ls "$R")
 check "root: 3 folders, 2 clips" "$(echo "$out" | tail -1)" "3 folder(s), 2 clip(s) in $R"
 check "size and name parsed" "$(echo "$out" | grep -c $'^F\t64\t2026-11-21 09:00\ta.mcraw$')" "1"
 check "single quote in a name survives" "$(echo "$out" | grep -c $'^F\t16\t.*\tit\'s quoted.mcraw$')" "1"
@@ -156,6 +158,37 @@ out=$(mc offload "$D/dest" --mode offload 2>&1)
 check "both copied and removed" "$(echo "$out" | grep -o 'copied [0-9]*, skipped [0-9]*, failed [0-9]*')" "copied 2, skipped 0, failed 0"
 check "phone source empty" "$(clips_on_phone)" "0"
 check "every file is on disk" "$(find "$D/dest" -name '*.mcraw' | wc -l | tr -d ' ')" "7"
+
+echo "two MotionCam folders: DCIM (DirectLog) and Documents (MCRAW), listed and copied together"
+# The owner's phone: a current build writes DirectLog movies to DCIM/MotionCam while MCRAW containers sit in
+# Documents/MotionCam. Discovery used to keep the first folder and hide the second.
+DC="$FAKE_ADB_ROOT/sdcard/DCIM/MotionCam"
+RD=/sdcard/DCIM/MotionCam
+mkdir -p "$DC/Trip"
+printf '%.0s1' {1..30} > "$DC/261205_101512_VIDEO_23mm_LogC3_ARRI-WG3.mov"
+printf '%.0s2' {1..31} > "$DC/Trip/261203_090000_VIDEO_23mm_LogC3_ARRI-WG3.mov"
+printf '%.0s3' {1..9}  > "$DC/261205_101900.dng"
+printf '%.0s4' {1..40} > "$SRC/261205_102010_VIDEO_23mm.mcraw"
+printf '%.0s5' {1..41} > "$SRC/Sub Folder/261204_180501_VIDEO_117mm.mcraw"
+out=$(mc phone sources)
+check "both folders, DCIM first" "$(echo "$out" | cut -f1,2 | head -2 | tr '\t\n' ' |')" "DCIM 2|DOCUMENTS 2|"
+check "sources total" "$(echo "$out" | tail -1)" "2 source(s), 4 clip(s)"
+: > "$FAKE_ADB_LOG"
+out=$(mc offload "$D/dest-both" --mode copy 2>&1)
+check "listed from both" "$(echo "$out" | grep -o '[0-9]* file(s), .*' | head -1)" "4 file(s), 142 bytes from $RD + $R"
+check "4 copied" "$(echo "$out" | grep -o 'copied [0-9]*, skipped [0-9]*, failed [0-9]*')" "copied 4, skipped 0, failed 0"
+check "the still was not a recording" "$(count "pull $RD/261205_101900.dng")" "0"
+check "DCIM movie filed by day" "$([ -f "$D/dest-both/20261205/261205_101512_VIDEO_23mm_LogC3_ARRI-WG3.mov" ] && echo yes)" "yes"
+check "Documents clip filed into the same day" "$([ -f "$D/dest-both/20261205/261205_102010_VIDEO_23mm.mcraw" ] && echo yes)" "yes"
+check "subfolder clips filed by their own day" "$(ls "$D/dest-both/20261203" "$D/dest-both/20261204" | grep -c 'VIDEO')" "2"
+check "no root folder recreated" "$(ls "$D/dest-both" | grep -cE '^(DCIM|Documents|sdcard)$')" "0"
+BOTH_RECEIPT=$(newest_receipt)
+check "receipt source is the folder above both" "$(rjson "$BOTH_RECEIPT" source)" "/sdcard"
+check "receipt lists both roots" "$(rjson "$BOTH_RECEIPT" sources.0)|$(rjson "$BOTH_RECEIPT" sources.1)" "$RD|$R"
+check "every clip names its root" "$(grep -c '"sourceRoot" : ".*DCIM.*MotionCam"' "$BOTH_RECEIPT")/$(grep -c '"sourceRoot" : ".*Documents.*MotionCam"' "$BOTH_RECEIPT")" "2/2"
+check "Copy left both folders untouched" "$(find "$DC" "$SRC" -name '*VIDEO*' | wc -l | tr -d ' ')" "4"
+rm -rf "$FAKE_ADB_ROOT/sdcard/DCIM"
+check "DCIM gone: Documents still listed" "$(mc phone sources | tail -1)" "1 source(s), 2 clip(s)"
 
 echo
 echo "$pass passed, $fail failed"

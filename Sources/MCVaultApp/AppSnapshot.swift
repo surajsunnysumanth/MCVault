@@ -9,7 +9,22 @@ import SwiftUI
 ///     MCVaultApp --snapshot <out.png> --view <list|grid|calendar|phone|phonegrid|sidebar> --appearance <dark|light>
 ///                [--tile <pt>] [--day <yyyy-MM-dd>] [--offline <volume>]
 ///                [--destination <folder>] [--batch <n>[:<done>]] [--jobs refresh,posters,moved,notice]
-///                [--select <n>] [--hover <clip>]
+///                [--select <n>] [--hover <clip>] [--looks empty|populated|review]
+///                [--batch-mode copy] [--transfer live|done] [--peek]
+///
+/// `--transfer live|done` stages a library Copy (synthetic names, `/Volumes/SYNTH_VAULT/Footage`) in flight or
+/// finished; `--batch n:done` does the same for a phone batch (Offload, or Copy with `--batch-mode copy`).
+/// `--peek` draws that transfer's peek open above its job pill, where the popover would stand.
+///
+/// `--view looks` draws the Look Library sheet and `--view picker` the look picker's popover content, both
+/// over the synthetic library `--looks` builds.
+///
+/// `--view phone|phonegrid --stock on` switches the scripted phone's stock source on (drawn, never saved) and
+/// reads its camera roll through the real `StockCamera.list` — over `scripts/fakeadb`, whose MediaStore rows
+/// and media are synthetic. `--pick a,b` ⌘-clicks the rows whose names contain each piece; `--mode copy|offload`
+/// sets the batch mode; `--batch n:done --batch-stock k` stages a batch with k stock items after n MotionCam
+/// clips (a Copy whenever k > 0). `SNAPSHOT_PICK=<name> --preview 1` previews a stock still or movie as it does
+/// a MotionCam clip: a real fetch over the fake adb into the preview cache.
 ///
 /// The view is the shipping `AppRoot` (or, for `sidebar`, the shipping `Sidebar`) over a real
 /// `LibraryModel` on the real catalogue, hosted in a borderless `NSWindow` that is never ordered
@@ -19,7 +34,9 @@ import SwiftUI
 /// Without `--view`, `--snapshot` keeps its old meaning: `SidebarSnapshot`'s hand-built sidebar states.
 @MainActor
 enum AppSnapshot {
-    enum Target: String, CaseIterable { case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache }
+    enum Target: String, CaseIterable {
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache, send, mounted, expanded, looks, picker
+    }
 
     static let size = CGSize(width: 1600, height: 1000)
     /// The sidebar's width in the design (`--sidebar-width`), which is also its ideal width in `LibraryView`.
@@ -31,6 +48,9 @@ enum AppSnapshot {
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
     /// over an offscreen window: the only other way to see that state is to ask a person to look.
     static var hoveredPhoneTile: String?
+
+    /// `--peek`: the transfer peek drawn open above its pill (a popover cannot open offscreen).
+    static var peekFamily: TransferPeek.Family?
 
     static func run(to path: String, argv: [String]) -> Never {
         func value(_ flag: String) -> String? {
@@ -82,7 +102,14 @@ enum AppSnapshot {
         if let volume = value("--offline") { model.simulateOffline([volume]) }
         // The phone's destination (a remembered preference) and an Offload batch part-way through, drawn
         // over the folder's first n clips with `done` of them landed: no adb call, nothing written.
-        if let folder = value("--destination") { model.offloadDestination = folder }
+        if let folder = value("--destination") {
+            // Drawn, not remembered: the setter saves to the app's defaults (shared with the bundled app), so
+            // the saved value is put back at once.
+            let saved = UserDefaults.standard.object(forKey: "offloadDestination")
+            model.offloadDestination = folder
+            if let saved { UserDefaults.standard.set(saved, forKey: "offloadDestination") }
+            else { UserDefaults.standard.removeObject(forKey: "offloadDestination") }
+        }
         // The first n clips selected, as ⌘-clicks would leave them: the bulk inspector (screen 2).
         // `--select 0` is Esc: nothing selected (screen 3's empty inspector). Drawn after `--search`, so
         // "the first clip" means the first of the narrowed list rather than of the whole library.
@@ -93,6 +120,13 @@ enum AppSnapshot {
         if target != .phone, target != .phonegrid, let n = Int(value("--select") ?? "") {
             model.clearSelection()
             for (i, clip) in model.clips.prefix(n).enumerated() { model.click(clip, command: i > 0) }
+        }
+        // `--dng-demo`: draw the post-export confirmation without running a mount or writing a file.
+        if argv.contains("--dng-demo"), let clip = model.selectedClip ?? model.clips.first {
+            model.dngNotice = DNGNotice(
+                clipID: clip.id, message: "DNG still saved",
+                detail: "/Volumes/VAULT/Raw Footage/20251213/0001.dng",
+                url: URL(fileURLWithPath: "/Volumes/VAULT/Raw Footage/20251213"), isError: false)
         }
         // `--preview 1` presses Play on the primary selection: the hero then renders the real player, or
         // the decoder-failure card for a clip the engine refuses. The decoder does run; no window appears.
@@ -107,6 +141,9 @@ enum AppSnapshot {
         // so it must never be read as a claim about a device that was actually attached.
         let phoneFixture = value("--phone")
         if let name = phoneFixture { applyPhoneFixture(model, name: name) }
+        // `--mount-demo` draws the mounted-equipment sheet and the sidebar counter with two plausible
+        // rows, so their layout can be reviewed without leaving a real FUSE mount behind.
+        if argv.contains("--mount-demo") { applyMountDemo(model) }
         // `--mounted 1` leaves only clips that currently hold a DNG mount, as the Mounted filter does,
         // so the badge and the narrowed list can both be checked against the live registry.
         if value("--mounted") != nil {
@@ -127,12 +164,14 @@ enum AppSnapshot {
             }
             i += 1
         }
-        // `--media raw|directlog` sets the Media facet, so a mixed library can be counted offscreen.
+        // `--media raw|directlog|mlv|stock|stills` sets the Media facet, so a mixed library can be counted offscreen.
         switch value("--media") {
-        case "raw": model.filterKind = .mcraw; model.applyFilters()
-        case "directlog": model.filterKind = .movie; model.applyFilters()
-        case "mlv": model.filterKind = .mlv; model.applyFilters()
-        case let other?: fail("--media must be raw, directlog or mlv (got \(other))")
+        case "raw": model.filterFormat = .mcraw; model.applyFilters()
+        case "directlog": model.filterFormat = .directLog; model.applyFilters()
+        case "mlv": model.filterFormat = .mlv; model.applyFilters()
+        case "stock": model.filterFormat = .stockMovie; model.applyFilters()
+        case "stills": model.filterFormat = .still; model.applyFilters()
+        case let other?: fail("--media must be raw, directlog, mlv, stock or stills (got \(other))")
         case nil: break
         }
         switch value("--proxies") {
@@ -144,12 +183,33 @@ enum AppSnapshot {
         if target == .phone || target == .phonegrid, let spec = value("--batch") {
             let parts = spec.split(separator: ":").compactMap { Int($0) }
             guard let n = parts.first else { fail("--batch must be <n> or <n>:<done>") }
-            model.simulateBatch(count: n, done: parts.count > 1 ? parts[1] : n / 2)
+            // `--batch-mode copy` stages a Copy instead of the default Offload.
+            let mode: AndroidOffload.Mode = value("--batch-mode") == "copy" ? .copy : .offload
+            // `--batch-stock k`: k stock items after the n MotionCam clips (the batch is then a Copy).
+            let stock = Int(value("--batch-stock") ?? "") ?? 0
+            model.simulateBatch(count: n, done: parts.count > 1 ? parts[1] : (n + stock) / 2, mode: mode, stock: stock)
+        }
+        // `--transfer live|done`: a library Copy in flight (file 3 of 7, measured speed) or just finished,
+        // over synthetic names and a synthetic destination. Nothing is read or written.
+        switch value("--transfer") {
+        case "live": stageLibraryTransfer(model, finished: false)
+        case "done": stageLibraryTransfer(model, finished: true)
+        case let other?: fail("--transfer must be live or done (got \(other))")
+        case nil: break
+        }
+        // `--peek`: the staged transfer's peek, open above its pill — the phone's on the phone page.
+        if argv.contains("--peek") {
+            peekFamily = (target == .phone || target == .phonegrid) && model.transferBatch != nil ? .phone : .library
         }
 
         if value("--delete-confirm") != nil {
             model.requestDelete(model.clips.prefix(2).map(\.id), permanently: true)
         }
+        // `--looks empty|populated|review`: a synthetic Look Library in a scratch folder (never ~/.mcvault),
+        // built through the real import path. Names and cubes are generated here; no real LUT is read.
+        // Without the flag every snapshot still gets the empty scratch library, so a licensed look's name in
+        // the owner's own library can never end up in a screenshot.
+        applyLooksDemo(model, mode: value("--looks") ?? "empty")
         var root: AnyView = switch target {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
         case .proxy: AnyView(ProxySheet(model: model)
@@ -157,18 +217,45 @@ enum AppSnapshot {
             .background(Theme.Surface.card))
         case .cache: AnyView(CacheSheet(model: model)
             .background(Theme.Surface.card))
+        case .send:
+            AnyView(ResolveSendSheet(clips: model.selectedClips.isEmpty
+                                        ? Array(model.clips.prefix(1)) : model.selectedClips,
+                                     model: model)
+                .apertureSheet()
+                .frame(width: 648, height: 720, alignment: .top))
+        case .mounted:
+            AnyView(MountedSheet(model: model).apertureSheet())
+        case .expanded:
+            AnyView(ExpandedPlayerSheet(request: ExpandedPlayerRequest(
+                clip: model.selectedClip ?? model.clips[0], rotation: 0),
+                model: model)
+                .apertureSheet())
+        case .looks:
+            AnyView(LookLibrarySheet(model: model).apertureSheet())
+        case .picker:
+            // The popover's content on the popover's surface: a popover cannot be opened offscreen.
+            AnyView(LookPicker(model: model)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .apertureSheet())
         default: AnyView(AppRoot(model: model))
         }
         var canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 430, height: 470)
         case .cache: CGSize(width: 520, height: 560)
+        case .send: CGSize(width: 648, height: 720)
+        case .mounted: CGSize(width: 620, height: 560)
+        case .expanded: CGSize(width: 980, height: 800)
+        case .looks: CGSize(width: 648, height: 600)
+        case .picker: CGSize(width: 332, height: model.userLooks.isEmpty ? 330 : 470)
         default: size
         }
 
         if value("--delete-confirm") != nil, let pending = model.pendingDelete {
-            root = AnyView(DeleteConfirmSheet(pending: pending, model: model).background(Theme.Surface.card))
-            canvas = CGSize(width: 430, height: 380)
+            // The same surface `LibraryView` presents it on.
+            root = AnyView(DeleteConfirmSheet(pending: pending, model: model).apertureSheet()
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.Surface.sheet))
+            canvas = CGSize(width: 452, height: 330)
         }
         let host = NSHostingView(rootView: root.frame(width: canvas.width, height: canvas.height))
         host.frame = CGRect(origin: .zero, size: canvas)
@@ -182,6 +269,11 @@ enum AppSnapshot {
         // Let onAppear, the poster loads and any adb round-trip land before the picture is taken.
         // A playing hero needs a little longer: the decoder has to fail (or deliver a frame) first.
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
+        // The real mount table has landed by now; put the documented demo rows back for the picture.
+        if argv.contains("--mount-demo") {
+            applyMountDemo(model)
+            settle(model, seconds: 0.4)
+        }
         // The mount list is read off the main thread during `reload`, so a filter applied before the first
         // settle saw no mounts. Re-apply it now that the kernel table has landed — the same narrowing the
         // toolbar would do on a click.
@@ -315,7 +407,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .cache: model.mode = .list
+        case .list, .sidebar, .proxy, .cache, .send, .mounted, .expanded, .looks, .picker: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:
@@ -328,6 +420,26 @@ enum AppSnapshot {
             }
             model.selectPhone(phone.serial)
             pump(until: { !model.phoneLoading }, timeout: 60)
+            let argv = CommandLine.arguments
+            func flag(_ name: String) -> String? {
+                argv.firstIndex(of: name).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil }
+            }
+            if flag("--stock") == "on" { applyStockGallery(model, serial: phone.serial) }
+            switch flag("--mode") {
+            case "copy": model.transferMode = .copy
+            case "offload": model.transferMode = .offload
+            case let other?: fail("--mode must be copy or offload (got \(other))")
+            case nil: break
+            }
+            // `--pick a,b`: the rows whose names contain each piece, ⌘-clicked in turn as a person would.
+            if let pick = flag("--pick") {
+                for piece in pick.split(separator: ",").map(String.init) {
+                    guard let entry = model.phoneVisibleClips.first(where: { $0.name.contains(piece) }) else {
+                        fail("--pick: no row matching \(piece)")
+                    }
+                    model.phoneClick(entry, command: true)
+                }
+            }
             // `--preview 1` also works on the phone page: fetch a temporary copy of a clip and play it.
             if CommandLine.arguments.contains("--preview"), let clip = model.phoneVisibleClips.first {
                 let match = ProcessInfo.processInfo.environment["SNAPSHOT_PICK"] ?? "172313"
@@ -623,6 +735,147 @@ enum AppSnapshot {
 
     /// The dock's job pills, drawn without running the jobs (screen 1's Refresh 18/27 and Posters 1/1, and
     /// a finished three-clip move onto VAULT). Only the published state the dock reads is set.
+    /// Two plausible mounts for `--mount-demo`; snapshot-only, never used by the running app.
+    private static func applyMountDemo(_ model: LibraryModel) {
+        let rawPoint = URL(fileURLWithPath: "/Users/suraj/mcraw4vulkan/M04-0029")
+        model.mounts = [
+            MountedClip(mountPoint: rawPoint, clipID: 1,
+                        clipPath: "/Volumes/VAULT/Raw Footage/20261204/M04-0029.MLV",
+                        displayName: "M04-0029", frameCount: 1315, live: true),
+        ]
+        model.mlvMounts = [
+            MLVMounts.Mount(root: "/Users/suraj/MLV Mounts/MCVault/100CANON",
+                            folder: "/Volumes/ML_CARD/DCIM/100CANON",
+                            stems: ["M04-0029", "M04-0030"], volume: "ML_CARD",
+                            startedAt: 1_796_000_000, external: false),
+        ]
+    }
+
+    /// A Look Library for the screenshots, in a scratch folder under the temporary directory. Every cube is
+    /// synthetic (the standard look with a tint, a lift and a contrast, written as a 2.4 monitoring LUT) and
+    /// every name is made up; nothing is read from Resolve's LUT folder or `~/.mcvault/looks`.
+    ///
+    /// `empty`: no looks. `populated`: five Apple Log looks in two families and one built for LogC3 (dimmed),
+    /// the first selected. `review`: the same library just after a second Add — one added, one duplicate,
+    /// one 1D shaper rejected and one not built for Apple Log — so the import review is drawn.
+    private static func applyLooksDemo(_ model: LibraryModel, mode: String) {
+        guard ["empty", "populated", "review"].contains(mode) else { fail("--looks must be empty, populated or review") }
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("mcvault-snapshot-looks")
+        try? fm.removeItem(at: base)
+        let root = base.appendingPathComponent("looks")
+        let sources = base.appendingPathComponent("sources")
+        let library = LookLibrary(root: root)
+
+        func synthetic(_ name: String, folder: String, size: Int = 33, tint: [Double], lift: Double,
+                       contrast: Double) -> URL {
+            let dir = sources.appendingPathComponent(folder)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let cube = CubeFile.make(size: size, title: "Synthetic snapshot look") { r, g, b in
+                StandardLook.apply([r, g, b]).enumerated().map { i, v in
+                    let x = min(1, max(0, lift + (1 - lift) * pow(v, contrast) * tint[i]))
+                    return pow(x, 1.961 / 2.4)   // written as a 2.4 monitoring LUT, as real ones are
+                }
+            }
+            let url = dir.appendingPathComponent("\(name).cube")
+            try? cube.text().write(to: url, atomically: true, encoding: .utf8)
+            return url
+        }
+
+        if mode != "empty" {
+            var first: [URL] = [
+                synthetic("APPLE LOG Warm Print 250", folder: "Synthetic Prints", tint: [1.04, 0.98, 0.86], lift: 0.05, contrast: 1.1),
+                synthetic("APPLE LOG Cool Print 500", folder: "Synthetic Prints", tint: [0.9, 0.98, 1.06], lift: 0.04, contrast: 1.15),
+                synthetic("APPLE LOG Bleach Test", folder: "Synthetic Prints", tint: [0.96, 0.96, 0.96], lift: 0.02, contrast: 1.35),
+                synthetic("Apple Log Night Sodium", folder: "Test Looks", size: 17, tint: [1.08, 0.92, 0.7], lift: 0.03, contrast: 1.2),
+                synthetic("Apple Log Soft Matte", folder: "Test Looks", tint: [1, 1, 1], lift: 0.09, contrast: 0.9),
+            ]
+            let foreign = synthetic("ALEXA Warm Test", folder: "Test Looks - LogC3", tint: [1.05, 0.97, 0.88], lift: 0.05, contrast: 1.1)
+            if mode == "populated" { first.append(foreign) }
+            library.importFiles(first)
+            model.useLookLibrary(library)
+            if mode == "review" {
+                let fresh = synthetic("APPLE LOG Fresh Print 200", folder: "Synthetic Prints", tint: [1.02, 1, 0.92], lift: 0.06, contrast: 1.05)
+                let duplicate = sources.appendingPathComponent("Downloads/Warm Print copy.cube")
+                try? fm.createDirectory(at: duplicate.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? fm.copyItem(at: first[0], to: duplicate)
+                let shaper = sources.appendingPathComponent("Downloads/Shaper Test.cube")
+                try? "LUT_1D_SIZE 1024\nLUT_3D_SIZE 2\n".write(to: shaper, atomically: true, encoding: .utf8)
+                model.importLooks([fresh, duplicate, shaper, foreign])
+            }
+            if let pick = model.userLooks.first(where: \.isSelectable) { model.previewLook = .user(pick.id) }
+        } else {
+            model.useLookLibrary(library)
+            if model.previewLook.userID != nil { model.previewLook = .standard }
+        }
+        // Drawn, not remembered: the snapshot's own defaults must not point later runs at a scratch look.
+        UserDefaults.standard.removeObject(forKey: LibraryModel.previewLookKey)
+        model.applyPreviewLook()
+        print("snapshot: looks=\(mode) count=\(model.userLooks.count) active=\(model.activeLook.name)")
+    }
+
+    /// `--stock on`: the phone page with its stock source switched on, read through the real MediaStore path —
+    /// `StockCamera.list` over whatever adb the snapshot runs against (`scripts/fakeadb`, whose rows and files
+    /// are synthetic). The switch is drawn, not saved: `phoneStockSources` is left as it was.
+    private static func applyStockGallery(_ model: LibraryModel, serial: String) {
+        model.phoneStockEnabled[serial] = true
+        model.phoneStockShown = true
+        do {
+            let listing = try StockCamera.list(serial: serial)
+            model.applyPhoneStock(listing, error: nil, for: serial)
+            print("snapshot: stock items=\(listing.items.count) videos=\(listing.videos) stills=\(listing.stills) "
+                  + "excluded=\(listing.excluded.values.reduce(0, +)) rows=\(model.phoneVisibleClips.count)")
+        } catch {
+            model.applyPhoneStock(nil, error: "\(error)", for: serial)
+            print("snapshot: stock error \(error)")
+        }
+    }
+
+    /// A library Copy for the transfer peek: seven synthetic MotionCam names into `/Volumes/SYNTH_VAULT/Footage`.
+    /// Live: two files landed, the third 41% through, twelve seconds of meter samples around 112 MB/s with a
+    /// real copy's jitter, so the speed and time left are `TransferMeter`'s own arithmetic. Finished: six
+    /// copied and one skipped, with the time a 112 MB/s copy of those bytes takes.
+    private static func stageLibraryTransfer(_ model: LibraryModel, finished: Bool) {
+        let now = Date()
+        let dest = "/Volumes/SYNTH_VAULT/Footage"
+        let names = (0 ..< 7).map { String(format: "261205_10%02d%02d_VIDEO_%@.mcraw", 12 + $0 * 4, ($0 * 17) % 60,
+                                           $0 % 2 == 0 ? "23mm" : "70mm") }
+        let sizes: [Int64] = [612_400_000, 1_184_900_000, 1_271_300_000, 842_000_000, 455_600_000, 990_100_000, 734_200_000]
+        let rate = 112_000_000.0
+        if finished {
+            let outcomes = names.enumerated().map { i, n in
+                ClipMover.Outcome(clipId: Int64(i + 1), name: n,
+                                  kind: i == 4 ? .skipped("\(n) already exists in Footage")
+                                               : .moved(to: dest + "/20261205/" + n))
+            }
+            var report = ClipMover.Report(title: "Copy to Footage", outcomes: outcomes)
+            report.verb = "copied"
+            let written = sizes.enumerated().filter { $0.offset != 4 }.reduce(Int64(0)) { $0 + $1.element }
+            report.totalBytes = written; report.doneBytes = written; report.copiedBytes = written
+            let elapsed = Double(written) / rate
+            let job = MoveJob(kind: .copy, destination: dest, startedAt: now.addingTimeInterval(-elapsed))
+            model.lastMove = MoveSummary(report: report, job: job, elapsed: elapsed)
+            return
+        }
+        let doneBytes = sizes[0] + sizes[1]
+        let fileBytes = sizes[2] * 41 / 100
+        let copied = doneBytes + fileBytes
+        let job = MoveJob(kind: .copy, destination: dest, startedAt: now.addingTimeInterval(-Double(copied) / rate))
+        model.moveJob = job
+        model.moveProgress = ClipMover.Progress(index: 3, total: 7, name: names[2], fileFraction: 0.41,
+                                                fileBytes: fileBytes, fileTotal: sizes[2], doneBytes: doneBytes,
+                                                totalBytes: sizes.reduce(0, +), copiedBytes: copied)
+        var meter = TransferMeter(startedAt: job.startedAt)
+        let jitter: [Double] = [1.04, 0.93, 1.08, 0.97, 1.02, 0.95, 1.06, 0.99, 1.01, 0.94, 1.05, 1.0,
+                                0.98, 1.03, 0.96, 1.07, 0.99, 1.02, 0.97, 1.0, 1.04, 0.98, 1.01, 0.99]
+        var bytes = copied - Int64(rate * 12)
+        for (k, j) in jitter.enumerated() {
+            bytes += Int64(rate * 0.5 * j)
+            meter.record(bytes: min(bytes, copied), at: now.addingTimeInterval(-12 + Double(k + 1) * 0.5))
+        }
+        model.moveMeter = meter
+    }
+
     private static func simulateJobs(_ model: LibraryModel, _ jobs: Set<String>) {
         if jobs.contains("refresh") {
             model.refreshing = true

@@ -15,7 +15,9 @@ import Metal
 ///
 /// The render target is a `CVPixelBuffer` from a pool, through `CVMetalTextureCache`, so the frame goes to
 /// `FramePresenter` like any other and keeps its PTS pacing. The table is read from the same `.cube` file
-/// ffmpeg loads, so the two paths cannot carry different transforms.
+/// ffmpeg loads, so the two paths cannot carry different transforms. That holds for user looks too: their
+/// output re-encode is baked into a derived cube (`LookLibrary.preparedCube`) that both paths read; never
+/// move it into the shader, or the paths drift apart.
 ///
 /// Highlight recovery (`recovery` > 0) takes a second branch: the standard look evaluated analytically
 /// (Apple Log -> linear -> Rec.709 primaries -> `HighlightRecovery` shoulder -> OETF -> 2.4 / 1.961), on
@@ -78,7 +80,8 @@ public final class MetalFrameRenderer {
     private let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
-    private let lut: MTLBuffer
+    /// The look's table. Swapped by `setLook` under `paramsLock`, read once per `render`.
+    private var lut: MTLBuffer
     private let cache: CVMetalTextureCache
     private let pool: CVPixelBufferPool
     private var params: Params
@@ -99,18 +102,42 @@ public final class MetalFrameRenderer {
         set {
             let r = min(1, max(0, newValue))
             paramsLock.lock()
+            requestedRecovery = r
             params.recovery = analytic ? Float(r) : 0
             params.knee = Float(HighlightRecovery.knee(recovery: r))
             paramsLock.unlock()
         }
     }
-    /// The analytic branch reproduces the standard look; any other cube (LOG) never leaves the table.
-    private let analytic: Bool
+    /// The analytic branch reproduces the standard look; any other cube (LOG, a user look) never leaves the
+    /// table. Changes with `setLook`.
+    private var analytic: Bool
+    /// The last recovery asked for, so switching back to the standard look restores it.
+    private var requestedRecovery = 0.0
+
+    /// Replace the look between frames: the next `render` uses the new table, with no decoder restart.
+    /// `analytic` is true only for the standard look's cube (it enables the highlight-recovery branch).
+    public func setLook(table: CubeFile, analytic: Bool) throws {
+        let buffer = try Self.buffer(for: table, device: device)
+        paramsLock.lock()
+        lut = buffer
+        params.lutSize = UInt32(table.size)
+        self.analytic = analytic
+        params.recovery = analytic ? Float(requestedRecovery) : 0
+        paramsLock.unlock()
+    }
 
     /// `rotation` is clockwise degrees, as the catalogue stores it; `outWidth`/`outHeight` are the rotated,
     /// scaled size `LiveFrameSource` computed.
+    public convenience init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
+                            lutURL: URL, recovery: Double = 0, standardLook: Bool = true) throws {
+        try self.init(sourceWidth: sourceWidth, sourceHeight: sourceHeight, outWidth: outWidth,
+                      outHeight: outHeight, rotation: rotation, table: try Self.loadCube(lutURL),
+                      analytic: standardLook, recovery: recovery)
+    }
+
+    /// From a parsed table (normally `LookTableCache`'s, so a seek does not re-read the file).
     public init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
-                lutURL: URL, recovery: Double = 0, standardLook: Bool = true) throws {
+                table: CubeFile, analytic: Bool, recovery: Double = 0) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Err.noDevice }
         guard let queue = device.makeCommandQueue() else { throw Err.alloc("command queue") }
         let rot = ((rotation % 360) + 360) % 360
@@ -122,14 +149,9 @@ public final class MetalFrameRenderer {
         self.outWidth = outWidth
         self.outHeight = outHeight
         self.rotation = rot
-        analytic = standardLook
+        self.analytic = analytic
         pipeline = try Self.pipeline(for: device)
-
-        let table = try Self.loadCube(lutURL)
-        guard let lut = device.makeBuffer(bytes: table.values, length: table.values.count * 4,
-                                          options: .storageModeShared)
-        else { throw Err.alloc("cube buffer") }
-        self.lut = lut
+        lut = try Self.buffer(for: table, device: device)
 
         var cache: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess,
@@ -210,9 +232,10 @@ public final class MetalFrameRenderer {
               let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { throw Err.alloc("command buffer") }
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentTextures(slot.planes, range: 0 ..< 3)
-        paramsLock.lock(); var p = params; paramsLock.unlock()
+        // Params and table are read together, so a look swap never pairs one look's size with another's table.
+        paramsLock.lock(); var p = params; let table = lut; paramsLock.unlock()
         enc.setFragmentBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
-        enc.setFragmentBuffer(lut, offset: 0, index: 1)
+        enc.setFragmentBuffer(table, offset: 0, index: 1)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cb.commit()
@@ -221,39 +244,38 @@ public final class MetalFrameRenderer {
 
     // MARK: cube
 
-    /// A `.cube` as float4 entries in file order (red fastest), the layout the shader indexes.
-    static func loadCube(_ url: URL) throws -> (size: Int, values: [Float]) {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw Err.lut("cannot read \(url.path)") }
-        return try parseCube(text)
+    /// A `.cube` through the shared table cache: float4 entries in file order (red fastest), the layout the
+    /// shader indexes.
+    static func loadCube(_ url: URL) throws -> CubeFile {
+        do { return try LookTableCache.table(for: url) }
+        catch let p as CubeFile.Problem { throw Err.lut("\(url.lastPathComponent): \(p.description)") }
     }
 
+    /// Kept for existing callers and tests; `CubeFile` does the parsing now.
     public static func parseCube(_ text: String) throws -> (size: Int, values: [Float]) {
-        var size = 0
-        var values: [Float] = []
-        for line in text.split(whereSeparator: \.isNewline) {
-            let t = line.trimmingCharacters(in: .whitespaces)
-            if t.isEmpty || t.hasPrefix("#") || t.hasPrefix("TITLE") { continue }
-            if t.hasPrefix("LUT_3D_SIZE") {
-                size = Int(t.split(separator: " ").last ?? "") ?? 0
-                values.reserveCapacity(size * size * size * 4)
-                continue
-            }
-            if t.hasPrefix("DOMAIN_MIN") || t.hasPrefix("DOMAIN_MAX") {
-                // The shader assumes the cube's own default domain, as ColourLUT writes it.
-                let want: Float = t.hasPrefix("DOMAIN_MIN") ? 0 : 1
-                let parts = t.split(separator: " ").dropFirst().compactMap { Float($0) }
-                guard parts.count == 3, parts.allSatisfy({ $0 == want }) else { throw Err.lut("unsupported \(t)") }
-                continue
-            }
-            if t.first.map({ $0.isLetter }) == true { throw Err.lut("unsupported keyword: \(t)") }
-            let rgb = t.split(separator: " ").compactMap { Float($0) }
-            guard rgb.count == 3 else { throw Err.lut("bad entry: \(t)") }
-            values += rgb + [0]
+        do {
+            let cube = try CubeFile.parse(text)
+            return (cube.size, cube.values)
+        } catch let p as CubeFile.Problem {
+            throw Err.lut(p.description)
         }
-        guard size >= 2, values.count == size * size * size * 4 else {
-            throw Err.lut("size \(size), \(values.count / 4) entries")
-        }
-        return (size, values)
+    }
+
+    private static let bufferLock = NSLock()
+    private static var buffers: [String: (table: CubeFile, buffer: MTLBuffer)] = [:]
+
+    /// One shared, read-only GPU copy per table and device: the renderer is rebuilt on every seek and loop,
+    /// and a 65³ table is 4.4 MB. The table comparison is exact, so a key collision can only cost a copy.
+    private static func buffer(for table: CubeFile, device: MTLDevice) throws -> MTLBuffer {
+        let key = "\(device.registryID)-\(table.size)-\(table.title ?? "")"
+        bufferLock.lock(); defer { bufferLock.unlock() }
+        if let hit = buffers[key], hit.table.values == table.values { return hit.buffer }
+        guard let buffer = device.makeBuffer(bytes: table.values, length: table.values.count * 4,
+                                             options: .storageModeShared)
+        else { throw Err.alloc("cube buffer") }
+        if buffers.count >= 6 { buffers.removeAll() }
+        buffers[key] = (table, buffer)
+        return buffer
     }
 
     // MARK: pipeline

@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CoreImage
 import MCRAWCore
 import SwiftUI
 
@@ -22,6 +23,9 @@ final class LivePlayerController: NSObject, ObservableObject {
     @Published private(set) var currentFrame = 0
     @Published private(set) var isStarting = false
     @Published private(set) var error: String?
+    /// A cached frame shown while the decoder re-decodes to a scrubbed position.
+    @Published private(set) var scrubPreview: NSImage?
+    @Published private(set) var isSeeking = false
     @Published private(set) var geometry: LiveFrameSource.Geometry?
 
     static let mutedKey = "PreviewMuted"
@@ -41,7 +45,7 @@ final class LivePlayerController: NSObject, ObservableObject {
     /// drop the control was made.
     var highlightRecovery: Double = 0 {
         didSet {
-            guard highlightRecovery != oldValue, !log else { return }   // the LOG cube has no linear stage
+            guard highlightRecovery != oldValue, look.analytic else { return }   // only Standard has a linear stage
             if isPlaying, let source, source.activeRenderer == .metal {
                 source.highlightRecovery = highlightRecovery
             } else if !path.isEmpty {
@@ -57,8 +61,22 @@ final class LivePlayerController: NSObject, ObservableObject {
     private var sourceFPS: Double = 24
     private var rotation: Int = 0
     private var frameCount: Int = 0
-    private var log = false
-    /// 0 = native resolution (the pop-out player), otherwise the preview width.
+
+    /// The look being played. Setting it re-renders with the new cube: on a playing Metal chain the table is
+    /// swapped from the next frame, with no decoder restart; otherwise (ffmpeg, or paused) the controller
+    /// seeks to the frame on screen, which re-decodes it and holds it. The scrub cache is always emptied:
+    /// its frames were rendered through the old look.
+    var look: ResolvedLook = .standard {
+        didSet {
+            guard look != oldValue else { return }
+            scrubCache.reset(frameCount: frameCount)
+            guard !path.isEmpty else { return }
+            if isPlaying, let source, source.activeRenderer == .metal, source.setLook(look) { return }
+            // A decoder that refused the clip refuses it in any look: no point re-running it.
+            if error == nil { seek(to: currentFrame) }
+        }
+    }
+    /// 0 = native resolution (the expanded player), otherwise the preview width.
     private var maxWidth = LiveFrameSource.previewMaxWidth
     private var startFrame = 0
     private var holdAfterFirstFrame = false
@@ -70,6 +88,9 @@ final class LivePlayerController: NSObject, ObservableObject {
     /// Which loop is current. The decode queue checks it to bail out of a stopped or replaced loop
     /// instead of enqueuing a stale frame onto the new one.
     private let run = RunToken()
+    /// A small, evenly sampled set of frames kept while the clip plays. It makes a scrub show the nearest
+    /// cached picture immediately while the exact frame is decoded.
+    private let scrubCache = ScrubCache()
 
     override init() {
         displayLayer.videoGravity = .resizeAspect
@@ -79,10 +100,10 @@ final class LivePlayerController: NSObject, ObservableObject {
         presenter.audio.isMuted = isMuted
     }
 
-    /// No colour arguments: the source always applies the standard look, the same transform
-    /// `mcindex lookcheck` measures.
+    /// One colour argument, the resolved look (Standard, Log or a user look's derived cube): the same
+    /// transform `mcindex lookcheck` measures for that look.
     func play(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
-              log: Bool, maxWidth: Int = LiveFrameSource.previewMaxWidth) {
+              look: ResolvedLook, maxWidth: Int = LiveFrameSource.previewMaxWidth) {
         self.maxWidth = maxWidth
         stop()
         self.frameCount = frameCount
@@ -91,10 +112,15 @@ final class LivePlayerController: NSObject, ObservableObject {
         self.sourceHeight = height
         self.sourceFPS = fps
         self.rotation = rotation
-        self.log = log
+        self.path = ""          // no seek from the didSet: the loop below starts with this look
+        self.look = look
+        self.path = path
         self.startFrame = 0
         error = nil
         isStarting = true
+        scrubCache.reset(frameCount: frameCount)
+        scrubPreview = nil
+        isSeeking = false
         presenter.audio.setAudio(ClipAudioCache.audio(for: path))
         startLoop()
     }
@@ -130,11 +156,16 @@ final class LivePlayerController: NSObject, ObservableObject {
             guard let sample = FrameTiming.sampleBuffer(for: buffer, frameIndex: frameIndex, fps: fps)
             else { return }
             let shown = frameIndex
+            scrubCache.capture(buffer, at: shown)
             if presenter.enqueue(sample, isCancelled: cancelled) {
                 frameIndex += 1
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if self.currentFrame != shown { self.currentFrame = shown }
+                    if shown == startFrameSnapshot {
+                        self.scrubPreview = nil
+                        self.isSeeking = false
+                    }
                     if self.holdAfterFirstFrame {
                         self.holdAfterFirstFrame = false
                         self.pause()
@@ -171,6 +202,8 @@ final class LivePlayerController: NSObject, ObservableObject {
                 }
                 self.error = message
                 self.isPlaying = false
+                self.scrubPreview = nil
+                self.isSeeking = false
             }
         }
 
@@ -204,7 +237,7 @@ final class LivePlayerController: NSObject, ObservableObject {
             try src.start(path: path, width: sourceWidth, height: sourceHeight,
                           fps: sourceFPS, rotationDegrees: rotation,
                           maxWidth: maxWidth, frameCount: frameCount,
-                          log: log, startFrame: startFrame)
+                          look: look, startFrame: startFrame)
             geometry = src.geometry
             activeRenderer = src.activeRenderer
             isPlaying = true
@@ -223,6 +256,9 @@ final class LivePlayerController: NSObject, ObservableObject {
         guard frameCount > 0 else { return }
         startFrame = min(max(0, frame), frameCount - 1)
         currentFrame = startFrame
+        // Show the nearest frame captured during playback at once; the decoder follows with the exact one.
+        scrubPreview = scrubCache.nearest(to: startFrame)
+        isSeeking = true
         // Scrubbing while paused must leave the player paused on the frame that was scrubbed to.
         holdAfterFirstFrame = !isPlaying
         run.next()
@@ -230,6 +266,12 @@ final class LivePlayerController: NSObject, ObservableObject {
         source = nil
         presenter.reset()
         startLoop()
+    }
+
+    /// While the scrubber is moving, swap the nearest cached frame in without restarting the decoder.
+    func previewScrub(_ frame: Int) {
+        guard frameCount > 0 else { return }
+        scrubPreview = scrubCache.nearest(to: min(max(0, frame), frameCount - 1))
     }
 
     private func restart() {
@@ -264,9 +306,60 @@ final class LivePlayerController: NSObject, ObservableObject {
         run.next()
         isPlaying = false
         isStarting = false
+        scrubPreview = nil
+        isSeeking = false
         source?.stop()
         source = nil
         presenter.reset()
+    }
+}
+
+/// A small set of evenly spaced frames captured while the clip plays. Nothing here touches the source:
+/// the images are downscaled copies, and the exact frame is still decoded on seek. It exists so the
+/// scrubber can show a relevant picture at pointer speed instead of waiting on a sequential decode.
+private final class ScrubCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "mcvault.scrub.cache", qos: .utility)
+    private var images: [Int: NSImage] = [:]
+    private var step = 1
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    func reset(frameCount: Int) {
+        lock.lock()
+        images.removeAll()
+        step = max(1, frameCount / 96)
+        lock.unlock()
+    }
+
+    func nearest(to frame: Int) -> NSImage? {
+        lock.lock(); defer { lock.unlock() }
+        guard !images.isEmpty else { return nil }
+        return images.min { abs($0.key - frame) < abs($1.key - frame) }?.value
+    }
+
+    func capture(_ buffer: CVPixelBuffer, at frame: Int) {
+        lock.lock()
+        let wanted = frame % step == 0
+        let already = images[frame] != nil
+        lock.unlock()
+        guard wanted, !already else { return }
+        queue.async { [self] in
+            guard let image = Self.thumbnail(buffer) else { return }
+            lock.lock()
+            if images[frame] == nil { images[frame] = image }
+            lock.unlock()
+        }
+    }
+
+    private static func thumbnail(_ buffer: CVPixelBuffer) -> NSImage? {
+        let source = CIImage(cvPixelBuffer: buffer)
+        let extent = source.extent
+        let longest = max(extent.width, extent.height)
+        guard longest > 0 else { return nil }
+        let scale = min(1, 320 / longest)
+        let scaled = source.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        guard let cg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
     }
 }
 

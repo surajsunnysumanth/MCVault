@@ -1,0 +1,46 @@
+{
+  "audioRate" : 48000,
+  "bin" : "MCVault Send 2026-03-14 10-30",
+  "fps" : "24",
+  "height" : 3060,
+  "items" : [
+    {
+      "audio" : "{root}/R01-0007__abcdef0123/R01-0007/R01-0007.wav",
+      "end" : 3,
+      "fps" : "24",
+      "name" : "R01-0007",
+      "pattern" : "{root}/R01-0007__abcdef0123/R01-0007/R01-0007_%06d.dng",
+      "rotation" : 0,
+      "route" : "dngSequence",
+      "start" : 1,
+      "zoomX" : 1,
+      "zoomY" : 1
+    },
+    {
+      "end" : 299,
+      "fps" : "30",
+      "name" : "20260314_101500",
+      "path" : "{root}/Stock/20260314/20260314_101500.mp4",
+      "rotation" : 0,
+      "route" : "movie",
+      "start" : 0,
+      "zoomX" : 1,
+      "zoomY" : 1
+    },
+    {
+      "end" : 23,
+      "fps" : "24",
+      "name" : "20260314_091502",
+      "path" : "{root}/Stock/20260314/20260314_091502.jpg",
+      "rotation" : 90,
+      "route" : "still",
+      "start" : 0,
+      "zoomX" : 1,
+      "zoomY" : 1
+    }
+  ],
+  "project" : "MCVault 2026-03-14 10-30",
+  "timeline" : "MCVault Selects",
+  "useCurrentProject" : false,
+  "width" : 4080
+}

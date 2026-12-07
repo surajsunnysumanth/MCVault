@@ -11,16 +11,35 @@ extension AndroidOffload {
         public let path: String
         public let isDirectory: Bool
         public let size: Int64
-        /// Seconds since the epoch.
+        /// Seconds since the epoch. For a stock item, its capture time (MediaStore `datetaken`), so the phone
+        /// page's Shot sort orders both sources by when they were shot.
         public let mtime: Int64
+        /// Set for an item of the phone's own camera roll (the stock source): what MediaStore said about it.
+        /// nil for everything listed from a MotionCam folder.
+        public let stock: StockCamera.StockItem?
 
         public init(name: String, path: String, isDirectory: Bool, size: Int64, mtime: Int64) {
             self.name = name; self.path = path; self.isDirectory = isDirectory; self.size = size; self.mtime = mtime
+            self.stock = nil
         }
+
+        /// A stock-camera item as a gallery entry: its MediaStore name, phone path, size and capture time.
+        public init(stock item: StockCamera.StockItem) {
+            name = item.displayName; path = item.remotePath; isDirectory = false; size = item.size
+            mtime = Int64((item.captureDate?.timeIntervalSince1970 ?? 0).rounded(.down))
+            stock = item
+        }
+
+        /// Something the gallery lists, selects and can copy: a MotionCam recording, or a stock item.
+        public var isClip: Bool { !isDirectory && (stock != nil || isRecording) }
         /// A recording, in either of the two shapes MotionCam writes: an `.mcraw` container, or a
         /// DirectLog movie (`…_VIDEO_…_LogC3_ARRI-WG3.mov`). A `.mov` from another camera app in the same
-        /// folder is not a recording, so the name has to be recognised, not just the extension.
-        public var isClip: Bool { !isDirectory && AndroidOffload.isRecording(named: name) }
+        /// folder is not a recording, so the name has to be recognised, not just the extension. Never true
+        /// for a stock item, whatever it is called.
+        public var isRecording: Bool { !isDirectory && stock == nil && AndroidOffload.isRecording(named: name) }
+        public var isStock: Bool { stock != nil }
+        /// A stock photograph: one picture, no duration, no frame rate.
+        public var isStill: Bool { stock?.kind == .still }
         public var date: Date { Date(timeIntervalSince1970: TimeInterval(mtime)) }
         public var remoteFile: RemoteFile { RemoteFile(path: path, size: size, mtime: mtime) }
     }

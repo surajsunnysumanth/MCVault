@@ -1,18 +1,31 @@
 #!/usr/bin/env python3
-"""MCVault -> DaVinci Resolve, MLV only.
+"""MCVault -> DaVinci Resolve: DNG sequences, movies and stills.
 
 Run this with Resolve's own interpreter:
 
     ".../DaVinci Resolve.app/Contents/Resources/ResolvePython/ResolvePython" \
         mcvault_send.py <manifest.json> <result.json>
 
-The manifest is written by MCVault and contains one item per mounted MLV clip:
-the DNG pattern, its frame range, and the per-axis zoom that undoes RAWC
-sampling. This script creates a new project and timeline, imports the
-sequences, appends them, and applies ZoomX/ZoomY to every timeline item.
+The manifest is written by MCVault and holds one item per clip, each with a
+"route" that says what the source is:
 
-It never launches Resolve and never touches an existing project: if no handle
-comes back, or the edition is not Studio, it reports the reason and exits.
+  dngSequence  a mounted MCRAW/MLV clip: the DNG pattern, its frame range, the
+               per-axis zoom that undoes RAWC sampling, and an optional WAV.
+               The clip's FPS is set on import (a DNG sequence has none).
+  movie        a DirectLog or stock-camera movie, imported as the file it is,
+               with its own rate and sound.
+  still        one picture (JPEG/PNG/HEIC), imported as a still -- never as a
+               DNG sequence -- and held on the timeline for a short source
+               range (one second at the project rate). No FPS, no audio.
+
+The script creates a new project (or adds to the open one), imports every
+item into one bin, builds a timeline from them, and applies zoom and rotation
+to every timeline item. A manifest without "route" (an older MCVault) is read
+as a DNG sequence when it has a pattern and as a movie otherwise.
+
+It never launches Resolve and never changes an existing project's settings: if
+no handle comes back, or the edition is not Studio, it reports the reason and
+exits.
 """
 import json
 import os
@@ -28,8 +41,40 @@ def write_result(path, payload):
         print(f"cannot write result: {exc}", file=sys.stderr)
 
 
+ROUTES = ("dngSequence", "movie", "still")
+
+
 def describe_clip(item):
-    return item.get("name") or item.get("pattern", "?")
+    return item.get("name") or item.get("pattern") or item.get("path") or "?"
+
+
+def route_of(item):
+    route = item.get("route")
+    if route in ROUTES:
+        return route
+    return "dngSequence" if item.get("pattern") else "movie"
+
+
+def project_frames_per_second(project, fallback):
+    """The project's timeline rate as a number, for a still's one-second hold."""
+    for value in (project.GetSetting("timelineFrameRate") if project else None, fallback):
+        try:
+            rate = float(str(value).split()[0])
+            if rate > 0:
+                return rate
+        except (TypeError, ValueError, IndexError):
+            continue
+    return 24.0
+
+
+def source_range(entry):
+    """The {startFrame, endFrame} a timeline takes for an entry. endFrame is exclusive."""
+    return {
+        "startFrame": int(entry.get("start", 0)),
+        # endFrame is exclusive here: 1,315 source frames need endFrame 1,315, and GetDuration
+        # then reports 1,315. Passing the last index loses the final frame.
+        "endFrame": int(entry["end"]) + 1,
+    }
 
 
 def main(argv):
@@ -60,7 +105,7 @@ def main(argv):
         write_result(result_path, {
             "ok": False,
             "error": "Sending needs DaVinci Resolve Studio. On the free edition, import the DNG "
-                     "sequences by hand and set Zoom X in the Inspector.",
+                     "sequences, movies and stills by hand and set Zoom X in the Inspector.",
         })
         return 1
 
@@ -98,7 +143,7 @@ def main(argv):
             })
             return 1
 
-    # A new project gets the MLV timeline geometry. An existing project keeps its settings: changing
+    # A new project gets the send's timeline geometry. An existing project keeps its settings: changing
     # them underneath someone's edit is worse than letting Resolve conform the clips.
     if not use_current:
         settings = {
@@ -114,14 +159,22 @@ def main(argv):
 
     pool = project.GetMediaPool()
     root = pool.GetRootFolder()
-    bin_folder = pool.AddSubFolder(root, manifest.get("bin") or "MCVault MLV") or root
+    bin_folder = pool.AddSubFolder(root, manifest.get("bin") or "MCVault Send") or root
     pool.SetCurrentFolder(bin_folder)
+
+    # A still holds for one second at the rate the timeline will actually run at: the project's own in
+    # an open project, the send's in a new one (set just above).
+    still_frames = max(1, int(round(project_frames_per_second(project, manifest.get("fps", "24")))))
 
     imported = []
     failures = []
     for entry in items:
+        route = route_of(entry)
         try:
-            if entry.get("pattern"):
+            if route == "dngSequence":
+                if not entry.get("pattern"):
+                    failures.append({"name": describe_clip(entry), "error": "no DNG pattern"})
+                    continue
                 clips = pool.ImportMedia([{
                     "FilePath": entry["pattern"],
                     "StartIndex": int(entry.get("start", 0)),
@@ -132,17 +185,24 @@ def main(argv):
                     continue
                 # A DNG sequence has no frame-rate tag of its own; Resolve assumes 24. Left at 24 on a
                 # 23.976 timeline it conforms and drops a couple of frames. Set it before the timeline is
-                # built. Movies carry their own rate and are left alone.
+                # built. Movies carry their own rate, and a still has none: both are left alone.
                 clips[0].SetClipProperty("FPS", str(entry.get("fps") or manifest.get("fps", "24")))
             else:
                 source = entry.get("path")
                 if not source or not os.path.exists(source):
                     failures.append({"name": describe_clip(entry), "error": "file is missing"})
                     continue
+                # A plain path: a movie imports as the file it is, and a single picture as a still -- the
+                # FilePath/StartIndex form is for image sequences only.
                 clips = pool.ImportMedia([source])
                 if not clips:
-                    failures.append({"name": describe_clip(entry), "error": "Resolve imported no media"})
+                    failures.append({
+                        "name": describe_clip(entry),
+                        "error": "Resolve imported no still" if route == "still" else "Resolve imported no media",
+                    })
                     continue
+                if route == "still":
+                    entry = dict(entry, start=0, end=still_frames - 1)
             imported.append((entry, clips[0]))
         except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
             failures.append({"name": describe_clip(entry), "error": str(exc)})
@@ -150,35 +210,68 @@ def main(argv):
     if not imported:
         write_result(result_path, {
             "ok": False,
-            "error": "None of the DNG sequences could be imported.",
+            "error": "Nothing could be imported into Resolve (DNG sequences, movies or stills).",
             "failures": failures,
         })
         return 1
 
+    # Build the timeline from everything at once, in the order sent. If Resolve refuses that and stills are
+    # in it, build it from the moving clips and append each still on its own: a still that will not go on
+    # the timeline stays in the bin and is reported, and the rest of the send still lands.
     timeline_name = manifest.get("timeline") or manifest["project"]
+
+    def timeline_clip(entry, clip):
+        return dict(source_range(entry), mediaPoolItem=clip)
+
+    placed = list(imported)
     timeline = pool.CreateTimelineFromClips(
-        timeline_name,
-        [{
-            "mediaPoolItem": clip,
-            "startFrame": int(entry.get("start", 0)),
-            # endFrame is exclusive here: 1,315 source frames need endFrame 1,315, and GetDuration
-            # then reports 1,315. Passing the last index loses the final frame.
-            "endFrame": int(entry["end"]) + 1,
-        } for entry, clip in imported],
-    )
+        timeline_name, [timeline_clip(entry, clip) for entry, clip in placed])
+    stills = [pair for pair in imported if route_of(pair[0]) == "still"]
+    if not timeline and stills:
+        moving = [pair for pair in imported if route_of(pair[0]) != "still"]
+        if moving:
+            timeline = pool.CreateTimelineFromClips(
+                timeline_name, [timeline_clip(entry, clip) for entry, clip in moving])
+        else:
+            timeline = pool.CreateEmptyTimeline(timeline_name)
+        placed = list(moving)
+        if timeline:
+            project.SetCurrentTimeline(timeline)
+            for entry, clip in stills:
+                try:
+                    appended = pool.AppendToTimeline([timeline_clip(entry, clip)])
+                except Exception as exc:  # noqa: BLE001
+                    appended, reason = None, str(exc)
+                else:
+                    reason = "Resolve would not put the still on the timeline"
+                if appended:
+                    placed.append((entry, clip))
+                else:
+                    failures.append({
+                        "name": describe_clip(entry),
+                        "error": f"{reason}; it is in the bin {manifest.get('bin') or 'MCVault Send'!r}",
+                    })
     if not timeline:
         write_result(result_path, {
             "ok": False,
-            "error": "Resolve created the project but not the timeline.",
+            "error": "Resolve imported the media but did not create the timeline.",
+            "failures": failures,
+        })
+        return 1
+    if not placed:
+        write_result(result_path, {
+            "ok": False,
+            "error": "Resolve imported the stills into the bin but would not put any on the timeline.",
             "failures": failures,
         })
         return 1
 
-    # Every video item gets the desqueeze explicitly; the DNG's DefaultScale is ignored by Resolve.
+    # Every video item gets the desqueeze explicitly; the DNG's DefaultScale is ignored by Resolve. Movies
+    # and stills get zoom 1, and the recorded rotation like any other clip.
     timeline_items = timeline.GetItemListInTrack("video", 1) or []
     applied = []
     for index, item in enumerate(timeline_items):
-        entry = imported[index][0] if index < len(imported) else {}
+        entry = placed[index][0] if index < len(placed) else {}
         zoom_x = float(entry.get("zoomX", 1.0))
         zoom_y = float(entry.get("zoomY", 1.0))
         try:
@@ -199,18 +292,19 @@ def main(argv):
             failures.append({"name": entry.get("name", f"item {index + 1}"), "error": str(exc)})
         applied.append({
             "name": entry.get("name", item.GetName()),
+            "route": route_of(entry) if entry else None,
             "zoomX": zoom_x,
             "zoomY": zoom_y,
             "applied": bool(ok),
         })
 
     # Audio is best-effort: the mount writes <stem>.wav beside the frames. A missing or
-    # refused audio import must not turn a working picture into a failed send.
+    # refused audio import must not turn a working picture into a failed send. Stills have none.
     audio_notes = []
     record = 0
-    for index, (entry, _clip) in enumerate(imported):
+    for index, (entry, _clip) in enumerate(placed):
         frames = int(entry["end"]) - int(entry.get("start", 0)) + 1
-        if entry.get("audio") and os.path.exists(entry["audio"]):
+        if route_of(entry) != "still" and entry.get("audio") and os.path.exists(entry["audio"]):
             try:
                 # A plain path string is what Resolve accepts for a WAV; the FilePath dictionary is for
                 # image sequences and returns None here.
