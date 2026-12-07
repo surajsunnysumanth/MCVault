@@ -14,7 +14,8 @@
 # catalogue does.
 #
 # With no phone attached, `phone` renders a scripted one: scripts/fakeadb/adb over a scratch folder
-# of empty .mcraw files. Set SNAPSHOT_REAL_PHONE=1 to require a real one instead.
+# of empty .mcraw files. Set SNAPSHOT_REAL_PHONE=1 to require a real one instead, and SNAPSHOT_ROOTS=both to
+# give the scripted phone a DCIM/MotionCam folder beside Documents/MotionCam.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
@@ -77,6 +78,22 @@ fake_phone() {
 261121_134306_VIDEO_63mm.mcraw 1018900000
 261121_134019_VIDEO_117mm.mcraw 2164800000
 CLIPS
+    # SNAPSHOT_ROOTS=both: a second MotionCam folder as well, as a current phone has it — DirectLog movies
+    # in DCIM/MotionCam (with a still MotionCam also writes there, which is not a recording) beside the MCRAW
+    # clips in Documents/MotionCam. The page then opens on both together.
+    if [ "${SNAPSHOT_ROOTS:-}" = both ]; then
+        DC="$PHONE/sdcard/DCIM/MotionCam"
+        mkdir -p "$DC/Trip"
+        while read -r name bytes; do
+            mkfile -n "$bytes" "$DC/$name"
+        done <<MOVS
+261121_160512_VIDEO_23mm_LogC3_ARRI-WG3.mov 512300000
+261121_161044_VIDEO_70mm_LogC3_ARRI-WG3.mov 688100000
+261121_162208_VIDEO_117mm_LogC3_ARRI-WG3.mov 401700000
+261121_162300.dng 24100000
+Trip/261120_090010_VIDEO_23mm_LogC3_ARRI-WG3.mov 312400000
+MOVS
+    fi
     find "$PHONE" -exec touch -t 202611211340 {} +
     # SNAPSHOT_RECEIPT=1: one earlier Offload receipt from this phone (two clips, 21 Nov), for the
     # receipts card with no batch running. Written into the scratch folder only.

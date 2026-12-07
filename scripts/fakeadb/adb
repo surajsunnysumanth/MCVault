@@ -4,7 +4,8 @@
 #  - `adb shell ARGS...` joins ARGS with spaces and hands the line to a shell on the "phone", exactly as
 #    adb does, so a path that is not quoted for the remote shell breaks here just as it would on a handset;
 #  - /sdcard is $FAKE_ADB_ROOT/sdcard; toybox-style `stat -c`, `md5sum` and `df` are emulated in bin/;
-#  - bin/rm refuses to delete anything outside $FAKE_ADB_ROOT.
+#  - bin/rm refuses to delete anything outside $FAKE_ADB_ROOT;
+#  - bin/content answers MediaStore `content query` from $FAKE_ADB_ROOT/mediastore/*.rows (see that script).
 #
 # Env: FAKE_ADB_ROOT (required)   FAKE_ADB_LOG (every call is appended)
 #      FAKE_ADB_SERIAL, FAKE_ADB_MODEL

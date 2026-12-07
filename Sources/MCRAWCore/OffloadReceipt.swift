@@ -12,16 +12,22 @@ public struct OffloadReceipt: Codable, Sendable, Equatable {
     public var finishedAt: Date?
     public var serial: String
     public var model: String?
+    /// The batch's phone folder: its one root, or — for a batch drawn from several — the folder above them
+    /// all (`/sdcard`), with the roots themselves in `sources` and each clip's own in `sourceRoot`.
     public var source: String
+    /// Every phone folder the batch drew from, when there was more than one. Absent in older receipts.
+    public var sources: [String]?
     public var destination: String
     public var mode: AndroidOffload.Mode
     public var hashVerified: Bool
     public var stopped = false
     public var clips: [AndroidOffload.FileResult]
 
-    public init(createdAt: Date = Date(), serial: String, model: String?, source: String, destination: String,
-                mode: AndroidOffload.Mode, hashVerified: Bool, clips: [AndroidOffload.FileResult] = []) {
+    public init(createdAt: Date = Date(), serial: String, model: String?, source: String, sources: [String]? = nil,
+                destination: String, mode: AndroidOffload.Mode, hashVerified: Bool,
+                clips: [AndroidOffload.FileResult] = []) {
         self.createdAt = createdAt; self.serial = serial; self.model = model; self.source = source
+        self.sources = sources
         self.destination = destination; self.mode = mode; self.hashVerified = hashVerified; self.clips = clips
     }
 

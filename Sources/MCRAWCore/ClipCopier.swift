@@ -32,25 +32,45 @@ extension ClipMover {
         }
 
         var journal = MoveJournal(destination: folder.path)
+        let sizes = planned.map(plannedSize)
+        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +))
+        var landed: Int64 = 0
         for (i, p) in planned.enumerated() {
-            progress?(Progress(index: i + 1, total: planned.count, name: p.name, fileFraction: 0))
+            let size = sizes[i]
+            progress?(tally.progress(i + 1, p.name, fileBytes: 0, fileTotal: size))
             guard case .move(let target, _) = p.decision else {
                 if case .skip(let why) = p.decision {
                     report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .skipped(why)))
                 }
                 continue
             }
+            let streamed = StreamCounter()
+            defer {
+                tally.finish(size: size, streamed: streamed.bytes)
+                progress?(tally.finished(i + 1, p.name, fileTotal: size))
+            }
             do {
+                let t = tally
                 try SafeFile.copyVerified(p.source, to: target, hashLimit: env.hashLimit) { done, total in
-                    progress?(Progress(index: i + 1, total: planned.count, name: p.name,
-                                       fileFraction: Double(done) / Double(max(1, total))))
+                    streamed.bytes = done
+                    progress?(t.progress(i + 1, p.name, fileBytes: done, fileTotal: max(total, size), streamed: done))
                 }
+                landed += size
                 // The copy is verified; its stamp is what undo compares against before deleting it.
                 guard let stamp = FileStamp.of(target.path) else {
                     throw MoveError.io("copied to \(target.path) but it could not be read back")
                 }
                 do {
-                    let copyId = try catalog.upsert(try env.index(target))
+                    // A stock row's copy can land where no stock marker lists it, and nothing in the file says
+                    // what it is; the source row does, so the copy inherits its origin rather than being rescanned.
+                    let source = clips.first { $0.id == p.clipId }
+                    let indexed: Catalog.IndexResult
+                    if let source, source.isStock {
+                        indexed = try StockCamera.indexCopy(of: source, at: target)
+                    } else {
+                        indexed = try env.index(target)
+                    }
+                    let copyId = try catalog.upsert(indexed)
                     try? catalog.copyAnnotations(from: p.clipId, to: copyId)
                     // Journalled after the copy exists, so undo always has a row to delete with the file.
                     journal.entries.append(.init(clipId: copyId, from: p.source.path, to: target.path,
@@ -73,6 +93,7 @@ extension ClipMover {
                 report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .failed("\(error)")))
             }
         }
+        report.record(tally, landed: landed)
         return report
     }
 }

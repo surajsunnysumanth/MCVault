@@ -211,6 +211,11 @@ public enum ProxyBuilder {
                              progress: @escaping @Sendable (Double, String) -> Void) throws -> ProxyArtifact
     {
         let stem = stem(of: clip)
+        // A proxy is a development of raw frames. A still has none and a stock-camera movie is already an
+        // ordinary edit-ready file, so there is nothing to bake for either.
+        guard clip.kind != .still, !clip.isStock else {
+            throw ProxyBuilderError.bakeFailed("\(stem) is stock camera media; there are no raw frames to bake a proxy from")
+        }
         let storage = requestedStorage ?? Self.storage()
         let rotated = (try? catalog.appliedRotation(for: clip.id)) ?? 0
         let dir = storeDirectory(for: clip)

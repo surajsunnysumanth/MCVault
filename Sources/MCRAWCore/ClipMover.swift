@@ -379,15 +379,76 @@ public enum ClipMover {
         public var name: String { source.lastPathComponent }
     }
 
-    public struct Progress: Sendable {
+    public struct Progress: Sendable, Equatable {
         public var index: Int          // 1-based clip being processed
         public var total: Int
         public var name: String
         public var fileFraction: Double
+        /// Bytes of the current file written so far, and its size.
+        public var fileBytes: Int64
+        public var fileTotal: Int64
+        /// Bytes of the batch's files finished before this one (landed, or given up on), and the whole
+        /// batch's bytes: every file the plan means to write. Skipped files are in neither.
+        public var doneBytes: Int64
+        public var totalBytes: Int64
+        /// Bytes actually streamed so far, the current file included. A same-volume move is a rename and
+        /// streams nothing, which is why this is not `doneBytes + fileBytes`: a transfer rate is measured
+        /// on this, so a rename never reads as terabytes a second.
+        public var copiedBytes: Int64
 
-        public init(index: Int, total: Int, name: String, fileFraction: Double) {
+        public init(index: Int, total: Int, name: String, fileFraction: Double,
+                    fileBytes: Int64 = 0, fileTotal: Int64 = 0, doneBytes: Int64 = 0, totalBytes: Int64 = 0,
+                    copiedBytes: Int64 = 0) {
             self.index = index; self.total = total; self.name = name; self.fileFraction = fileFraction
+            self.fileBytes = fileBytes; self.fileTotal = fileTotal
+            self.doneBytes = doneBytes; self.totalBytes = totalBytes; self.copiedBytes = copiedBytes
         }
+
+        /// The batch's bytes so far: finished files plus the part of this one already written.
+        public var batchBytes: Int64 { doneBytes + fileBytes }
+
+        /// How far through the batch: by bytes when the batch has any, else by clip count.
+        public var batchFraction: Double {
+            if totalBytes > 0 { return min(1, Double(batchBytes) / Double(totalBytes)) }
+            return total == 0 ? 0 : (Double(max(0, index - 1)) + fileFraction) / Double(total)
+        }
+    }
+
+    /// The batch's running byte counts, kept in one place so every loop reports them the same way.
+    struct ByteTally {
+        let total: Int
+        let totalBytes: Int64
+        var doneBytes: Int64 = 0
+        var copiedBefore: Int64 = 0
+
+        init(total: Int, totalBytes: Int64) { self.total = total; self.totalBytes = totalBytes }
+
+        func progress(_ index: Int, _ name: String, fileBytes: Int64, fileTotal: Int64,
+                      streamed: Int64 = 0) -> Progress {
+            Progress(index: index, total: total, name: name,
+                     fileFraction: fileTotal > 0 ? Double(fileBytes) / Double(fileTotal) : 0,
+                     fileBytes: fileBytes, fileTotal: fileTotal, doneBytes: doneBytes, totalBytes: totalBytes,
+                     copiedBytes: copiedBefore + streamed)
+        }
+
+        /// The tick after a file ends: its bytes are in `doneBytes`, and `fileFraction` is 1 so a throttle
+        /// that lets every file's end through lets this one through too.
+        func finished(_ index: Int, _ name: String, fileTotal: Int64) -> Progress {
+            var p = progress(index, name, fileBytes: 0, fileTotal: fileTotal)
+            p.fileFraction = 1
+            return p
+        }
+
+        /// A file is finished: it counts as done, and whatever of it was streamed counts as copied.
+        mutating func finish(size: Int64, streamed: Int64) {
+            doneBytes += size
+            copiedBefore += streamed
+        }
+    }
+
+    /// Reads the bytes a stream callback reports, so a finished file can say how much it streamed.
+    final class StreamCounter: @unchecked Sendable {
+        var bytes: Int64 = 0
     }
 
     public struct Outcome: Sendable {
@@ -408,6 +469,18 @@ public enum ClipMover {
         public var refused = false
         /// "moved", or "copied" for an import, which leaves its sources in place.
         public var verb = "moved"
+        /// The batch in bytes, as its last `Progress` said: what the plan meant to write, what was finished,
+        /// and what was actually streamed (zero for a batch of same-volume renames). Set when the batch ends,
+        /// so a summary never depends on a progress tick that was throttled away.
+        public var totalBytes: Int64 = 0
+        public var doneBytes: Int64 = 0
+        public var copiedBytes: Int64 = 0
+
+        mutating func record(_ tally: ByteTally, landed: Int64) {
+            totalBytes = tally.totalBytes
+            doneBytes = landed
+            copiedBytes = tally.copiedBefore
+        }
 
         public init(title: String, outcomes: [Outcome] = [], refused: Bool = false) {
             self.title = title; self.outcomes = outcomes; self.refused = refused
@@ -482,6 +555,13 @@ public enum ClipMover {
         }
     }
 
+    /// What a planned clip adds to the batch's bytes: its file's size when it will be written, nothing when
+    /// it is skipped or refused.
+    static func plannedSize(_ p: Planned) -> Int64 {
+        guard case .move = p.decision else { return 0 }
+        return FileStamp.of(p.source.path)?.size ?? 0
+    }
+
     // MARK: move
 
     public static func move(clipIds: [Int64], to folder: URL, catalog: Catalog,
@@ -507,19 +587,30 @@ public enum ClipMover {
         }
 
         var journal = MoveJournal(destination: folder.path)
+        let sizes = planned.map(Self.plannedSize)
+        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +))
+        var landed: Int64 = 0
         for (i, p) in planned.enumerated() {
-            progress?(Progress(index: i + 1, total: planned.count, name: p.name, fileFraction: 0))
+            let size = sizes[i]
+            progress?(tally.progress(i + 1, p.name, fileBytes: 0, fileTotal: size))
             guard case let .move(target, strategy) = p.decision else {
                 if case .skip(let why) = p.decision {
                     report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .skipped(why)))
                 }
                 continue
             }
+            let streamed = StreamCounter()
+            defer {
+                tally.finish(size: size, streamed: streamed.bytes)
+                progress?(tally.finished(i + 1, p.name, fileTotal: size))
+            }
             do {
+                let t = tally
                 let stamp = try SafeFile.move(p.source, to: target, strategy: strategy, hashLimit: env.hashLimit) { done, total in
-                    progress?(Progress(index: i + 1, total: planned.count, name: p.name,
-                                       fileFraction: Double(done) / Double(max(1, total))))
+                    streamed.bytes = done
+                    progress?(t.progress(i + 1, p.name, fileBytes: done, fileTotal: max(total, size), streamed: done))
                 }
+                landed += size
                 // The journal is written before the catalogue so a crash between the two still leaves a
                 // record of where the file went.
                 journal.entries.append(.init(clipId: p.clipId, from: p.source.path, to: target.path, stamp: stamp))
@@ -542,6 +633,7 @@ public enum ClipMover {
                 report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .failed("\(error)")))
             }
         }
+        report.record(tally, landed: landed)
         return report
     }
 
@@ -564,11 +656,24 @@ public enum ClipMover {
         let mounted = env.mountedStems()
         var keep: [MoveJournal.Entry] = []
         let entries = Array(journal.entries.reversed())
+        // Undo cannot know in advance which entries it will skip, so every entry counts towards the batch
+        // and is "done" when its turn ends, whatever happened to it.
+        var tally = ByteTally(total: entries.count, totalBytes: entries.reduce(0) { $0 + $1.stamp.size })
+        var landed: Int64 = 0
         for (i, e) in entries.enumerated() {
             let to = URL(fileURLWithPath: e.to), from = URL(fileURLWithPath: e.from)
             let name = to.lastPathComponent
-            progress?(Progress(index: i + 1, total: entries.count, name: name, fileFraction: 0))
-            func out(_ k: Outcome.Kind) { report.outcomes.append(Outcome(clipId: e.clipId, name: name, kind: k)) }
+            let size = e.stamp.size
+            let streamed = StreamCounter()
+            progress?(tally.progress(i + 1, name, fileBytes: 0, fileTotal: size))
+            defer {
+                tally.finish(size: size, streamed: streamed.bytes)
+                progress?(tally.finished(i + 1, name, fileTotal: size))
+            }
+            func out(_ k: Outcome.Kind) {
+                if case .moved = k { landed += size }
+                report.outcomes.append(Outcome(clipId: e.clipId, name: name, kind: k))
+            }
 
             guard env.fileExists(e.to), let now = FileStamp.of(e.to) else { out(.skipped("no longer at \(e.to)")); continue }
             guard now == e.stamp else {
@@ -606,9 +711,10 @@ public enum ClipMover {
 
             do {
                 let strategy = MoveStrategy.decide(source: to, destinationFolder: folder, sameVolume: env.sameVolume)
+                let t = tally
                 let stamp = try SafeFile.move(to, to: from, strategy: strategy, hashLimit: env.hashLimit) { done, total in
-                    progress?(Progress(index: i + 1, total: entries.count, name: name,
-                                       fileFraction: Double(done) / Double(max(1, total))))
+                    streamed.bytes = done
+                    progress?(t.progress(i + 1, name, fileBytes: done, fileTotal: max(total, size), streamed: done))
                 }
                 if (try? catalog.clip(id: e.clipId)) != nil {
                     try catalog.relocate(clipId: e.clipId, to: e.from, volume: Scanner.volumeName(for: e.from),
@@ -630,6 +736,7 @@ public enum ClipMover {
             rest.entries = keep.reversed()
             try? rest.save(to: env.journalURL)
         }
+        report.record(tally, landed: landed)
         return report
     }
 
@@ -646,17 +753,30 @@ public enum ClipMover {
         var report = Report(title: "Import into \(folder.lastPathComponent)")
         report.verb = "copied"
         let files = urls.filter { $0.pathExtension.lowercased() == "mcraw" }
+        let sizes = files.map { FileStamp.of($0.path)?.size ?? 0 }
+        var tally = ByteTally(total: files.count, totalBytes: sizes.reduce(0, +))
+        var landed: Int64 = 0
         for (i, src) in files.enumerated() {
             let name = src.lastPathComponent
-            progress?(Progress(index: i + 1, total: files.count, name: name, fileFraction: 0))
-            func out(_ k: Outcome.Kind) { report.outcomes.append(Outcome(clipId: 0, name: name, kind: k)) }
+            let size = sizes[i]
+            let streamed = StreamCounter()
+            progress?(tally.progress(i + 1, name, fileBytes: 0, fileTotal: size))
+            defer {
+                tally.finish(size: size, streamed: streamed.bytes)
+                progress?(tally.finished(i + 1, name, fileTotal: size))
+            }
+            func out(_ k: Outcome.Kind) {
+                if case .moved = k { landed += size }
+                report.outcomes.append(Outcome(clipId: 0, name: name, kind: k))
+            }
             if (try? catalog.rowId(atPath: src.path)) != nil { out(.skipped("already in the catalogue")); continue }
             let target = MoveNaming.filedTarget(for: src, in: folder, organiseByDate: true, day: nil)
             if Volumes.canonicalPath(src) == Volumes.canonicalPath(target) { out(.skipped("already in that folder")); continue }
             do {
+                let t = tally
                 try SafeFile.copyVerified(src, to: target, hashLimit: env.hashLimit) { done, total in
-                    progress?(Progress(index: i + 1, total: files.count, name: name,
-                                       fileFraction: Double(done) / Double(max(1, total))))
+                    streamed.bytes = done
+                    progress?(t.progress(i + 1, name, fileBytes: done, fileTotal: max(total, size), streamed: done))
                 }
                 do {
                     try catalog.upsert(try Scanner.indexOne(url: target))
@@ -670,6 +790,7 @@ public enum ClipMover {
                 out(.failed("\(error)"))
             }
         }
+        report.record(tally, landed: landed)
         return report
     }
 }

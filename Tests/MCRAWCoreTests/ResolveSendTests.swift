@@ -2,9 +2,9 @@ import Foundation
 import Testing
 @testable import MCRAWCore
 
-/// Send to Resolve is not MLV-only any more. These pin the two things that are easy to regress: a movie
-/// travels as its own file (no mount, no audio sidecar), and a 1-based MCRAW bake reports its first index
-/// so the timeline does not start on a missing frame.
+/// Send to Resolve is not MLV-only any more. These pin what is easy to regress: a movie travels as its own
+/// file (no mount, no audio sidecar), a 1-based MCRAW bake reports its first index so the timeline does not
+/// start on a missing frame, and every item names its route — a stock photo as a still, never a DNG sequence.
 @Suite("Resolve send")
 struct ResolveSendTests {
     private func movie(id: Int64 = 7, frames: Int = 310) -> Clip {
@@ -35,6 +35,139 @@ struct ResolveSendTests {
         #expect(m.items[0].zoomY == 1)
         #expect(m.width == 3840)
         #expect(m.height == 2160)
+        #expect(m.items[0].route == .movie, "DirectLog stays a movie")
+    }
+
+    // MARK: stock media and routes
+
+    /// A scratch folder for files the still route checks exist. Synthetic names only.
+    private func scratch() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-send-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func stockStill(_ path: String, id: Int64 = 21, w: Int = 4000, h: Int = 3000) -> Clip {
+        var c = movie(id: id, frames: 1)
+        c.path = path
+        c.kind = .still
+        c.origin = .stockCamera
+        c.fps = nil
+        c.width = w
+        c.height = h
+        c.hasAudio = false
+        return c
+    }
+
+    private func stockMovie(id: Int64 = 22, frames: Int = 300, fps: Double = 30) -> Clip {
+        var c = movie(id: id, frames: frames)
+        c.path = "/x/Stock/20260314/20260314_101500.mp4"
+        c.origin = .stockCamera
+        c.fps = fps
+        c.width = 1920
+        c.height = 1080
+        return c
+    }
+
+    @Test func stockStillTravelsAsAStill() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("20260314_091502.jpg")
+        FileManager.default.createFile(atPath: file.path, contents: Data([0xFF, 0xD8, 0xFF]))
+        let clip = stockStill(file.path)
+        let m = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: false, rotations: [clip.id: 90])
+        let item = try #require(m.items.first)
+        #expect(item.route == .still)
+        #expect(item.path == file.path)
+        #expect(item.pattern == nil, "a still is never a DNG sequence")
+        #expect(item.audio == nil)
+        #expect(item.start == 0)
+        #expect(item.end == 23, "one second at the send's rate: 24 frames, end inclusive")
+        #expect(item.end > item.start)
+        #expect(item.zoomX == 1 && item.zoomY == 1)
+        #expect(item.rotation == 90)
+        // Alone, the still sets the new project's geometry.
+        #expect(m.width == 4000)
+        #expect(m.height == 3000)
+        #expect(m.fps == "24")
+    }
+
+    @Test func stillHoldsOneSecondAtTheSendRate() throws {
+        #expect(ResolveSend.stillFrames(fps: 23.976) == 24)
+        #expect(ResolveSend.stillFrames(fps: 30) == 30)
+        #expect(ResolveSend.stillFrames(fps: 0.2) == 1, "never a zero-frame clip")
+    }
+
+    @Test func missingStillFailsLoudly() {
+        let clip = stockStill("/nonexistent/Stock/20260314/20260314_091502.jpg")
+        #expect(throws: ResolveSend.Err.self) {
+            _ = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: false)
+        }
+    }
+
+    @Test func stockMovieTravelsAsAPlainMovie() throws {
+        let clip = stockMovie()
+        let m = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: true)
+        let item = try #require(m.items.first)
+        #expect(item.route == .movie)
+        #expect(item.path == clip.path)
+        #expect(item.pattern == nil)
+        #expect(item.audio == nil, "the movie carries its own sound")
+        #expect(item.start == 0 && item.end == 299)
+        #expect(item.fps == "30")
+        #expect(m.width == 1920 && m.height == 1080)
+    }
+
+    /// A stock movie whose frame count was never reported goes by its duration rather than failing.
+    @Test func stockMovieWithoutFrameCountUsesItsDuration() throws {
+        var clip = stockMovie(frames: 0, fps: 30)
+        clip.durationS = 2.5
+        let m = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: false)
+        #expect(m.items.first?.end == 74)
+    }
+
+    /// Raw, a stock movie and stills in one send: each takes its own route, the still borrows the send's
+    /// rate, and the still's size does not enlarge the timeline the footage sets.
+    @Test func mixedSendNamesAllThreeRoutes() throws {
+        let dir = try scratch()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // A folder of DNGs standing in for a live RAW mount: `<stem>__<hash>/<stem>/<stem>_000001.dng`.
+        let point = dir.appendingPathComponent("R01-0007__abcdef0123", isDirectory: true)
+        let frames = point.appendingPathComponent("R01-0007", isDirectory: true)
+        try FileManager.default.createDirectory(at: frames, withIntermediateDirectories: true)
+        for i in 1...3 {
+            FileManager.default.createFile(atPath: frames.appendingPathComponent(String(format: "R01-0007_%06d.dng", i)).path,
+                                           contents: Data([0]))
+        }
+        var raw = movie(id: 30, frames: 3)
+        raw.kind = .mcraw
+        raw.path = "/x/R01-0007.mcraw"
+        raw.fps = 24
+        raw.width = 4080
+        raw.height = 3060
+        let still = dir.appendingPathComponent("20260314_091502.heic")
+        FileManager.default.createFile(atPath: still.path, contents: Data([0]))
+        let clips = [raw, stockMovie(), stockStill(still.path, w: 8160, h: 6120)]
+        let m = try ResolveSend.manifest(for: clips, project: "P", timeline: "T", bin: "B",
+                                         useCurrentProject: false, rotations: [:],
+                                         rawMountPoints: { [point] })
+        #expect(m.items.map(\.route) == [.dngSequence, .movie, .still])
+        #expect(m.items[0].pattern?.hasSuffix("R01-0007_%06d.dng") == true)
+        #expect(m.items[0].start == 1 && m.items[0].end == 3)
+        #expect(m.items[0].path == nil)
+        #expect(m.items[2].fps == "24")
+        #expect(m.items[2].end == 23)
+        #expect(m.width == 4080 && m.height == 3060, "the still scales to fit the footage's timeline")
+        #expect(m.fps == "24")
+
+        // The manifest the helper reads names each route.
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(m)) as? [String: Any]
+        let routes = (json?["items"] as? [[String: Any]])?.compactMap { $0["route"] as? String }
+        #expect(routes == ["dngSequence", "movie", "still"])
     }
 
     @Test func sequenceReportsItsFirstFrame() throws {

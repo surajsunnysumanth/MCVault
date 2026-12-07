@@ -75,11 +75,15 @@ public enum AndroidOffload {
         public var outcome: Outcome
         public var phoneDeleted: Bool
         public var note: String?
+        /// The phone folder this file was filed relative to (`/sdcard/Documents/MotionCam`). Absent in
+        /// receipts written before a phone could have more than one.
+        public var sourceRoot: String?
 
         public init(remotePath: String, localPath: String?, size: Int64, mtime: Int64? = nil, md5: String? = nil,
-                    outcome: Outcome, phoneDeleted: Bool = false, note: String? = nil) {
+                    outcome: Outcome, phoneDeleted: Bool = false, note: String? = nil, sourceRoot: String? = nil) {
             self.remotePath = remotePath; self.localPath = localPath; self.size = size; self.mtime = mtime
             self.md5 = md5; self.outcome = outcome; self.phoneDeleted = phoneDeleted; self.note = note
+            self.sourceRoot = sourceRoot
         }
         public var name: String { (remotePath as NSString).lastPathComponent }
     }
@@ -374,7 +378,13 @@ public enum AndroidOffload {
     ///
     /// `fileStarted` (index, the partial file being written) and `fileFinished` (index, result) only
     /// observe: the app uses them to draw each row's state and the pull's progress. They change nothing.
+    ///
+    /// `sourceRoots`, when given, are the phone's MotionCam folders: each file is filed relative to the root
+    /// it lives under (so a batch may span `DCIM/MotionCam` and `Documents/MotionCam`), and its result
+    /// records that root. Files under none of them fall back to `source`, which is the whole rule when
+    /// `sourceRoots` is empty.
     public static func transfer(_ files: [RemoteFile], source: String = defaultSource,
+                                sourceRoots: [String] = [],
                                 to destination: URL, serial: String? = nil,
                                 mode: Mode, verifyHash: Bool,
                                 organiseByDate: Bool = true,
@@ -390,6 +400,10 @@ public enum AndroidOffload {
         // the default, and a name with no usable date keeps the phone's own folder layout.
         var organiser = DateFolderOrganiser(root: destination)
         var done: Int64 = 0
+        // Local names this batch has already claimed, and which phone file claimed each. Two phone files
+        // that would land on one local name (the same name in two roots, or in two folders of one day)
+        // must not be read as "already on disk": the second stays on the phone, said out loud.
+        var claimed: [String: String] = [:]
 
         for (index, file) in files.enumerated() {
             if shouldStop?() == true {
@@ -399,9 +413,8 @@ public enum AndroidOffload {
             }
             defer { progress?(index + 1, files.count, done) }
 
-            var relative = file.path
-            if relative.hasPrefix(base) { relative = String(relative.dropFirst(base.count)) }
-            relative = relative.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let root = sourceRoot(for: file.path, in: sourceRoots) ?? base
+            var relative = relativePath(file.path, roots: sourceRoots, fallback: base)
             // Filed by shooting day: 260622_143012_VIDEO_23mm.mcraw → 20260622/. A name the rule
             // cannot date keeps the phone's own path, so nothing is lost when it does not apply.
             let name = (relative as NSString).lastPathComponent
@@ -409,6 +422,20 @@ public enum AndroidOffload {
                 relative = (day as NSString).appendingPathComponent(name)
             }
             let target = destination.appendingPathComponent(relative)
+            let key = MoveNaming.collisionKey(target)
+            if let other = claimed[key] {
+                let result = FileResult(remotePath: file.path, localPath: nil, size: file.size, mtime: file.mtime,
+                                        outcome: .failed,
+                                        note: "another file in this batch (\(other)) lands on the same name; left on the phone",
+                                        sourceRoot: root)
+                report.failed += 1
+                report.messages.append("\(file.name): \(result.note ?? "failed")")
+                report.results.append(result)
+                receipt?.record(result)
+                fileFinished?(index, result)
+                continue
+            }
+            claimed[key] = file.path
             let temp = target.deletingLastPathComponent()
                 .appendingPathComponent(".\(target.lastPathComponent).mcvault-part")
             let existingSize = localSize(target)
@@ -455,7 +482,8 @@ public enum AndroidOffload {
             let verdict = decide(mode: mode, requireHash: verifyHash, evidence)
             var result = FileResult(remotePath: file.path, localPath: target.path, size: file.size,
                                     mtime: file.mtime, md5: localHash, outcome: verdict.outcome,
-                                    note: keepExisting ? "already on disk; identical to the phone copy" : verdict.note)
+                                    note: keepExisting ? "already on disk; identical to the phone copy" : verdict.note,
+                                    sourceRoot: root)
             if verdict.deletePhoneCopy {
                 // Only reachable after a verified pull (see `decide`).
                 do {
@@ -548,13 +576,11 @@ public enum AndroidOffload {
     /// What the batch will actually write: files already present at full size cost nothing in Copy mode;
     /// Offload re-pulls them, but only one `.part` exists at a time, so the largest of them is enough.
     public static func bytesNeeded(_ files: [RemoteFile], source: String = defaultSource,
+                                   sourceRoots: [String] = [],
                                    destination: URL, mode: Mode) -> Int64 {
-        let base = trimSlash(source)
         var needed: Int64 = 0, largestPresent: Int64 = 0
         for f in files {
-            var rel = f.path
-            if rel.hasPrefix(base) { rel = String(rel.dropFirst(base.count)) }
-            rel = rel.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let rel = relativePath(f.path, roots: sourceRoots, fallback: source)
             if localSize(destination.appendingPathComponent(rel)) == f.size {
                 largestPresent = max(largestPresent, f.size)
             } else {
@@ -571,8 +597,9 @@ public enum AndroidOffload {
 
     /// Throws `insufficientSpace` rather than starting a batch that cannot finish.
     public static func checkSpace(_ files: [RemoteFile], source: String = defaultSource,
+                                  sourceRoots: [String] = [],
                                   destination: URL, mode: Mode) throws {
-        let needed = bytesNeeded(files, source: source, destination: destination, mode: mode)
+        let needed = bytesNeeded(files, source: source, sourceRoots: sourceRoots, destination: destination, mode: mode)
         guard let available = availableBytes(at: destination) else { return }
         if spaceShortfall(needed: needed, available: available) != nil {
             throw Failure.insufficientSpace(needed: needed, available: available, volume: volumeName(destination))

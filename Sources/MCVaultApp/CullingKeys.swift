@@ -33,20 +33,69 @@ struct CullingKeyMonitor: ViewModifier {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Nothing may be up that expects its own keyboard: sheets, the phone page, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
-              !model.showCache, !model.showProxy, model.selectedPhone == nil,
+              !model.showCache, !model.showProxy, !model.showLookLibrary, model.selectedPhone == nil,
               // A drive page has no grid under it; X, P and U would flag clips the person cannot see.
               model.pendingDrive == nil,
               model.moveProgress == nil, !model.offloadRunning else { return false }
+        // A sheet (Send to Resolve, an alert) owns the keyboard while it is up.
+        if let window = NSApp.keyWindow, window.sheetParent != nil || window.attachedSheet != nil {
+            return false
+        }
         // The field editor is an NSTextView: typing is typing.
         if let responder = NSApp.keyWindow?.firstResponder,
            responder is NSText || responder is NSTextView {
             return false
+        }
+        // The arrows move the cursor: through the contact sheet's justified rows (up and down land on the
+        // nearest centre in the next row), or a row at a time in the list. ⇧ extends the selection.
+        if let direction = Self.direction(event.keyCode) {
+            // Only from the main window: a popover (the colour panel) keeps its own arrows.
+            guard let key = NSApp.keyWindow, key === NSApp.mainWindow else { return false }
+            return moveCursor(direction, extend: event.modifierFlags.contains(.shift))
         }
         guard let characters = event.charactersIgnoringModifiers?.lowercased(),
               let action = Culling.action(for: characters) else { return false }
         // ⇧X is pick. Culling by hand alternates keep/drop, so both letters sit under different fingers.
         let resolved: Culling.Action = (action == .reject && event.modifierFlags.contains(.shift)) ? .pick : action
         model.flagAndAdvance(resolved)
+        return true
+    }
+
+    /// ← → ↓ ↑ by key code, so a keyboard layout cannot remap them.
+    private static func direction(_ keyCode: UInt16) -> JustifiedRows.Direction? {
+        switch keyCode {
+        case 123: .left
+        case 124: .right
+        case 125: .down
+        case 126: .up
+        default: nil
+        }
+    }
+
+    /// One arrow keystroke. The grid steps through the rows it last drew (`GridGeometry`), so the cursor
+    /// goes where the eye expects in a sheet with no fixed column; the list moves a row up or down and
+    /// leaves ← → to the sideways scroller. True when the keystroke was used.
+    private func moveCursor(_ direction: JustifiedRows.Direction, extend: Bool) -> Bool {
+        let clips = model.clips
+        guard !clips.isEmpty, model.mode != .calendar else { return false }
+        if model.mode == .list, direction == .left || direction == .right { return false }
+        let current = model.selection.flatMap { id in clips.firstIndex { $0.id == id } }
+        let next: Int
+        if let current {
+            switch model.mode {
+            case .grid:
+                let g = GridGeometry.shared
+                // The sheet redraws whenever the clips change; a mismatch means it has not yet.
+                guard g.ids.count == clips.count else { return false }
+                next = JustifiedRows.step(from: current, direction, rows: g.rows, aspects: g.aspects, gap: g.gap)
+            default:
+                next = max(0, min(clips.count - 1, current + (direction == .down ? 1 : -1)))
+            }
+        } else {
+            next = 0
+        }
+        model.click(clips[next], shift: extend)
+        model.scrollRequest = clips[next].id
         return true
     }
 }

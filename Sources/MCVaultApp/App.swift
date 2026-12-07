@@ -140,6 +140,7 @@ struct MCVaultApp: App {
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Cache…") { model.showCache = true }
                     .keyboardShortcut(",", modifiers: .command)
+                Button("Looks…") { model.showLookLibrary = true }
             }
         }
     }
@@ -218,6 +219,17 @@ struct FolderRow: Identifiable, Hashable {
     let count: Int
 }
 
+/// The last DNG still export, kept long enough for the inspector and expanded player to confirm where
+/// the file went. `url` is nil on failure.
+struct DNGNotice: Identifiable, Equatable {
+    let id = UUID()
+    let clipID: Int64
+    let message: String
+    let detail: String
+    let url: URL?
+    let isError: Bool
+}
+
 @MainActor
 final class LibraryModel: ObservableObject {
     @Published var clips: [Clip] = []
@@ -267,7 +279,9 @@ final class LibraryModel: ObservableObject {
     /// nil = every clip, true = only clips with a proxy, false = only clips without one.
     @Published var filterProxy: Bool? = nil
     /// Raw container or a DirectLog movie — the one facet that has to exist once a library holds both.
-    @Published var filterKind: MediaKind? = nil
+    /// The Media facet: format, which is kind and origin together, so stock video and stills are their own
+    /// choices and never counted as DirectLog.
+    @Published var filterFormat: MediaFormat? = nil
 
     /// Display names for volumes, e.g. `VAULT → SSD-1`. Only what is *shown* changes: the stored name stays
     /// the key, so "is this disk connected" keeps being answered by the kernel's mount table rather than by
@@ -335,22 +349,135 @@ final class LibraryModel: ObservableObject {
     /// because the transport belongs to the view, not the model.
     @Published var movieToggleToken = 0
 
-    /// Log <-> Standard. Standard is the Resolve CST transform and the default; Log shows the decoder's
-    /// own Apple Log output, untransformed, for judging exposure.
-    @Published var showLog: Bool = UserDefaults.standard.bool(forKey: "showLog") {
+    /// What MCRAW playback looks like: Standard (the Resolve CST, the default), Log (the LOG setting as it
+    /// has always played), or one of the user's looks. App-wide and persisted; posters, DNG stills, proxies
+    /// and Resolve sends never read it.
+    @Published var previewLook: PreviewLook = LibraryModel.storedPreviewLook() {
         didSet {
-            UserDefaults.standard.set(showLog, forKey: "showLog")
-            // Reopening the preview mutates @Published state; doing it inline inside the button's view
+            guard previewLook != oldValue else { return }
+            UserDefaults.standard.set(previewLook.storageValue, forKey: Self.previewLookKey)
+            if previewLook != .log { lastNonLogLook = previewLook }
+            // Re-rendering the preview mutates @Published state; doing it inline inside the button's view
             // update can wedge the view hierarchy, so it happens on the next runloop turn.
-            if let id = previewClipId {
-                Task { @MainActor in
-                    guard let clip = self.allClips.first(where: { $0.id == id }) else { return }
-                    self.stopPreview()
-                    self.preview(clip)
-                }
-            }
-            // A movie hero reopens itself (`MovieHero` watches this): the transform is baked into frames.
+            Task { @MainActor in self.applyPreviewLook() }
+            // A movie hero reopens itself (`MovieHero` watches `showLog`): the transform is baked into frames.
         }
+    }
+    static let previewLookKey = "previewLook"
+    /// What `previewLook` actually resolved to: the cube playing, or Standard with a reason when a user look
+    /// went missing. The toolbar, inspector and expanded player describe this, not the request.
+    @Published private(set) var activeLook: ResolvedLook = .standard
+    /// Set while a requested user look cannot play (missing, changed, not Apple Log): shown in the inspector.
+    @Published var lookNotice: String?
+    /// The previous non-LOG choice, so the movie transports' LOG toggle returns to a user look, not Standard.
+    private var lastNonLogLook: PreviewLook = .standard
+
+    /// LOG on or off, for the DirectLog transports, which only know those two states. Turning it off goes back
+    /// to whatever was chosen before LOG.
+    var showLog: Bool {
+        get { previewLook == .log }
+        set { previewLook = newValue ? .log : (lastNonLogLook == .log ? .standard : lastNonLogLook) }
+    }
+
+    /// The stored choice; a library from before Looks carried a `showLog` boolean, read once as LOG.
+    private static func storedPreviewLook() -> PreviewLook {
+        if let raw = UserDefaults.standard.string(forKey: previewLookKey), let look = PreviewLook(storageValue: raw) {
+            return look
+        }
+        return UserDefaults.standard.bool(forKey: "showLog") ? .log : .standard
+    }
+
+    // MARK: looks (LookLibrarySheet.swift)
+
+    /// `~/.mcvault/looks`. Replaceable only so the snapshot can draw a synthetic library.
+    private(set) var lookLibrary = LookLibrary()
+    @Published private(set) var userLooks: [UserLook] = []
+    @Published var showLookLibrary = false
+    /// The last Add Looks…, for the sheet's import review. Cleared when the sheet closes.
+    @Published var lookImport: [LookLibrary.ImportOutcome]?
+
+    /// Resolve the selection and hand it to the players. A playing Metal preview swaps on the next frame;
+    /// a paused or ffmpeg one re-renders the frame on screen.
+    func applyPreviewLook() {
+        let resolved = ResolvedLook.resolve(previewLook, library: lookLibrary)
+        activeLook = resolved
+        lookNotice = resolved.notice
+        if let why = resolved.notice { Self.log("look fallback: \(why)") }
+        livePreview?.look = resolved
+    }
+
+    /// The selected user look's entry, when one is selected.
+    var selectedUserLook: UserLook? { previewLook.userID.flatMap { lookLibrary.look(id: $0) } }
+
+    /// The playing user look's short name ("Warm Print 250"), or nil when Standard or Log is playing.
+    var activeUserLookName: String? {
+        guard let id = activeLook.userID else { return nil }
+        return lookLibrary.look(id: id)?.shortName ?? activeLook.name
+    }
+
+    func useLookLibrary(_ library: LookLibrary) {
+        lookLibrary = library
+        userLooks = library.looks
+        applyPreviewLook()
+    }
+
+    func importLooks(_ urls: [URL]) {
+        let outcomes = lookLibrary.importFiles(urls)
+        userLooks = lookLibrary.looks
+        lookImport = outcomes
+        let added = outcomes.filter { if case .added = $0.kind { return true } else { return false } }.count
+        Self.log("looks: imported \(added) of \(outcomes.count)")
+    }
+
+    /// Removes a look's copy and derived cubes. If it was playing, the preview falls back to Standard.
+    func removeLook(id: String) -> LookLibrary.Removed? {
+        let wasSelected = previewLook.userID == id
+        let removed: LookLibrary.Removed?
+        do { removed = try lookLibrary.remove(id: id) } catch {
+            notice = "Could not remove the look: \(error.localizedDescription)"
+            noticeIsProblem = true
+            return nil
+        }
+        userLooks = lookLibrary.looks
+        if wasSelected { previewLook = .standard }
+        return removed
+    }
+
+    func restoreLook(_ removed: LookLibrary.Removed, select: Bool) {
+        do { try lookLibrary.restore(removed) } catch {
+            notice = "Could not put the look back: \(error.localizedDescription)"
+            noticeIsProblem = true
+            return
+        }
+        userLooks = lookLibrary.looks
+        if select { previewLook = .user(removed.look.id) }
+    }
+
+    /// Removes every look in `ids` (the import review's "remove the ones not built for Apple Log").
+    func removeLooks(_ ids: [String]) {
+        for id in ids { _ = removeLook(id: id) }
+    }
+
+    func setLookOutput(id: String, _ encoding: DisplayEncoding) {
+        try? lookLibrary.setOutput(id: id, encoding)
+        userLooks = lookLibrary.looks
+        if previewLook.userID == id { applyPreviewLook() }
+    }
+
+    func setLookInput(id: String, _ space: LogSpace) {
+        try? lookLibrary.setInputSpace(id: id, space)
+        userLooks = lookLibrary.looks
+        if previewLook.userID == id { applyPreviewLook() }
+    }
+
+    func renameLook(id: String, to name: String) {
+        try? lookLibrary.rename(id: id, to: name)
+        userLooks = lookLibrary.looks
+        if previewLook.userID == id { applyPreviewLook() }
+    }
+
+    func revealLook(_ look: UserLook) {
+        NSWorkspace.shared.activateFileViewerSelecting([lookLibrary.cubeURL(for: look)])
     }
     /// Every clip currently mounted as a DNG sequence, discovered from the filesystem + kernel table so
     /// it stays true across restarts and for mounts this app did not create.
@@ -387,6 +514,10 @@ final class LibraryModel: ObservableObject {
 
     /// The batch in flight, for the status bar; nil when idle.
     @Published var moveProgress: ClipMover.Progress?
+    /// What the batch in flight is (Copy, Move, Undo, Import) and where it is going, and its speed: the
+    /// transfer peek's header and footer. Set with `moveProgress`, cleared with it.
+    @Published var moveJob: MoveJob?
+    @Published var moveMeter: TransferMeter?
     /// The last move, undo or import, kept after its sheet closes: the dock's done pill and Move summary.
     @Published var lastMove: MoveSummary?
     /// The finished batch, shown as a summary sheet.
@@ -499,6 +630,10 @@ final class LibraryModel: ObservableObject {
 
     init() {
         for key in Self.retiredColourKeys { UserDefaults.standard.removeObject(forKey: key) }
+        userLooks = lookLibrary.looks
+        if previewLook != .log { lastNonLogLook = previewLook }
+        activeLook = ResolvedLook.resolve(previewLook, library: lookLibrary)
+        lookNotice = activeLook.notice
         let url = VaultPaths.catalogue
         do {
             catalog = try Catalog(url: url)
@@ -560,6 +695,8 @@ final class LibraryModel: ObservableObject {
     /// transcode, no cache, no intermediate file.
     func preview(_ clip: Clip) {
         Self.log("preview(\(clip.id)) enter, currently \(previewClipId.map(String.init) ?? "none")")
+        // A still is already on screen in the inspector: there is nothing to play.
+        if clip.kind == .still { return }
         // A DirectLog movie needs no engine: the file already is a movie. It plays through the frame pipeline
         // (ffmpeg + the CST), the same one the phone column uses, so CineForm and APV show a picture here too.
         if clip.kind == .movie {
@@ -589,10 +726,10 @@ final class LibraryModel: ObservableObject {
         let live = LivePlayerController()
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation ?? 0,
-                  log: showLog)
+                  look: activeLook)
         livePreview = live
         previewClipId = clip.id
-        Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), log=\(showLog)")
+        Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), look=\(activeLook.userID ?? previewLook.storageValue)")
     }
 
     /// A clip the browser should scroll into view (a culling keystroke moved the cursor). Cleared by the view
@@ -600,6 +737,8 @@ final class LibraryModel: ObservableObject {
     @Published var scrollRequest: Int64?
     @Published var showCache = false
     @Published var showProxy = false
+    @Published var expandedPlayer: ExpandedPlayerRequest?
+    @Published var dngNotice: DNGNotice?
 
     // MARK: - the app itself
 
@@ -791,7 +930,14 @@ final class LibraryModel: ObservableObject {
     }
 
     func bakeProxies(mode: ProxyMode) {
-        let targets = (selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips).map(\.id)
+        // A proxy develops raw frames; stills and stock movies have none and are left out, said so below.
+        let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
+        let targets = chosen.filter { $0.kind != .still && !$0.isStock }.map(\.id)
+        let skippedStock = chosen.count - targets.count
+        if targets.isEmpty, skippedStock > 0 {
+            proxyStatus = "Stock camera media has no raw frames — no proxy to bake"
+            return
+        }
         guard !targets.isEmpty, !proxyBusy else { return }
         proxyBusy = true
         proxyProgress = 0
@@ -831,6 +977,7 @@ final class LibraryModel: ObservableObject {
             proxyProgress = 1
             if problems.isEmpty {
                 proxyStatus = "Baked \(baked) proxy \(baked == 1 ? "file" : "files") · \(mode.title.lowercased())"
+                    + (skippedStock > 0 ? " · \(skippedStock) stock left out" : "")
             } else {
                 proxyStatus = "Baked \(baked), \(problems.count) failed — " + problems.joined(separator: "; ")
             }
@@ -983,6 +1130,10 @@ final class LibraryModel: ObservableObject {
     @Published var phonePreviewRotation = 0
     /// Bumped whenever a thumbnail is written, so the tiles reload from the new file.
     @Published var phoneThumbVersion = 0
+    /// A confirmed batch of phone thumbnails to fetch, and the one running.
+    @Published var phoneThumbRequest: PhoneThumbRequest?
+    @Published var phoneThumbJob: PhoneThumbJob?
+    var phoneThumbStop: StopFlag?
     /// The preview that has been asked for most recently, and the copy on its way. Not published: the UI
     /// reads `phonePreviewFetching`.
     var previewTicket = 0
@@ -1003,9 +1154,33 @@ final class LibraryModel: ObservableObject {
     var transferStop = StopFlag()
     /// The batch the phone screen draws: running, or the last one until the next starts.
     @Published var transferBatch: TransferBatch?
-    /// Each phone's clips under its source folder, from discovery's listing: the sidebar's counts and tree.
+    /// Each phone's clips under its source folders, from discovery's listing: the sidebar's counts and tree.
     @Published var phoneClipFiles: [String: [AndroidOffload.RemoteFile]] = [:]
+    /// Each phone's MotionCam folders, in priority order: the one the person chose, or every candidate
+    /// discovery found holding something. Two at once is ordinary (`DCIM/MotionCam` for DirectLog,
+    /// `Documents/MotionCam` for MCRAW), and the phone page lists them together.
+    @Published var phoneRoots: [String: [String]] = [:]
+    /// A folder of the current view the phone could not read, while the others could (combined view only).
+    @Published var phoneListingWarning: String?
     var destinationPlanCache: (key: String, plan: DestinationPlan)?
+
+    // MARK: stock camera (PhoneStock.swift)
+
+    /// Per phone, whether its stock-camera roll may be listed at all. Off by default; persisted under
+    /// `phoneStockSources`. A camera roll is personal, so nothing is read from it until this is on.
+    @Published var phoneStockEnabled: [String: Bool] =
+        UserDefaults.standard.dictionary(forKey: "phoneStockSources") as? [String: Bool] ?? [:]
+    /// What MediaStore listed per phone. Shown in the phone gallery beside MotionCam's recordings, never
+    /// counted with them, never in a MotionCam transfer.
+    @Published var phoneStockItems: [String: [StockCamera.StockItem]] = [:]
+    @Published var phoneStockListing: [String: StockCamera.Listing] = [:]
+    @Published var phoneStockLoading = false
+    @Published var phoneStockError: String?
+    /// The STOCK source chip: stock items are rows of the gallery's MotionCam home views while it is lit.
+    @Published var phoneStockShown = true
+    /// Bumped by every refresh and by leaving the phone: an answer for an older ticket is dropped.
+    var phoneStockToken = 0
+
     /// "name|size" → local clip id, for showing a phone clip with the poster of its local twin.
     var localByNameSize: [String: Int64] = [:]
 
@@ -1172,7 +1347,7 @@ final class LibraryModel: ObservableObject {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
         let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
         guard !chosen.isEmpty, unmountingCount == 0 else { return }
-        let rawPaths = chosen.filter { $0.kind != .mlv }.map(\.path)
+        let rawPaths = chosen.filter { $0.kind == .mcraw }.map(\.path)
         // One folder mount can serve several selected clips; unmount it once.
         var mlv: [MLVMounts.Mount] = []
         for clip in chosen where clip.kind == .mlv {
@@ -1290,9 +1465,11 @@ final class LibraryModel: ObservableObject {
     }
 
     /// Send clips to the running Resolve: mount DNG sequences where needed, import each clip in the form
-    /// Resolve understands (DNG sequence or movie), and set rotation / desqueeze per clip. Resolve is never
-    /// launched; an existing project is only added to, never renamed or switched.
-    func sendToResolve(_ clips: [Clip], newProject: Bool) {
+    /// Resolve understands (DNG sequence, movie, or still), and set rotation / desqueeze per clip. Resolve is
+    /// never launched; an existing project is only added to, never renamed or switched. Stills and movies
+    /// need no mount: only the raw clips in a mixed send are mounted.
+    func sendToResolve(_ requested: [Clip], newProject: Bool) {
+        let clips = requested.filter(ClipFormat.sendable)
         guard !clips.isEmpty else { return }
         guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return }
         guard ResolveSend.isRunning() else {
@@ -1303,7 +1480,7 @@ final class LibraryModel: ObservableObject {
         var rotations: [Int64: Int] = [:]
         for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
         resolveSending = true
-        let stamp = Self.sendStamp.string(from: Date())
+        let names = Self.resolveNames(newProject: newProject, at: Date())
         Task { @MainActor in
             let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ResolveSend.Outcome, Error> in
                 do {
@@ -1325,9 +1502,9 @@ final class LibraryModel: ObservableObject {
                     }
                     let manifest = try ResolveSend.manifest(
                         for: clips,
-                        project: "MCVault \(stamp)",
-                        timeline: newProject ? "MCVault Selects" : "MCVault Selects \(stamp)",
-                        bin: "MCVault Send \(stamp)",
+                        project: names.project,
+                        timeline: names.timeline,
+                        bin: names.bin,
                         useCurrentProject: !newProject,
                         rotations: rotations)
                     return .success(try ResolveSend.send(manifest))
@@ -1342,14 +1519,17 @@ final class LibraryModel: ObservableObject {
                 let sent = result.items?.count ?? clips.count
                 let failed = result.failures?.count ?? 0
                 let project = result.project ?? "Resolve"
+                let noun = ClipFormat.sendNoun(clips, count: sent)
                 if failed > 0 {
-                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to \(project) — "
-                        + "\(failed) could not be imported."
+                    // A still Resolve would not place stays in the bin; the failure line says which.
+                    let first = result.failures?.first.flatMap { f in f.name.map { "\($0): \(f.error ?? "failed")" } }
+                    self.notice = "Sent \(sent) \(noun) to \(project) — "
+                        + "\(failed) could not be imported or placed" + (first.map { " (\($0))" } ?? "") + "."
                     self.noticeIsProblem = true
                 } else if newProject {
-                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to \(project)."
+                    self.notice = "Sent \(sent) \(noun) to \(project)."
                 } else {
-                    self.notice = "Sent \(sent) clip\(sent == 1 ? "" : "s") to the open Resolve project."
+                    self.notice = "Sent \(sent) \(noun) to the open Resolve project."
                 }
             case .failure(let error):
                 self.notice = "Send to Resolve failed: \(error.localizedDescription)"
@@ -1363,6 +1543,13 @@ final class LibraryModel: ObservableObject {
         f.dateFormat = "yyyy-MM-dd HH-mm"
         return f
     }()
+
+    /// The names a send gives the project, timeline and bin, stamped with the minute of sending. One
+    /// source, so the Send sheet shows exactly what `sendToResolve` will create.
+    static func resolveNames(newProject: Bool, at date: Date) -> (project: String, timeline: String, bin: String) {
+        let stamp = sendStamp.string(from: date)
+        return ("MCVault \(stamp)", newProject ? "MCVault Selects" : "MCVault Selects \(stamp)", "MCVault Send \(stamp)")
+    }
 
     func stopPreview() {
         Self.log("stopPreview(\(previewClipId.map(String.init) ?? "none"))")
@@ -1646,8 +1833,8 @@ final class LibraryModel: ObservableObject {
             // chip lit up and the list did not move.
             rows = rows.filter { proxiedIDs.contains($0.id) == wantProxy }
         }
-        if let kind = filterKind {
-            rows = rows.filter { $0.kind == kind }
+        if let format = filterFormat {
+            rows = rows.filter { $0.format == format }
         }
         if filterMountedOnly {
             rows = rows.filter { isMounted($0) }
@@ -1924,16 +2111,22 @@ final class LibraryModel: ObservableObject {
     /// nothing: a DirectLog file has no sensor data left in it, so mount, DNG export and a raw proxy bake
     /// are not "not yet" — they are impossible.
     func needsRawFrames(_ clip: Clip, for action: String) -> Bool {
-        guard clip.kind == .movie else { return true }
-        notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
+        switch clip.format {
+        case .mcraw, .mlv: return true
+        case .directLog: notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
+        case .stockMovie: notice = "A stock camera movie is an ordinary movie, so there are no raw frames to \(action)."
+        case .still: notice = "A stock camera still is one photograph, so there are no raw frames to \(action)."
+        }
         return false
     }
 
-    /// Full-resolution player in its own window. Same colour pipeline; only the scale differs.
+    /// Full-resolution preview, presented as an Aperture sheet rather than a separate window.
     func openPlayerWindow(_ clip: Clip) {
+        // The expanded player is the raw player; a still or a stock movie is shown in the inspector.
+        guard clip.kind != .still, !clip.isStock else { return }
         guard playable(clip) else { return }
         let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
-        PlayerWindowController.shared.show(clip: clip, rotation: rotation ?? 0, log: showLog)
+        expandedPlayer = ExpandedPlayerRequest(clip: clip, rotation: rotation ?? 0)
     }
 
     /// Last transient message, shown in the status bar. Separate from `problems`, which reads as errors.
@@ -1941,23 +2134,36 @@ final class LibraryModel: ObservableObject {
         didSet { if notice != oldValue { noticeIsProblem = false } }
     }
 
-    /// Export the frame on screen (or the first frame) as a DNG for a stills grade.
-    func exportDNG(_ clip: Clip) {
+    /// Export a still as a full-frame DNG. The frame is 1-based on the mount; pass the player's 0-based
+    /// current frame when exporting from the expanded viewer, otherwise the inspector preview supplies it.
+    func exportDNG(_ clip: Clip, frame: Int? = nil) {
         if clip.kind == .mlv {
-            notice = "MLV stills come from Resolve once the clip is mounted as a DNG sequence."
+            let message = "MLV stills come from Resolve once the clip is mounted as a DNG sequence."
+            notice = message
+            noticeIsProblem = true
+            dngNotice = DNGNotice(clipID: clip.id, message: "DNG still not created",
+                                  detail: message, url: nil, isError: true)
             return
         }
         guard playable(clip), needsRawFrames(clip, for: "export a DNG from") else { return }
-        let frame = (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0) + 1
+        let shown = frame ?? (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0)
+        let frameNumber = max(1, shown + 1)
         let catalog = self.catalog
         Task { @MainActor in
             do {
                 let url = try await Task.detached(priority: .userInitiated) {
-                    try DNGExport.export(clipID: clip.id, path: clip.path, frame: frame, catalog: catalog)
+                    try DNGExport.export(clipID: clip.id, path: clip.path, frame: frameNumber, catalog: catalog)
                 }.value
-                self.notice = "DNG → \(url.lastPathComponent)"
+                notice = "DNG saved → \(url.lastPathComponent)"
+                noticeIsProblem = false
+                dngNotice = DNGNotice(clipID: clip.id, message: "DNG still saved",
+                                      detail: url.path, url: url, isError: false)
             } catch {
-                self.notice = "DNG export failed: \(error)"
+                let message = "DNG export failed: \(error)"
+                notice = message
+                noticeIsProblem = true
+                dngNotice = DNGNotice(clipID: clip.id, message: "DNG export failed",
+                                      detail: "\(error)", url: nil, isError: true)
             }
         }
     }

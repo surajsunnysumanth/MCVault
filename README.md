@@ -52,6 +52,10 @@ it is prepared for Resolve rather than played here.
   can actually recognise.
 - Play clips in the app with sound and a scrubber — the bar you drag to move through a recording. RAW clips
   play through the free decoder described below; DirectLog files play directly.
+- **Audition a look without committing to it.** Import `.cube` LUTs built for Apple Log into MCVault's Look
+  Library and switch between the standard look and your own preview. The look is preview only: posters,
+  thumbnails, proxies and Resolve handoffs keep the standard picture, so nothing is baked in. A look stays on
+  this Mac and is never bundled or sent anywhere.
 
 **Judge and sort it**
 
@@ -71,7 +75,11 @@ it is prepared for Resolve rather than played here.
 - Cull a shoot. Mark the takes you do not want as rejects, filter to them, and send the batch to the Trash —
   or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
   ever removes the files you picked; anything the filter is hiding stays where it is.
-- Copy clips off an Android phone over a USB cable, filed by date as they come off.
+- Copy clips off an Android phone over a USB cable, filed by date as they come off. Both MotionCam folders are
+  read together, and the copy reports speed, bytes and time left.
+- **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
+  join the same phone gallery, marked **STOCK**; they are copy-only, filed by shooting day, and are never
+  mistaken for MotionCam recordings.
 - Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
   disappearing.
 - Use `mcindex`, a command-line tool that does the same cataloguing without the app, for scripts and large
@@ -86,7 +94,9 @@ your footage or in MCVault's own folder. When you want to grade the original sen
 present a RAW clip to Resolve as a DNG sequence — a series of standard raw photo files, one per frame —
 and it can export a single frame as a DNG still. DirectLog files are ordinary movies, so they go into
 Resolve as they are. MLV clips are presented as DNG sequences the same way, with their own sampling and
-rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline.
+rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline. The
+phone's stock camera travels the same road: stock video arrives as a movie, and stock stills arrive as stills
+on the timeline, not as DNG frames.
 
 ## Getting started
 
@@ -126,6 +136,7 @@ cd MCVault
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
+- Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits
 

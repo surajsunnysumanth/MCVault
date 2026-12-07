@@ -15,6 +15,7 @@ guard let cmd = args.first else {
     usage: mcindex <scan|list|stats|frames|thumbs> [args]
 
       scan   <dir>... [--db path]     index .mcraw files under each directory
+      stock-index <file|day folder>... [--device NAME] [--owner PKG]   catalogue copied stock-camera stills/movies as STOCK
       list   [--db path] [--limit N] [--where "iso > 800"] [--order "shot_at DESC"]
       stats  [--db path]
       frames <clipId> [--db path]
@@ -37,10 +38,28 @@ func arg(_ name: String, default def: String? = nil) -> String? {
     return def
 }
 
+/// `--look-output g24|709a|asis` → how a user look's output is encoded; nil keeps the default (2.4).
+func lookOutput(_ value: String?) -> DisplayEncoding? {
+    switch value?.lowercased() {
+    case "g24", "2.4", "rec709g24": return .rec709Gamma24
+    case "709a", "rec709a": return .rec709A
+    case "asis", "as-is": return .asIs
+    default: return nil
+    }
+}
+
 // `VaultPaths.catalogue` honours MCVAULT_HOME, which is how a demo or a second install gets its own
 // catalogue; this used to hardcode ~/.mcvault and quietly scan into the real one.
 let dbURL = URL(fileURLWithPath: arg("--db") ?? VaultPaths.catalogue.path)
 let catalog = try Catalog(url: dbURL)
+
+/// The phone folders a command reads: `--source` when given, else every MotionCam folder that holds anything
+/// (the app's discovery), else the default so an empty phone still names a real path in its message.
+func phoneRoots(serial: String) -> [String] {
+    if let explicit = arg("--source") { return [explicit] }
+    let found = AndroidOffload.discoverSources(serial: serial)
+    return found.isEmpty ? [AndroidOffload.defaultSource] : found
+}
 
 func fmtBytes(_ b: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: b, countStyle: .file)
@@ -297,7 +316,6 @@ case "offload":
     let modeArg = arg("--mode") ?? (args.contains("--delete") ? "offload" : "copy")
     guard let mode = AndroidOffload.Mode(rawValue: modeArg) else { print(usage); exit(2) }
     let dest = URL(fileURLWithPath: NSString(string: destArg).expandingTildeInPath)
-    let source = arg("--source") ?? AndroidOffload.defaultSource
     let dryRun = args.contains("--dry-run")
     let verify = mode == .offload ? !args.contains("--no-hash") : args.contains("--verify")
     let receiptsDir = arg("--receipts").map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
@@ -311,24 +329,33 @@ case "offload":
             exit(1)
         }
         let serial = device.serial
-        let files = try AndroidOffload.list(source: source, serial: serial)
+        // `--source` names one folder. Without it, every MotionCam folder the phone has is read — the
+        // same discovery the app makes — and each file is filed relative to its own folder.
+        let roots = phoneRoots(serial: serial)
+        let listing = AndroidOffload.list(roots: roots, serial: serial)
+        for (root, why) in listing.failures.sorted(by: { $0.key < $1.key }) { print("could not read \(root): \(why)") }
+        let files = listing.files
+        guard !files.isEmpty else { throw AndroidOffload.Failure.nothingFound(roots.joined(separator: ", ")) }
+        let source = AndroidOffload.batchSource(files, roots: roots, fallback: roots[0])
+        let used = AndroidOffload.roots(of: files, in: roots)
         let bytes = files.reduce(Int64(0)) { $0 + $1.size }
-        print("\(files.count) file(s), \(fmtBytes(bytes)) from \(source)")
+        print("\(files.count) file(s), \(fmtBytes(bytes)) from \(used.isEmpty ? source : used.joined(separator: " + "))")
         if dryRun {
             for f in files.prefix(20) { print("  \(fmtBytes(f.size))\t\(f.path)") }
             if files.count > 20 { print("  … \(files.count - 20) more") }
             print("dry run — nothing copied")
             exit(0)
         }
-        do { try AndroidOffload.checkSpace(files, source: source, destination: dest, mode: mode) }
+        do { try AndroidOffload.checkSpace(files, source: source, sourceRoots: roots, destination: dest, mode: mode) }
         catch { print("refusing to start: \(error)"); exit(1) }
 
         print("mode: \(mode.rawValue)\(verify ? " (md5 verified on both sides)" : "")")
         let writer = ReceiptWriter(OffloadReceipt(serial: serial, model: device.model, source: source,
+                                                  sources: used.count > 1 ? used : nil,
                                                   destination: dest.path, mode: mode, hashVerified: verify),
                                    directory: receiptsDir)
         var last = 0
-        let report = AndroidOffload.transfer(files, source: source, to: dest, serial: serial, mode: mode,
+        let report = AndroidOffload.transfer(files, source: source, sourceRoots: roots, to: dest, serial: serial, mode: mode,
                                              verifyHash: verify, receipt: writer) { done, total, moved in
             if done == total || done - last >= 10 {
                 last = done
@@ -369,10 +396,17 @@ case "phone":
         guard let device = devices.first(where: { $0.isUsable && (arg("--serial") == nil || $0.serial == arg("--serial")) }) else {
             print("no Android device in 'device' state"); exit(1)
         }
-        let source = arg("--source") ?? AndroidOffload.defaultSource
+        // Discovery costs a call per candidate folder, so it only runs for the commands that need it.
+        var discovered: [String]?
+        func roots() -> [String] {
+            if let discovered { return discovered }
+            let found = phoneRoots(serial: device.serial)
+            discovered = found
+            return found
+        }
         switch sub {
         case "ls":
-            let dir = args.count > 2 && !args[2].hasPrefix("--") ? args[2] : source
+            let dir = args.count > 2 && !args[2].hasPrefix("--") ? args[2] : roots()[0]
             let entries = try AndroidOffload.listFolder(dir, serial: device.serial)
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm"
             for e in entries.sorted(by: { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) {
@@ -387,7 +421,7 @@ case "phone":
             let dir = arg("--receipts").map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
                 ?? ReceiptStore.directory
             let receipt = ReceiptStore.newest(for: device.serial, in: ReceiptStore.load(from: dir).map(\.receipt))
-            let files = (try? AndroidOffload.list(source: source, serial: device.serial)) ?? []
+            let files = AndroidOffload.list(roots: roots(), serial: device.serial).files
             if let n = AndroidOffload.newSince(files, receipt: receipt) {
                 let f = DateFormatter(); f.dateFormat = "d MMM"
                 print("\(n.count) new clip\(n.count == 1 ? "" : "s") since \(f.string(from: n.since))")
@@ -395,8 +429,18 @@ case "phone":
             } else {
                 print("no receipt for \(device.serial) yet — \(files.count) clip(s) on the phone")
             }
+        case "sources":
+            // Every MotionCam folder this phone has, with what each holds: the roots the app lists together.
+            let all = roots()
+            let listing = AndroidOffload.list(roots: all, serial: device.serial)
+            for root in all {
+                let mine = listing.files.filter { AndroidOffload.sourceRoot(for: $0.path, in: all) == root }
+                let note = listing.failures[root].map { "\tunreadable: \($0)" } ?? ""
+                print("\(AndroidOffload.sourceLabel(root))\t\(mine.count)\t\(fmtBytes(mine.reduce(0) { $0 + $1.size }))\t\(root)\(note)")
+            }
+            print("\(all.count) source(s), \(listing.files.count) clip(s)")
         default:
-            print("phone <ls [dir]|df|new> [--serial X] [--source S] [--receipts DIR]"); exit(2)
+            print("phone <ls [dir]|sources|df|new> [--serial X] [--source S] [--receipts DIR]"); exit(2)
         }
     } catch { print("phone: \(error)"); exit(1) }
     exit(0)
@@ -413,6 +457,45 @@ case "scan":
     }
     print("\nIndexed \(r.ok) clip(s) in \(String(format: "%.2f", r.seconds))s")
     for (path, err) in r.failed { print("  FAILED \(path): \(err)") }
+
+case "stock-index":
+    // Catalogue stock-camera files the phone page's stock source copied, as stock rows (never MotionCam/DirectLog):
+    //   stock-index <file|day folder>... [--device NAME] [--owner PACKAGE] [--no-posters]
+    // Only files the copy vouched for are accepted: listed in their day folder's `.mcvault-stock.json`
+    // marker (or directly inside a legacy `Stock/<yyyyMMdd|Undated>/` folder). A day folder's other files —
+    // MotionCam clips, or a photo dropped there by hand — are left alone. Re-running updates rows in place.
+    let skip: Set<String> = [arg("--db"), arg("--device"), arg("--owner")].compactMap { $0 }.reduce(into: []) { $0.insert($1) }
+    let inputs = args.dropFirst().filter { !$0.hasPrefix("--") && !skip.contains($0) }
+    guard !inputs.isEmpty else {
+        print("stock-index <file|day folder>... [--device NAME] [--owner PACKAGE] [--no-posters]"); exit(2)
+    }
+    var files: [URL] = []
+    for input in inputs {
+        let url = URL(fileURLWithPath: NSString(string: input).expandingTildeInPath)
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            let inside = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil,
+                                                                       options: [.skipsHiddenFiles])) ?? []
+            files += inside.filter { StockCamera.mediaKind(forExtension: $0.pathExtension) != nil
+                                     && StockCamera.isStockPath($0.path) }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        } else {
+            files.append(url)
+        }
+    }
+    let report = StockCamera.index(files.map { StockCamera.IndexEntry(url: $0, item: nil) }, into: catalog,
+                                   device: arg("--device"), owner: arg("--owner"),
+                                   renderPosters: !args.contains("--no-posters"))
+    for row in report.indexed {
+        guard let c = try catalog.clip(id: row.id) else { continue }
+        let facts = c.kind == .still ? "\(c.width)×\(c.height) \(c.codec ?? "")"
+            : "\(c.width)×\(c.height) \(c.fps.map { String(format: "%.2f fps", $0) } ?? "— fps") \(c.numFrames) fr \(fmtDur(c.durationS))"
+        print("  \(row.isNew ? "new " : "kept") \(row.id) [\(c.origin.rawValue)/\(c.kind.rawValue)] \(facts) \((c.path as NSString).lastPathComponent)")
+    }
+    for f in report.failed { print("  FAILED \(f.path): \(f.reason)") }
+    print("stock-index: \(report.indexed.count) indexed (\(report.indexed.filter(\.isNew).count) new), "
+          + "\(report.posters) poster(s), \(report.failed.count) failed")
+    if !report.failed.isEmpty { exit(1) }
 
 case "probe":
     // Ask the decoder engine what it makes of a clip: a short read is invisible until someone measures it.
@@ -1094,6 +1177,100 @@ case "dng":
     }
     exit(0)
 
+case "look":
+    // User looks, headlessly, on a scratch copy (never ~/.mcvault/looks):
+    //   look check <file.cube> [--look-output g24|709a|asis]
+    //       validate it, guess its input space, and print its neutral axis next to the standard look's
+    //   look frame <clip.mcraw|clipId> <frameIndex> <file.cube> [--out dir] [--look-output …] [--native]
+    //       render that frame through Standard and through the look, on Metal and ffmpeg; report parity
+    //       and write the four PNGs to --out (default: the temporary directory)
+    guard args.count > 2 else {
+        print("look check <file.cube> | look frame <clip|id> <frameIndex> <file.cube> [--out dir]"); exit(2)
+    }
+    if args[1] == "check" {
+        let path = NSString(string: args[2]).expandingTildeInPath
+        let cube: CubeFile
+        do { cube = try CubeFile.load(URL(fileURLWithPath: path)) } catch {
+            print("rejected: \(error)"); exit(1)
+        }
+        let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        let folder = ((path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        let guess = LogSpace.guess([name, folder, cube.title ?? ""])
+        let output = lookOutput(arg("--look-output")) ?? .rec709Gamma24
+        print("file:   \(name)  (\(cube.size)³, \(cube.entryCount) entries, title \(cube.title.map { "“\($0)”" } ?? "none"))")
+        print("input:  \(guess.space.displayName)\(guess.token.map { " (from “\($0)”)" } ?? "")"
+              + (guess.space == .appleLog ? "" : " — not playable in v1"))
+        print("range:  \(cube.outOfRange) output components outside 0…1")
+        print("output: \(output.displayName) -> Rec.709-A")
+        let derived = try CubeFile.parse(LookLibrary.derivedCube(cube, encoding: output, name: name))
+        print("\nneutral axis (G channel unless noted)")
+        print("  scene lin  Apple Log   file out (R G B)        derived (R G B)         standard")
+        for lin in [0.0, 0.045, 0.18, 0.72, 1.0, 4.0] {
+            let v = AppleLog.fromLinear(lin)
+            let raw = cube.sample(v, v, v), d = derived.sample(v, v, v)
+            let std = StandardLook.apply([v, v, v])[1]
+            print(String(format: "  %8.3f   %8.3f   %6.3f %6.3f %6.3f    %6.3f %6.3f %6.3f    %6.3f",
+                         lin, v, raw[0], raw[1], raw[2], d[0], d[1], d[2], std))
+        }
+        exit(0)
+    }
+    guard args[1] == "frame", args.count > 4, let frameIndex = Int(args[3]) else {
+        print("look frame <clip|id> <frameIndex> <file.cube> [--out dir]"); exit(2)
+    }
+    var clipPath = NSString(string: args[2]).expandingTildeInPath
+    var known: Clip?
+    if let id = Int64(args[2]) {
+        known = try catalog.find(where: "id = \(id)", limit: 1).first
+        guard let k = known else { print("no clip \(id)"); exit(1) }
+        clipPath = k.path
+    } else {
+        known = try catalog.find(where: "path = '\(clipPath.replacingOccurrences(of: "'", with: "''"))'", limit: 1).first
+    }
+    let geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int)
+    if let k = known {
+        geo = (k.width, k.height, k.fps ?? 24, k.numFrames, try catalog.appliedRotation(for: k.id))
+    } else {
+        let p = try LiveFrameSource.probe(path: clipPath)
+        geo = (p.width, p.height, p.fps, p.frames, 0)
+    }
+    let scratch = try LookCheck.scratchLook(NSString(string: args[4]).expandingTildeInPath,
+                                            output: lookOutput(arg("--look-output")))
+    defer { scratch.cleanup() }
+    let outDir = URL(fileURLWithPath: NSString(string: arg("--out") ?? FileManager.default.temporaryDirectory.path)
+        .expandingTildeInPath)
+    try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+    let maxWidth = args.contains("--native") ? 0 : LiveFrameSource.previewMaxWidth
+    print("clip:   \(clipPath)  \(geo.w)x\(geo.h), frame \(frameIndex), rotation \(geo.rotation)")
+    print("look:   \(scratch.look.name), \(scratch.look.size)³, output \(scratch.look.outputEncoding.displayName)")
+    var rendered: [String: LookCheck.Image] = [:]
+    for (label, look) in [("standard", ResolvedLook.standard), ("look", scratch.resolved)] {
+        for renderer in [LiveFrameSource.Renderer.metal, .ffmpeg] {
+            let (frames, _, ran) = try LookCheck.liveFrames(
+                path: clipPath, width: geo.w, height: geo.h, fps: geo.fps, rotation: geo.rotation,
+                frameCount: geo.frames, wanted: frameIndex ... frameIndex, look: look,
+                renderer: renderer, maxWidth: maxWidth)
+            guard let img = frames[frameIndex] else { print("\(label)/\(renderer.rawValue): frame missing"); exit(1) }
+            let key = "\(label)-\(ran.rawValue)"
+            rendered[key] = img
+            let file = outDir.appendingPathComponent("look-frame\(frameIndex)-\(key).png")
+            try LookCheck.writePNG(img, to: file)
+            let n = Double(img.width * img.height)
+            let mean = (0 ..< 3).map { c in stride(from: c, to: img.px.count, by: 3).reduce(0) { $0 + img.px[$1] } / n }
+            let wh = LookCheck.whites(img)
+            print(String(format: "%@ %@: mean R %.3f G %.3f B %.3f, luma peak %.1f, p99.9 %.1f /255  -> %@",
+                         label.padding(toLength: 8, withPad: " ", startingAt: 0), ran.rawValue.padding(toLength: 6, withPad: " ", startingAt: 0),
+                         mean[0], mean[1], mean[2], wh.peakLuma, wh.p999Luma, file.lastPathComponent))
+        }
+    }
+    for label in ["standard", "look"] {
+        if let a = rendered["\(label)-metal"], let b = rendered["\(label)-ffmpeg"] {
+            let d = LookCheck.pixelDiff(a, b)
+            print(String(format: "parity %@: metal vs ffmpeg mean |diff| %.3f/255, max %.0f/255, >2 off %.4f%%",
+                         label, d.meanAbs, d.maxAbs, d.over2 * 100))
+        }
+    }
+    exit(0)
+
 case "lookcheck":
     // Headless proof that playback matches a reference still: same source, chain, cube and size as the
     // app, raw bytes compared on a common grid. Exit 0 only if it passes.
@@ -1151,21 +1328,30 @@ case "lookcheck":
     let maxWidth = args.contains("--native") ? 0 : LiveFrameSource.previewMaxWidth
     // --recovery R plays with highlight recovery R (0...1); 0, the default, is the approved transform.
     let recovery = Double(arg("--recovery") ?? "0") ?? 0
+    // --look <file.cube> plays through a user look (scratch copy, removed on exit); --look-output
+    // g24|709a|asis says how its output is encoded (default: Rec.709 Gamma 2.4, re-encoded to Rec.709-A).
+    let userLook = try arg("--look").map {
+        try LookCheck.scratchLook(NSString(string: $0).expandingTildeInPath, output: lookOutput(arg("--look-output")))
+    }
+    defer { userLook?.cleanup() }
+    if let userLook { print("look:   \(userLook.look.name), \(userLook.look.size)³, output \(userLook.look.outputEncoding.displayName)") }
     let (frames, out, ran) = try LookCheck.liveFrames(path: clipPath, width: geo.w, height: geo.h, fps: geo.fps,
                                                       rotation: geo.rotation, frameCount: geo.frames,
                                                       wanted: lo ... hi, log: args.contains("--log"),
+                                                      look: userLook?.resolved,
                                                       renderer: renderer, maxWidth: maxWidth, recovery: recovery)
     let rot = ((geo.rotation % 360) + 360) % 360
     print("live:   \(out.width)x\(out.height) BGRA, maxWidth \(maxWidth), renderer \(ran.rawValue), "
           + String(format: "highlight recovery %.2f", recovery))
     if ran != renderer { print("WARNING requested \(renderer.rawValue), ran \(ran.rawValue)") }
+    let chainLook = userLook?.resolved ?? (args.contains("--log") ? ResolvedLook.log : .standard)
     if ran == .metal {
         print("chain:  MetalFrameRenderer (area resample in YUV, BT.2020 NCL tv->pc, "
-              + (recovery > 0 && !args.contains("--log") ? "analytic standard look + highlight shoulder)"
-                 : "\((args.contains("--log") ? ColourLUT.stillURL() : ColourLUT.standardURL())?.lastPathComponent ?? "?") tetrahedral)"))
+              + (recovery > 0 && chainLook.analytic ? "analytic standard look + highlight shoulder)"
+                 : "\(chainLook.cubeURL()?.lastPathComponent ?? "?") tetrahedral)"))
     } else {
         print("chain:  " + LiveFrameSource.filterChain(rotation: rot, width: out.width, height: out.height,
-                                                        log: args.contains("--log"), recovery: recovery))
+                                                        look: chainLook, recovery: recovery))
     }
     guard let live = frames[frameIndex] else { print("frame \(frameIndex) not decoded"); exit(1) }
     let wh = LookCheck.whites(live)
@@ -1178,7 +1364,7 @@ case "lookcheck":
         let (alt, altGeo, altRan) = try LookCheck.liveFrames(
             path: clipPath, width: geo.w, height: geo.h, fps: geo.fps, rotation: geo.rotation,
             frameCount: geo.frames, wanted: frameIndex ... frameIndex, log: args.contains("--log"),
-            renderer: other, maxWidth: maxWidth, recovery: recovery)
+            look: userLook?.resolved, renderer: other, maxWidth: maxWidth, recovery: recovery)
         if let a = alt[frameIndex], altGeo == out {
             let d = LookCheck.pixelDiff(live, a)
             print("\n\(ran.rawValue) vs \(altRan.rawValue), frame \(frameIndex), every pixel (\(out.width)x\(out.height)):")

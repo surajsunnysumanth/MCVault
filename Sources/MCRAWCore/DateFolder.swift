@@ -42,6 +42,13 @@ public struct DateFolderOrganiser {
     /// The folder is not created here — callers already create the parent of whatever they write.
     public mutating func relativePath(forFileName fileName: String) -> String? {
         guard let day = DateFolderOrganiser.folderName(forFileName: fileName) else { return nil }
+        return relativePath(forDay: day)
+    }
+
+    /// The folder a `yyyyMMdd` day files into under this root: the day itself, or the one project folder
+    /// already there for it. For media whose day does not come from its name — the phone's own camera
+    /// roll is dated by MediaStore — so it is filed by exactly the same rule as a MotionCam clip.
+    public mutating func relativePath(forDay day: String) -> String {
         if let remembered = chosen[day] { return remembered }
 
         let pick: String

@@ -2,121 +2,130 @@ import AppKit
 import MCRAWCore
 import SwiftUI
 
-// MARK: - The activity dock
+// MARK: - The status capsule
 //
-// Drawn from `design/mockup.html`'s `.dock`, `.dsep`, `.job`, `.bar`, `.notice` and `.stopb` in `Theme`
-// tokens: a glass bar under the browser and inspector holding what the view adds up to, the selection,
-// one pill per job in flight (Refresh, Posters, Mount, Offload or Copy, Move), and at the trailing end
-// the notice, then Move summary and Undo move. It replaces the old status strip and carries everything
-// that strip did.
+// Aperture's `.status`: a Smoke capsule floating at the foot of the browser, in mono. It carries everything
+// the old activity dock did — what the view adds up to, the pager, the selection, one pill per job in
+// flight (Refresh, Posters, Mount, Offload or Copy, Move), the warning or notice, Move summary and Undo —
+// and, in the grid, the size slider that sets the contact sheet's row height.
 
 enum DockMetrics {
-    /// `.dock{gap:14px;padding:0 14px}`; `.dsep{width:1px;height:18px}`
+    /// `.status{gap:14px;padding:0 14px}`
     static let gap: CGFloat = 14
     static let pad: CGFloat = 14
-    static let sep: CGFloat = 18
-    /// `box-shadow:0 4px 14px var(--shadow)`
+    static let sep: CGFloat = 14
     static let shadowRadius: CGFloat = 7
     static let shadowY: CGFloat = 4
-    /// `.job{height:26px;padding:0 10px;gap:8px}`, `.i{13px}`, `.fn{max-width:250px}`
-    static let job: CGFloat = 26
-    static let jobPad: CGFloat = 10
-    static let jobGap: CGFloat = 8
-    static let jobGlyph: CGFloat = 13
-    static let fileMax: CGFloat = 250
-    /// `.bar{width:64px;height:4px}`
-    static let barWidth: CGFloat = 64
-    static let barHeight: CGFloat = 4
-    /// `.notice{gap:6px}`, `.i{13px}`; the links `gap:8px`
+    static let job: CGFloat = 22
+    static let jobPad: CGFloat = 8
+    static let jobGap: CGFloat = 7
+    static let jobGlyph: CGFloat = 11
+    static let fileMax: CGFloat = 220
+    static let barWidth: CGFloat = 48
+    static let barHeight: CGFloat = 2
     static let noticeGap: CGFloat = 6
     static let linkGap: CGFloat = 8
 }
 
 struct ActivityDock: View {
     @ObservedObject var model: LibraryModel
+    /// The pager, in the views that scroll through clips.
+    var pager: TablePager? = nil
+    /// Nothing scrolls beneath it (calendar, a page without pictures): the solid twin.
+    var solid = false
+    /// The transfer whose peek is open ("library" or "phone"), if any.
+    @State private var peek: String?
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.input, style: .continuous)
-        // The design's dock while it fits; in a narrow window the jobs drop the file they are on (their
-        // tooltips still name it) and their bars (their counts say the same), and the move links keep
-        // only their glyphs, before anything else gives way.
+        // The design's capsule while it fits; in a narrow browser the jobs drop the file they are on (their
+        // tooltips still name it) and their bars, and the move links keep only their glyphs.
         ViewThatFits(in: .horizontal) {
             content(full: true)
             content(full: false)
         }
-        .font(Theme.Typography.system(Theme.Typography.callout))
+        .font(Theme.Typography.mono(10.5))
+        .tracking(Theme.Typography.tracking(0.05, size: 10.5))
         .foregroundStyle(Theme.Text.secondary)
         .lineLimit(1)
         .padding(.horizontal, DockMetrics.pad)
         .frame(maxWidth: .infinity)
         .frame(height: Theme.Layout.dockHeight)
-        .background(
-            shape.fill(Theme.Glass.glassFill)
-                .shadow(color: Theme.Surface.shadow, radius: DockMetrics.shadowRadius, y: DockMetrics.shadowY)
-        )
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.Glass.glassHighlight)
-                .frame(height: Theme.Layout.stroke)
-                .padding(.horizontal, Theme.Radius.input / 2)
-                .padding(.top, Theme.Layout.stroke)
-        }
-        .overlay(shape.strokeBorder(Theme.Glass.glassLine, lineWidth: Theme.Layout.stroke))
+        .smoke(solid: solid)
     }
 
     private func content(full: Bool) -> some View {
         HStack(spacing: DockMetrics.gap) {
             totals
                 .help(BuildStamp.text)
+            if let pager {
+                separator
+                PagerControl(pager: pager)
+            }
             separator
             selection
             ForEach(jobs) { job in
                 if job.id == jobs.first?.id { separator }
-                JobPill(job: job, full: full)
+                jobView(job, full: full)
                 if job.stoppable { StopButton(model: model) }
             }
             Spacer(minLength: 0)
             trailing(full: full)
+            if model.mode == .grid, model.pendingDrive == nil {
+                separator
+                // The contact sheet's target row height (and, on the phone page, its tile size).
+                SizeSlider(value: $model.tileWidth, range: GridMetrics.rowHeightRange)
+                    .fixedSize()
+            }
         }
     }
 
     private var separator: some View {
-        Rectangle().fill(Theme.Surface.hairline).frame(width: Theme.Layout.stroke, height: DockMetrics.sep)
+        OSDDivider(height: DockMetrics.sep)
     }
 
     private func strong(_ s: String) -> Text {
-        Text(s).fontWeight(.semibold).foregroundStyle(Theme.Text.primary)
+        Text(s).fontWeight(.medium).foregroundStyle(Theme.Text.primary)
     }
 
     // MARK: what the view holds
 
-    /// "33 clips · 49.60 GB · 6,210 frames", or on the phone, "21 on phone · 23.18 GB".
+    /// "9 OF 1,166 · 49.6 GB · 1,584 FR", or on the phone, "21 ON PHONE · 23.18 GB".
     private var totals: Text {
         if model.selectedPhone != nil {
-            let shown = model.phoneVisibleClips
-            return strong("\(shown.count)") + Text(" on phone · \(model.bytes(shown.reduce(0) { $0 + $1.size }))")
+            // MotionCam's figure, as it always was; the stock source in view is its own clause.
+            let tally = PhoneGallery.tally(model.phoneVisibleClips)
+            let stock = tally.stock > 0 ? Text(" · ") + strong("\(tally.stock)") + Text(" STOCK") : Text("")
+            return strong("\(tally.motionCam)") + Text(" ON PHONE · \(model.bytes(tally.motionCamBytes).uppercased())") + stock
         }
         // In Calendar the Day filter is the selection, not the view: the totals are the working view's.
         let shown = model.mode == .calendar ? model.dayScope : model.clips
-        let n = shown.count
-        let frames = shown.reduce(0) { $0 + $1.numFrames }
-        return strong("\(n) clip\(n == 1 ? "" : "s")")
-            + Text(" · \(model.bytes(shown.reduce(0) { $0 + $1.fileSize })) · \(frames.formatted()) frames")
+        let frames = shown.reduce(0) { $0 + $1.videoFrames }
+        let bytes = model.bytes(shown.reduce(0) { $0 + $1.fileSize }).uppercased()
+        if model.mode == .calendar {
+            return strong(shown.count.formatted()) + Text(" CLIPS · \(bytes) · \(frames.formatted()) FR")
+        }
+        return strong(shown.count.formatted()) + Text(" OF \(model.allClips.count.formatted()) · \(bytes) · \(frames.formatted()) FR")
     }
 
-    /// "1 selected", "3 selected · 2.45 GB", "None selected"; with a day picked in Calendar, "Day filter · 21 clips".
+    /// "1 SELECTED", "7 SELECTED · 1,361 FR · 56.7 s", "NONE SELECTED"; in Calendar, the picked day.
     private var selection: Text {
         if model.selectedPhone != nil {
             let n = model.phoneSelection.count
-            return n == 0 ? Text("None selected") : strong("\(n)") + Text(" selected")
+            return n == 0 ? Text("NONE SELECTED") : strong("\(n)") + Text(" SELECTED")
         }
-        if model.mode == .calendar, model.filterDay != nil {
-            return Text("Day filter · ") + strong("\(model.clips.count)") + Text(" clips")
+        if model.mode == .calendar {
+            guard let day = model.filterDay else { return Text("NO DAY PICKED") }
+            let n = model.clips.count
+            return Text("DAY ") + strong(CalendarFormat.short.string(from: day).uppercased())
+                + Text(" · \(n) CLIP\(n == 1 ? "" : "S")")
         }
         let n = model.selectionCount
-        if n == 0 { return Text("None selected") }
-        if n == 1 { return strong("1") + Text(" selected") }
-        let bytes = model.selectedClips.reduce(Int64(0)) { $0 + $1.fileSize }
-        return strong("\(n)") + Text(" selected · \(model.bytes(bytes))")
+        if n == 0 { return Text("NONE SELECTED") }
+        if n == 1 { return strong("1") + Text(" SELECTED") }
+        let chosen = model.selectedClips
+        let frames = chosen.reduce(0) { $0 + $1.videoFrames }
+        let secs = chosen.reduce(0.0) { $0 + ($1.durationS ?? 0) }
+        return strong("\(n)") + Text(" SELECTED · \(frames.formatted()) FR · " + String(format: "%.1f s", secs))
     }
 
     // MARK: jobs
@@ -145,26 +154,54 @@ struct ActivityDock: View {
                                 detail: "\(model.mountingCount) as DNG sequence\(model.mountingCount == 1 ? "" : "s")",
                                 spinning: true))
         }
-        if model.offloadRunning, let b = model.transferBatch {
-            let shown = b.doneBytes + b.currentBytes
-            list.append(DockJob(id: "offload", glyph: b.mode == .offload ? "trash" : "doc.on.doc",
-                                label: b.mode == .offload ? "Offload" : "Copy",
-                                detail: "\(b.done)/\(b.files.count) · \(model.bytesPair(shown, b.totalBytes))",
-                                fraction: b.totalBytes > 0 ? Double(shown) / Double(b.totalBytes) : nil,
-                                stoppable: true))
+        if let b = model.transferBatch {
+            if b.running {
+                // The two facts worth a glance — how far, how fast — and the file; the peek has the rest.
+                let shown = b.shownBytes
+                list.append(DockJob(id: TransferPeek.Family.phone.rawValue,
+                                    glyph: b.mode == .offload ? "trash" : "doc.on.doc",
+                                    label: b.mode == .offload ? "Offload" : "Copy",
+                                    detail: Self.glance(shown, b.totalBytes, rate: b.meter.bytesPerSecond,
+                                                        count: "\(b.done)/\(b.files.count)"),
+                                    file: b.currentName,
+                                    fraction: b.totalBytes > 0 ? Double(shown) / Double(b.totalBytes) : nil,
+                                    stoppable: true, peek: .phone))
+            } else if let r = b.report {
+                // The finished batch stays as a pill until the next one, so its summary is one click away.
+                let trouble = r.failed > 0 || r.stopped
+                var detail = "\(r.copied + r.skipped) of \(b.files.count) · \(model.bytes(r.bytes))"
+                detail += r.failed > 0 ? " · \(r.failed) failed" : (r.stopped ? " · stopped" : " · done")
+                list.append(DockJob(id: TransferPeek.Family.phone.rawValue,
+                                    glyph: trouble ? "exclamationmark.triangle" : "checkmark",
+                                    label: b.mode == .offload ? "Offload" : "Copy",
+                                    detail: detail, tone: trouble ? .warning : .ok, peek: .phone))
+            }
         }
         if let p = model.moveProgress {
-            list.append(DockJob(id: "move", glyph: "arrow.right.doc.on.clipboard", label: "Move",
-                                detail: p.index == 0 ? "preparing…" : "\(p.index)/\(p.total)",
+            let kind = model.moveJob?.kind ?? .move
+            let renamed = p.copiedBytes == 0 && p.doneBytes > 0
+            list.append(DockJob(id: TransferPeek.Family.library.rawValue, glyph: "arrow.right.doc.on.clipboard",
+                                label: kind.rawValue,
+                                detail: p.index == 0 ? "preparing…"
+                                    : Self.glance(p.batchBytes, p.totalBytes,
+                                                  rate: renamed ? nil : model.moveMeter?.bytesPerSecond,
+                                                  count: "\(p.index)/\(p.total)"),
                                 file: p.index == 0 ? nil : p.name,
-                                fraction: p.total == 0 ? 0 : (Double(max(0, p.index - 1)) + p.fileFraction) / Double(p.total)))
+                                fraction: p.batchFraction, peek: .library))
         } else if let last = model.lastMove {
             list.append(Self.moveDone(last.report))
         }
         return list
     }
 
-    /// The finished move as an `--okWash` pill ("Move 3 clips → VAULT · done"), amber when anything failed.
+    /// "41% · 38.2 MB/s"; before there is a speed, "41% · 3/7".
+    private static func glance(_ part: Int64, _ whole: Int64, rate: Double?, count: String) -> String {
+        guard whole > 0 else { return count }
+        let percent = TransferText.percent(part, of: whole)
+        return rate.map { "\(percent) · \(TransferText.rate($0))" } ?? "\(percent) · \(count)"
+    }
+
+    /// The finished move ("Move 3 clips → VAULT · done"), amber when anything failed.
     private static func moveDone(_ r: ClipMover.Report) -> DockJob {
         let n = r.moved.count
         let trouble = r.refused || !r.failed.isEmpty
@@ -173,8 +210,42 @@ struct ActivityDock: View {
         if r.refused { detail = "refused, nothing moved" }
         else if !r.failed.isEmpty { detail += " · \(r.failed.count) failed" }
         else { detail += " · done" }
-        return DockJob(id: "moved", glyph: trouble ? "exclamationmark.triangle" : "checkmark", label: r.title,
-                       detail: detail, tone: trouble ? .warning : .ok)
+        return DockJob(id: TransferPeek.Family.library.rawValue,
+                       glyph: trouble ? "exclamationmark.triangle" : "checkmark", label: r.title,
+                       detail: detail, tone: trouble ? .warning : .ok, peek: .library)
+    }
+
+    // MARK: the peek
+
+    /// A transfer's pill is a button that opens its peek; every other job is just a pill.
+    @ViewBuilder
+    private func jobView(_ job: DockJob, full: Bool) -> some View {
+        if let family = job.peek {
+            Button { peek = job.id } label: {
+                JobPill(job: job, full: full, hint: true)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: Binding(get: { peek == job.id }, set: { if !$0 { peek = nil } }),
+                     arrowEdge: .top) {
+                TransferPeekPanel(model: model, family: family) { peek = nil }
+            }
+            // A popover cannot open in an offscreen window, so `--peek` draws the same panel where the popover
+            // would stand: above its pill, centred on it.
+            .overlay(alignment: .bottom) {
+                if AppSnapshot.active, AppSnapshot.peekFamily == family {
+                    TransferPeekPanel(model: model, family: family)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
+                        .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
+                        .fixedSize()
+                        .offset(y: -(DockMetrics.job + 18))
+                        .allowsHitTesting(false)
+                }
+            }
+        } else {
+            JobPill(job: job, full: full)
+        }
     }
 
     /// A destination as the user names it: the volume for `/Volumes/VAULT/…`, else the folder.
@@ -197,30 +268,23 @@ struct ActivityDock: View {
             // A refused unmount used to arrive with a tick beside it, which read as success.
             self.notice(notice,
                         glyph: model.noticeIsProblem ? "exclamationmark.triangle" : "checkmark",
-                        tone: model.noticeIsProblem ? Theme.Status.warning : Theme.Accent.text)
-        }
-        if model.selectedPhone == nil, jobs.count <= 1, warning == nil {
-            // `.dsep` between the notice and the remark; with no notice there is nothing to separate.
-            if model.notice != nil { separator }
-            Text(model.drillDown ? "Drill down on · showing everything beneath" : "Drill down off · direct children only")
-                .foregroundStyle(Theme.Text.tertiary)
-                .layoutPriority(-1)
+                        tone: model.noticeIsProblem ? Theme.Status.warning : Theme.Text.primary)
         }
         if model.lastMove != nil || (model.canUndoMove && model.moveProgress == nil) {
             HStack(spacing: DockMetrics.linkGap) {
                 if let last = model.lastMove {
                     let copied = last.report.title.hasPrefix("Copy")
-                    LinkButton(title: full ? (copied ? "Copy summary" : "Move summary") : "", lead: "doc.text",
-                               help: copied ? "Copy summary: what the last copy did, clip by clip"
-                                            : "Move summary: what the last move did, clip by clip") {
+                    CapsuleLink(title: full ? (copied ? "Copy summary" : "Move summary") : "", glyph: "doc.text",
+                                help: copied ? "Copy summary: what the last copy did, clip by clip"
+                                             : "Move summary: what the last move did, clip by clip") {
                         model.moveSummary = last
                     }
                 }
                 if model.canUndoMove && model.moveProgress == nil {
                     let copied = model.lastMove?.report.title.hasPrefix("Copy") ?? false
-                    LinkButton(title: full ? (copied ? "Undo copy" : "Undo move") : "", lead: "arrow.uturn.backward",
-                               help: copied ? "Undo copy: delete the files the last copy created"
-                                            : "Undo move: put the last move's clips back where they were") {
+                    CapsuleLink(title: full ? (copied ? "Undo copy" : "Undo move") : "", glyph: "arrow.uturn.backward",
+                                help: copied ? "Undo copy: delete the files the last copy created"
+                                             : "Undo move: put the last move's clips back where they were") {
                         model.undoLastMove()
                     }
                 }
@@ -236,21 +300,45 @@ struct ActivityDock: View {
         guard !offline.isEmpty else { return nil }
         let volumes = Set(offline.map(\.volume)).sorted()
         let who = volumes.count == 1 ? volumes[0] : "\(volumes.count) volumes"
-        return "\(who) not connected · \(offline.count) clip\(offline.count == 1 ? "" : "s") readable, not playable"
+        return "\(who) offline · \(offline.count) readable, not playable"
     }
 
     private func notice(_ text: String, glyph: String, tone: Color) -> some View {
         HStack(spacing: DockMetrics.noticeGap) {
-            Image(systemName: glyph).font(BrowserMetrics.symbol(DockMetrics.jobGlyph))
-            Text(text).truncationMode(.middle)
+            Image(systemName: glyph).font(.system(size: 10.5))
+            Text(text.uppercased()).truncationMode(.middle)
         }
-        .font(Theme.Typography.system(Theme.Typography.caption))
         .foregroundStyle(tone)
+        .layoutPriority(-1)
         .help(text)
     }
 }
 
-/// One job, as `.job` draws it.
+/// A link in the capsule: mono, white on hover.
+private struct CapsuleLink: View {
+    let title: String
+    let glyph: String
+    let help: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: glyph).font(.system(size: 10))
+                if !title.isEmpty { Text(title.uppercased()) }
+            }
+            .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.secondary)
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(help)
+    }
+}
+
+/// One job, as the capsule draws it.
 struct DockJob: Identifiable {
     enum Tone { case running, ok, warning }
     let id: String
@@ -262,59 +350,68 @@ struct DockJob: Identifiable {
     var spinning = false
     var stoppable = false
     var tone: Tone = .running
+    /// A transfer: clicking the pill opens its peek.
+    var peek: TransferPeek.Family?
 }
 
-/// `.job`: `--wash` capsule, glyph, the job's name in `--primary`, its count, the file in mono, a bar.
+/// A job: a faint white capsule, glyph, the job's name, its count, the file, a 2 pt white bar.
 private struct JobPill: View {
     let job: DockJob
-    /// False in a narrow dock: the file goes (the tooltip carries it) and so does the bar.
+    /// False in a narrow capsule: the file goes (the tooltip carries it) and so does the bar.
     var full = true
+    /// The pill opens a peek: a chevron says so, and it lifts under the pointer.
+    var hint = false
+    @State private var hover = false
 
     var body: some View {
         HStack(spacing: DockMetrics.jobGap) {
             if job.spinning {
-                Spinner(size: DockMetrics.jobGlyph, line: PhoneMetrics.pillSpinLine)
+                Spinner(size: DockMetrics.jobGlyph, line: 1.5)
             } else {
-                Image(systemName: job.glyph).font(BrowserMetrics.symbol(DockMetrics.jobGlyph))
+                Image(systemName: job.glyph).font(.system(size: 10))
             }
-            Text(job.label)
-                .fontWeight(.semibold)
+            Text(job.label.uppercased())
+                .fontWeight(.medium)
                 .foregroundStyle(job.tone == .running ? Theme.Text.primary : ink)
-            Text(job.detail)
+            Text(job.detail.uppercased())
             if full, let file = job.file {
                 Text(file)
-                    .font(Theme.Typography.mono(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.secondary)
+                    .foregroundStyle(Theme.Text.tertiary)
                     .truncationMode(.middle)
-                    // `max-width:250px`: the name's own width up to 250, cut in the middle past it. A
-                    // flexible frame alone would take all 250 whenever it is offered them.
                     .frame(maxWidth: DockMetrics.fileMax, alignment: .leading)
                     .fixedSize()
             }
             if full, let f = job.fraction {
                 ProgressTrack(fraction: f, height: DockMetrics.barHeight).frame(width: DockMetrics.barWidth)
             }
+            if hint {
+                Image(systemName: "chevron.up").font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.tertiary)
+            }
         }
-        .font(Theme.Typography.system(Theme.Typography.caption))
         .foregroundStyle(ink)
         .lineLimit(1)
         .padding(.horizontal, DockMetrics.jobPad)
         .frame(height: DockMetrics.job)
         .background(Capsule().fill(wash))
-        .help(job.file.map { "\(job.label) \(job.detail) · \($0)" } ?? "")
+        .overlay(Capsule().strokeBorder(Color.white.opacity(hint && hover ? 0.16 : 0), lineWidth: Theme.Layout.stroke))
+        .contentShape(Capsule())
+        .onHover { if hint { hover = $0 } }
+        .help(hint ? "\(job.label) \(job.detail)\(job.file.map { " · \($0)" } ?? "") — click for speed, bytes and time left"
+                   : job.file.map { "\(job.label) \(job.detail) · \($0)" } ?? "")
         .layoutPriority(1)
     }
 
     private var ink: Color {
         switch job.tone {
-        case .running: Theme.Accent.text
+        case .running: Theme.Text.secondary
         case .ok: Theme.Status.ok
         case .warning: Theme.Status.warning
         }
     }
     private var wash: Color {
         switch job.tone {
-        case .running: Theme.Accent.wash
+        case .running: Color.white.opacity(0.07)
         case .ok: Theme.Status.okWash
         case .warning: Theme.Status.warningWash
         }

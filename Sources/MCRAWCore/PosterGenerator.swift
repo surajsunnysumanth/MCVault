@@ -50,6 +50,7 @@ public enum PosterGenerator {
     public static func render(_ r: Request, to url: URL, maxWidth: Int = 960) -> Outcome {
         guard FileManager.default.fileExists(atPath: r.path) else { return .failed("file missing") }
         if r.kind == .movie { return renderMovie(r, to: url, maxWidth: maxWidth) }
+        if r.kind == .still { return renderStill(path: r.path, to: url, maxWidth: maxWidth) }
         let frame = posterFrame(r)
         if r.kind == .mlv {
             // MLV is read by the helper, not by LiveFrameSource: one frame to DNG, then ImageIO develops it.
@@ -122,6 +123,35 @@ public enum PosterGenerator {
         } catch {
             return .failed("frame: \(error)")
         }
+    }
+
+    /// A still's poster: the photograph itself, downscaled by ImageIO with its EXIF orientation applied, so a
+    /// portrait shot is upright without any rotation recorded in the catalogue. No frame, no decoder.
+    /// `maxWidth` is the poster's width as for every other kind; ImageIO's limit is the longer side, so a
+    /// portrait still asks for proportionally more.
+    public static func renderStill(path: String, to url: URL, maxWidth: Int) -> Outcome {
+        guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            return .failed("not a readable image")
+        }
+        let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue ?? 0
+        let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue ?? 0
+        guard w > 0, h > 0 else { return .failed("image has no size") }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let turned = (5 ... 8).contains(orientation)
+        let (dw, dh) = turned ? (h, w) : (w, h)
+        let longest = max(dw, dh)
+        let limit = min(longest, Double(maxWidth) * longest / dw)
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(limit.rounded()),
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return .failed("could not decode the image")
+        }
+        guard writeJPEG(image, to: url) else { return .failed("could not write JPEG") }
+        return .written(url)
     }
 
     /// The renderers hand over premultiplied BGRA, little-endian, so the bitmap info has to say so or the

@@ -97,8 +97,16 @@ struct MovieHero: View {
     /// The display matrix, read once when the hero appears: a metadata read, not a decode.
     @State private var rotation = 0
 
+    /// The CST, for a DirectLog recording only. A stock-camera movie was not recorded in a log curve: it plays
+    /// as it is, with no LOG/REC709 switch, whatever its name or stream tags happen to say.
+    private var cst: DirectLogCST.Profile? {
+        guard !clip.isStock else { return nil }
+        return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
+                                    colorSpace: clip.colorSpace, transfer: clip.transfer)
+    }
+
     private var look: DirectLogCST.Profile? {
-        guard !model.showLog else { return nil }
+        guard !model.showLog, !clip.isStock else { return nil }
         return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
                                     colorSpace: clip.colorSpace, transfer: clip.transfer)
     }
@@ -126,11 +134,17 @@ struct MovieHero: View {
             .clipShape(shape)
             .overlay(shape.strokeBorder(Theme.Surface.edge, lineWidth: Theme.Layout.stroke))
 
-            rail
-            transport
+            // The picture runs edge to edge like the raw viewfinder; the controls keep the inspector's
+            // margin, or the timecode and the sound button are cut by the panel's edges.
+            rail.padding(.horizontal, InspectorMetrics.side)
+            transport.padding(.horizontal, InspectorMetrics.side)
         }
         .onAppear {
-            rotation = (try? Scanner.indexOne(url: URL(fileURLWithPath: clip.path)))?.rotation ?? 0
+            let url = URL(fileURLWithPath: clip.path)
+            // The display matrix, from the file: a stock movie is read by AVFoundation, a DirectLog one by
+            // its own indexer (a stock movie copied out of `Stock/<day>/` has no marker for the scanner).
+            rotation = clip.isStock ? (StockCamera.movieFacts(url: url)?.rotation ?? 0)
+                                    : ((try? Scanner.indexOne(url: url))?.rotation ?? 0)
             player.open(path: clip.path, width: clip.width, height: clip.height, rotation: rotation,
                         fps: fps, duration: duration, look: look)
             sound.play(path: clip.path, seconds: 0)
@@ -201,15 +215,14 @@ struct MovieHero: View {
             .frame(width: InspectorMetrics.squareButton)
             Spacer(minLength: 0)
             // The switch the old note said could not exist: the file is baked, but the transform is not.
-            if DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
-                                    colorSpace: clip.colorSpace, transfer: clip.transfer) != nil {
+            if cst != nil {
                 InspectorButton(title: model.showLog ? "LOG" : "REC709", glyph: "circle.lefthalf.filled",
                                 help: model.showLog
                                     ? "LOG: the flat image as recorded. Press to develop it."
                                     : "REC709: the CST for this recording. Press for the flat image.") {
                     model.showLog.toggle()
                 }
-                .frame(width: 86)
+                .frame(width: 96)   // "REC709" with its glyph; 86 cut it to "REC7…"
             } else if let badge = clip.colourBadge {
                 Text(badge)
                     .font(Theme.Typography.mono(Theme.Typography.micro))
