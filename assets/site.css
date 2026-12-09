@@ -227,6 +227,8 @@ h1 {
    down with the viewport and never overflows. */
 .shot--wide { width: min(1600px, calc(100vw - 32px)); margin: clamp(28px, 4vw, 44px) auto 0; }
 .shot--wide figcaption { max-width: 1600px; }
+.shot--narrow { width: min(648px, calc(100vw - 32px)); margin: clamp(28px, 4vw, 44px) auto 0; }
+.shot--narrow figcaption { max-width: 648px; }
 .shot img {
   width: 100%; height: auto; border-radius: 16px;
   border: 1px solid var(--edge);
@@ -253,6 +255,7 @@ section { padding: clamp(48px, 6vw, 80px) 0; }
 
 /* Two ways to shoot */
 .formats { display: grid; gap: 20px; grid-template-columns: 1fr 1fr; }
+.formats--three { grid-template-columns: repeat(3, 1fr); }
 .card {
   background: var(--card); border: 1px solid var(--hairline); border-radius: 20px;
   padding: 28px; box-shadow: var(--shadow);
