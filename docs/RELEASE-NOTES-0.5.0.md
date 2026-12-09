@@ -47,7 +47,9 @@ MCVault now opens as a quiet, graphite contact sheet built around the footage ra
 ## Installing
 
 Download **MCVault-0.5.0.dmg**, open it, and drag MCVault into Applications. Replacing an older copy is all an
-update needs: your library, ratings, flags and saved views carry across.
+update needs: your library, ratings, flags and saved views carry across. The mounted disk image is labelled
+**MCVault 0.5.0**, and its `VERSION.txt` records the build and release tag, so a copy kept on an old drive is
+never a guess.
 
 The first launch needs **right-click → Open** — MCVault is signed locally but not notarised — and after that
 it opens normally. RAW playback needs the free `mcraw4vulkan` decoder, which Settings → Decoder engine
