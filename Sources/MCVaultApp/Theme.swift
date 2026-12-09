@@ -3,7 +3,7 @@ import SwiftUI
 
 /// MCVault's palette and scale in the **Aperture** direction (`design/overhaul/aperture/aperture.css`,
 /// `design/overhaul/RATIONALE.md` §4): graphite chrome that gets out of the way, and one signal colour,
-/// safety orange, that only ever means "this clip".
+/// MotionCam blue, that only ever means "this clip".
 ///
 /// Aperture is the dark appearance. The light appearance keeps the same structure (graphite on paper, the
 /// same single signal) so a Mac set to Light still gets a coherent window, but every value below was chosen
@@ -15,8 +15,8 @@ import SwiftUI
 ///
 /// - `Accent` is no longer a hue. It is the **graphite accent**: white text, white focus, white rings,
 ///   graphite fills. Selected navigation, the sorted column, links, focus and progress all read white.
-/// - `Signal` is the orange, and the only place orange lives. Use it for exactly three things: the
-///   selected clip (frame, list wash, anchor numeral), the playhead, and Send to Resolve. A second orange
+/// - `Signal` is the blue, and the only place the signal colour lives. Use it for exactly three things: the
+///   selected clip (frame, list wash, anchor numeral), the playhead, and Send to Resolve. A second blue
 ///   element on a screen is a bug.
 ///
 /// Colours are written as CSS literals and resolved per appearance at draw time by `dynamic(light:dark:)`,
@@ -24,21 +24,21 @@ import SwiftUI
 /// type cannot be called `Type` in Swift without colliding with the `Theme.Type` metatype.
 enum Theme {
 
-    // MARK: - Signal (the one orange)
+    // MARK: - Signal (MotionCam blue)
 
     enum Signal {
         /// `--signal`: the selected clip's frame, the playhead, Send to Resolve.
-        static let fill = dynamic(light: "#e8501a", dark: "#ff5b1f")
-        /// `--signal-hi`: hover on Send, and orange *text* (the selected row's name, the anchor numeral).
-        static let text = dynamic(light: "#c2410c", dark: "#ff7a45")
+        static let fill = dynamic(light: "#006b91", dark: "#00c4ff")
+        /// `--signal-hi`: hover on Send, and blue *text* (the selected row's name, the anchor numeral).
+        static let text = dynamic(light: "#005d78", dark: "#00c4ff")
         /// Pressed Send.
-        static let pressed = dynamic(light: "#c9430f", dark: "#e84f15")
-        /// `--signal-ink`: text on the orange fill (6.3:1).
-        static let ink = dynamic(light: "#160a04", dark: "#160a04")
+        static let pressed = dynamic(light: "#00536f", dark: "#00abe9")
+        /// `--signal-ink`: text on the blue fill.
+        static let ink = dynamic(light: "#ffffff", dark: "#04222e")
         /// `--signal-wash`: the selected list row.
-        static let wash = dynamic(light: "#e8501a1f", dark: "#ff5b1f21")
+        static let wash = dynamic(light: "#006b911f", dark: "#00c4ff21")
         /// The soft glow under Send.
-        static let glow = dynamic(light: "#e8501a40", dark: "#ff5b1f80")
+        static let glow = dynamic(light: "#006b9140", dark: "#00c4ff80")
     }
 
     // MARK: - Accent (graphite: white, never a hue)
