@@ -8,6 +8,7 @@ alongside MotionCam — then all of it into Resolve.
 MCVault now opens as a quiet, graphite contact sheet built around the footage rather than the controls.
 
 - **A real grid** that keeps each clip's shape, with list and calendar beside it.
+- **The signal is MotionCam blue**, carried by the selected clip, the playhead and Send to Resolve, so selection and the one primary action read as one system.
 - **An inspector that follows the work**: tools sit under the picture, review and organise above the
   metadata, and Send stays where it is reachable.
 - **Bulk work stays on one panel** instead of opening a different window for every action.
