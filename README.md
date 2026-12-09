@@ -5,11 +5,12 @@ A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
 
-![MCVault's Aperture grid, showing a demo library with stock and MotionCam clips](docs/screenshots/grid.png)
+![MCVault's Aperture grid over a demo library spread across several drives, with a picked clip in the inspector](docs/screenshots/grid.png)
 
 **Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
 
-*The screenshots show a demo library built from one MotionCam folder, so nothing private is on show.
+*The screenshots show a demo library spread over several drives and shooting days, so nothing private is on
+show.
 [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
 [the phone gallery](docs/screenshots/phone.png) · [the Looks sheet](docs/screenshots/looks.png).*
@@ -36,13 +37,14 @@ you get an ordinary movie file. It is saved as a flat-looking "log" image, which
 detail in bright skies and dark shadows than the phone's normal video. The files are smaller and play
 instantly, but the original sensor data is gone — you cannot re-develop the image afterwards.
 
-Both kinds sit side by side in the same library, and every clip is labelled so you can tell which is which
-without remembering a file extension.
-
 **Magic Lantern MLV (`.mlv`)** comes from Canon cameras running Magic Lantern, and holds the same kind of
 untouched sensor data as RAW video. MCVault catalogues these recordings too, gives them a date and a
 desqueezed poster, and can present them to Resolve as a DNG sequence for grading. MLV has no in-app player:
 it is prepared for Resolve rather than played here.
+
+All three sit side by side in the same library, with the phone's own camera video and stills beside them
+when you bring those in, and every clip is labelled so you can tell which is which without remembering a
+file extension.
 
 ## What you can do
 
@@ -61,11 +63,11 @@ it is prepared for Resolve rather than played here.
 **Judge and sort it**
 
 - Rate clips, mark picks and rejects, and add colour labels, tags and notes.
-- Cull from the keyboard: `X` rejects the clip under the cursor and moves to the next one, `⇧X` picks, `U`
-  clears. With a Picks or Rejects filter on, the view updates underneath you as you go.
-- Search and filter by camera, lens, frame rate, resolution, tag, rating, pick or reject, shooting day,
-  media type (RAW, MLV or DirectLog), and whether a proxy exists. Save any combination as a view to come back to.
-- Find duplicate recordings, even when the copies are on different drives.
+- Cull from the keyboard: `X` rejects the clip under the cursor and moves to the next one, `P` or `⇧X`
+  picks, `U` clears. With a Picks or Rejects filter on, the view updates underneath you as you go.
+- Search by file name, lens, device or folder, and filter by camera, lens, frame rate, resolution, tag,
+  rating, pick or reject, shooting day, media type (RAW, DirectLog, MLV, stock video or stills), and whether
+  a proxy exists. Save any combination as a view to come back to.
 
 **Keep it organised**
 
@@ -76,15 +78,16 @@ it is prepared for Resolve rather than played here.
 - Cull a shoot. Mark the takes you do not want as rejects, filter to them, and send the batch to the Trash —
   or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
   ever removes the files you picked; anything the filter is hiding stays where it is.
-- Copy clips off an Android phone over a USB cable, filed by date as they come off. Both MotionCam folders are
-  read together, and the copy reports speed, bytes and time left.
+- Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
+  folders (DCIM and Documents) are read together, and the copy reports speed, bytes and time left.
 - **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
-  join the same phone gallery, marked **STOCK**; they are copy-only, filed by shooting day, and are never
-  mistaken for MotionCam recordings.
+  join the same phone gallery, marked **STOCK**. They are Copy only, so the phone is left untouched, and they
+  are never mistaken for MotionCam recordings.
 - Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
   disappearing.
-- Use `mcindex`, a command-line tool that does the same cataloguing without the app, for scripts and large
-  batches.
+- Use `mcindex`, a command-line tool built from this repository, for the same cataloguing without the app,
+  for scripts and large batches, and to find duplicate recordings even when the copies are on different
+  drives.
 
 ## How it fits your edit
 
