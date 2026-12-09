@@ -227,6 +227,8 @@ h1 {
    down with the viewport and never overflows. */
 .shot--wide { width: min(1600px, calc(100vw - 32px)); margin: clamp(28px, 4vw, 44px) auto 0; }
 .shot--wide figcaption { max-width: 1600px; }
+/* Give the next copy block room after a full-width figure; without this the two touch. */
+.shot--wide + .container { margin-top: clamp(48px, 6vw, 72px); }
 .shot--narrow { width: min(648px, calc(100vw - 32px)); margin: clamp(28px, 4vw, 44px) auto 0; }
 .shot--narrow figcaption { max-width: 648px; }
 .shot img {
