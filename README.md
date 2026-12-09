@@ -9,7 +9,7 @@ editor.
 
 **Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
 
-*The screenshots show a demo library on a multi-disk setup, so nothing of anyone's footage is on show.
+*The screenshots show a demo library built from one MotionCam folder, so nothing private is on show.
 [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
 [the phone gallery](docs/screenshots/phone.png) · [the Looks sheet](docs/screenshots/looks.png).*
