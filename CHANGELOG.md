@@ -6,7 +6,7 @@ A new Aperture interface, Apple Log looks for preview, and the phone's stock cam
 MotionCam.
 
 - **Aperture**: a graphite contact sheet with a true-aspect grid, list and calendar; tools under the picture,
-  review and organise before the metadata, and Send always reachable.
+  review and organise before the metadata, and Send always reachable. The signal accent is MotionCam blue.
 - **Looks**: import `.cube` LUTs built for Apple Log and audition them in the player. Preview only — posters,
   proxies and Resolve handoffs keep the standard look; looks are never bundled or sent.
 - **Expanded player as a sheet**, and closing it stops the sound.
