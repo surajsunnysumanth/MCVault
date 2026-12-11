@@ -372,3 +372,157 @@ final class GradeTests: XCTestCase {
         }
     }
 }
+
+final class GradeColourTests: XCTestCase {
+    func run(_ g: Grade, _ rgb: SIMD3<Double>) -> SIMD3<Double> {
+        let log = SIMD3(AppleLog.fromLinear(rgb.x), AppleLog.fromLinear(rgb.y), AppleLog.fromLinear(rgb.z))
+        let out = GradePipeline(grade: g, colour: nil).evaluate(log)
+        return SIMD3(AppleLog.toLinear(out.x), AppleLog.toLinear(out.y), AppleLog.toLinear(out.z))
+    }
+
+    func chroma(_ v: SIMD3<Double>) -> Double { (v.max() - v.min()) / v.max() }
+
+    func testSaturationLeavesGreyAndScalesColour() {
+        let grey = SIMD3<Double>(0.18, 0.18, 0.18), skin = SIMD3<Double>(0.30, 0.18, 0.12)
+        for s in [-100.0, -40, 40, 100] {
+            var g = Grade(); g.saturation = s
+            let out = run(g, grey)
+            for i in 0 ..< 3 { XCTAssertEqual(out[i], 0.18, accuracy: 1e-9) }
+            XCTAssertEqual(s > 0, chroma(run(g, skin)) > chroma(skin))
+        }
+        var mono = Grade(); mono.saturation = -100
+        XCTAssertLessThan(chroma(run(mono, skin)), 1e-9)
+    }
+
+    func testVibranceFavoursMutedColours() {
+        var g = Grade(); g.vibrance = 80
+        let muted = SIMD3<Double>(0.20, 0.18, 0.16), vivid = SIMD3<Double>(0.40, 0.08, 0.04)
+        let gainMuted = chroma(run(g, muted)) / chroma(muted)
+        let gainVivid = chroma(run(g, vivid)) / chroma(vivid)
+        XCTAssertGreaterThan(gainMuted, gainVivid)
+        XCTAssertGreaterThan(gainVivid, 1 - 1e-9)
+    }
+
+    func testWhitesAndBlacksWorkAtTheEnds() {
+        func y(_ g: Grade, _ v: Double) -> Double { run(g, SIMD3(repeating: v)).y }
+        var g = Grade(); g.whites = -100
+        XCTAssertLessThan(y(g, 4.0), 4.0)
+        XCTAssertEqual(y(g, 0.18), 0.18, accuracy: 1e-9)
+        g = Grade(); g.blacks = 100
+        XCTAssertGreaterThan(y(g, 0.002), 0.002)
+        XCTAssertEqual(y(g, 0.18), 0.18, accuracy: 1e-9)
+    }
+
+    func testFullToneCurveNeverFolds() {
+        let extremes = [-100.0, 100]
+        for c in extremes { for h in extremes { for s in extremes { for w in extremes { for b in extremes {
+            var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s; g.whites = w; g.blacks = b
+            let p = GradePipeline(grade: g, colour: nil)
+            var last = -Double.infinity
+            for x in stride(from: -14.0, through: 8, by: 0.05) {
+                let v = p.tone(x)
+                XCTAssertGreaterThanOrEqual(v, last - 1e-12, "c\(c) h\(h) s\(s) w\(w) b\(b) at \(x)")
+                last = v
+            }
+        } } } } }
+    }
+
+    func testOldPayloadsReadNewFieldsAsZero() throws {
+        let g = try Grade.decode(payload: #"{"exposure":0.5,"contrast":10}"#)
+        XCTAssertEqual(g.saturation, 0); XCTAssertEqual(g.vibrance, 0); XCTAssertEqual(g.whites, 0); XCTAssertEqual(g.blacks, 0)
+    }
+}
+
+final class DNGGradeTests: XCTestCase {
+    /// A little-endian DNG-shaped TIFF: the fixture's colour tags, an as-shot neutral and a 4-byte strip.
+    static func makeDNG() -> Data {
+        var entries: [(tag: UInt16, type: UInt16, count: UInt32, payload: [UInt8])] = []
+        func le32(_ v: UInt32) -> [UInt8] { (0 ..< 4).map { UInt8((v >> (8 * UInt32($0))) & 0xFF) } }
+        func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+        func srat(_ v: [Double]) -> [UInt8] { v.flatMap { le32(UInt32(bitPattern: Int32(($0 * 1e6).rounded()))) + le32(1_000_000) } }
+        func rat(_ v: [Double]) -> [UInt8] { v.flatMap { le32(UInt32(($0 * 1e6).rounded())) + le32(1_000_000) } }
+        let m = ColourFixture.metadata
+        func nums(_ k: String) -> [Double] { (m[k] as! [Double]) }
+        entries.append((256, 4, 1, le32(2)))
+        entries.append((257, 4, 1, le32(2)))
+        entries.append((273, 4, 1, []))            // strip offset, filled below
+        entries.append((50721, 10, 9, srat(nums("colorMatrix1"))))
+        entries.append((50722, 10, 9, srat(nums("colorMatrix2"))))
+        entries.append((50728, 5, 3, rat(ColourFixture.neutral)))
+        entries.append((50778, 3, 1, le16(21)))
+        entries.append((50779, 3, 1, le16(17)))
+        entries.append((50964, 10, 9, srat(nums("forwardMatrix1"))))
+        entries.append((50965, 10, 9, srat(nums("forwardMatrix2"))))
+        var out: [UInt8] = [0x49, 0x49, 42, 0] + le32(8)
+        let ifdSize = 2 + entries.count * 12 + 4
+        var values: [UInt8] = []
+        var fields: [[UInt8]] = []
+        let valuesStart = 8 + ifdSize
+        let strip: [UInt8] = [11, 22, 33, 44]
+        for e in entries {
+            if e.tag == 273 { fields.append([]); continue }
+            if e.payload.count <= 4 { fields.append(e.payload + Array(repeating: 0, count: 4 - e.payload.count)) }
+            else { fields.append(le32(UInt32(valuesStart + values.count))); values += e.payload }
+        }
+        let stripOffset = UInt32(valuesStart + values.count)
+        out += le16(UInt16(entries.count))
+        for (e, f) in zip(entries, fields) {
+            out += le16(e.tag) + le16(e.type) + le32(e.count) + (e.tag == 273 ? le32(stripOffset) : f)
+        }
+        out += le32(0) + values + strip
+        return Data(out)
+    }
+
+    func temp() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("dnggrade-\(UUID().uuidString).dng")
+    }
+
+    func testBakesWhiteBalanceExposureAndTone() throws {
+        let url = temp()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = Self.makeDNG()
+        try original.write(to: url)
+
+        var g = Grade(); g.temperature = 5600; g.tint = 10; g.exposure = 0.7; g.contrast = 25; g.saturation = -30
+        let summary = try DNGGrade.apply(g, to: url)
+        XCTAssertEqual(summary.temperature, 5600)
+        XCTAssertTrue(summary.xmp)
+
+        let after = try Data(contentsOf: url)
+        let tiff = try DNGGrade.TIFF(after)
+        // A raw developer reading the new neutral with the file's matrices solves the white that was set.
+        let colour = DNGGrade.colour(from: tiff)!
+        XCTAssertEqual(colour.asShot.temperature, 5600, accuracy: 2)
+        XCTAssertEqual(colour.asShot.tint, 10, accuracy: 0.2)
+        XCTAssertEqual(tiff.srationals(50730)!.first!, 0.7, accuracy: 1e-6)
+        let xmp = String(decoding: tiff.bytes(700)!, as: UTF8.self)
+        XCTAssertTrue(xmp.contains(#"crs:Contrast2012="+25""#))
+        XCTAssertTrue(xmp.contains(#"crs:Saturation="-30""#))
+        XCTAssertTrue(xmp.contains(#"crs:Highlights2012="0""#))
+        // The image data and every other tag are where they were.
+        XCTAssertEqual(after.prefix(original.count).dropFirst(8), original.dropFirst(8))
+        XCTAssertEqual(tiff.bytes(50721), try DNGGrade.TIFF(original).bytes(50721))
+        XCTAssertEqual(tiff.entries.map(\.tag), tiff.entries.map(\.tag).sorted())
+
+        // Baking twice adds to the baseline rather than replacing it.
+        var more = Grade(); more.exposure = 0.3
+        try DNGGrade.apply(more, to: url)
+        XCTAssertEqual(try DNGGrade.TIFF(Data(contentsOf: url)).srationals(50730)!.first!, 1.0, accuracy: 1e-6)
+    }
+
+    func testDefaultGradeLeavesTheFileAlone() throws {
+        let url = temp()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Self.makeDNG().write(to: url)
+        XCTAssertTrue(try DNGGrade.apply(Grade(), to: url).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: url), Self.makeDNG())
+    }
+
+    func testRefusesNonTIFF() {
+        let url = temp()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try? Data("hello world".utf8).write(to: url)
+        var g = Grade(); g.exposure = 1
+        XCTAssertThrowsError(try DNGGrade.apply(g, to: url))
+    }
+}

@@ -2156,15 +2156,22 @@ final class LibraryModel: ObservableObject {
         let shown = frame ?? (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0)
         let frameNumber = max(1, shown + 1)
         let catalog = self.catalog
+        // The clip's grade travels with the still (white balance and exposure as raw tags, the rest as
+        // Lightroom settings). Develop's pending edit is saved first so the file matches the screen.
+        if develop.clipId == clip.id { develop.flushSave() }
+        let grade = ((try? catalog?.grade(fingerprint: clip.fingerprint)) ?? nil) ?? Grade()
         Task { @MainActor in
             do {
-                let url = try await Task.detached(priority: .userInitiated) {
-                    try DNGExport.export(clipID: clip.id, path: clip.path, frame: frameNumber, catalog: catalog)
+                let (url, baked) = try await Task.detached(priority: .userInitiated) {
+                    let url = try DNGExport.export(clipID: clip.id, path: clip.path, frame: frameNumber, catalog: catalog)
+                    let baked = grade.isDefault ? nil : try DNGGrade.apply(grade, to: url)
+                    return (url, baked)
                 }.value
-                notice = "DNG saved → \(url.lastPathComponent)"
+                let graded = baked.map { " · graded: \($0.line)" } ?? ""
+                notice = "DNG saved → \(url.lastPathComponent)\(graded)"
                 noticeIsProblem = false
-                dngNotice = DNGNotice(clipID: clip.id, message: "DNG still saved",
-                                      detail: url.path, url: url, isError: false)
+                dngNotice = DNGNotice(clipID: clip.id, message: baked == nil ? "DNG still saved" : "Graded DNG still saved",
+                                      detail: url.path + graded, url: url, isError: false)
             } catch {
                 let message = "DNG export failed: \(error)"
                 notice = message
