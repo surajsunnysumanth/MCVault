@@ -208,6 +208,20 @@ public enum SafeFile {
         }
     }
 
+    /// True only when both files are the same size and have the same bytes. Both stamps are checked again
+    /// after the read, so a file edited during verification is not accepted as a duplicate. This is used
+    /// before a move deletes a source whose destination already exists; a false positive would be data loss.
+    public static func identical(_ a: URL, _ b: URL) throws -> Bool {
+        guard let beforeA = FileStamp.of(a.path), let beforeB = FileStamp.of(b.path),
+              beforeA.size == beforeB.size else { return false }
+        let digestA = try digest(of: a.path)
+        let digestB = try digest(of: b.path)
+        guard FileStamp.of(a.path) == beforeA, FileStamp.of(b.path) == beforeB else {
+            throw MoveError.verify("a file changed while checking whether the destination already had it")
+        }
+        return digestA == digestB
+    }
+
     /// `rename` that refuses to replace an existing file. Atomic on APFS/HFS+ via RENAME_EXCL; on
     /// filesystems without it (some exFAT/SMB) falls back to check-then-rename. Returns 0 or an errno.
     static func renameExclusive(_ from: String, _ to: String) -> Int32 {
@@ -308,12 +322,18 @@ public struct MoveJournal: Codable, Equatable, Sendable {
         public var to: String
         /// The file as it was left at `to`. Undo skips it if it no longer matches.
         public var stamp: FileStamp
-        /// "copy" when the batch created `to` rather than moving a file into it. Absent in journals
-        /// written before copying existed, which were all moves.
+        /// "copy" when the batch created `to` rather than moving a file into it. "dedupe" when the
+        /// destination already existed and undo must copy it back instead of removing it. Absent in
+        /// journals written before copying existed, which were all moves.
         public var kind: String?
+        /// The source's stamp before a dedupe. Undo restores its modification time; the destination's
+        /// stamp is the one in `stamp` and is what proves the destination has not been edited since.
+        public var fromStamp: FileStamp?
 
-        public init(clipId: Int64, from: String, to: String, stamp: FileStamp, kind: String? = nil) {
-            self.clipId = clipId; self.from = from; self.to = to; self.stamp = stamp; self.kind = kind
+        public init(clipId: Int64, from: String, to: String, stamp: FileStamp, kind: String? = nil,
+                    fromStamp: FileStamp? = nil) {
+            self.clipId = clipId; self.from = from; self.to = to; self.stamp = stamp
+            self.kind = kind; self.fromStamp = fromStamp
         }
     }
 
@@ -368,6 +388,9 @@ public enum ClipMover {
 
     public enum Decision: Equatable, Sendable {
         case move(target: URL, strategy: MoveStrategy)
+        /// The destination already has this clip. A move verifies the two files are identical and removes
+        /// the source, leaving the existing destination alone; a copy only skips it.
+        case keepDestination(target: URL)
         case skip(String)
         case refuse(String)
     }
@@ -511,7 +534,8 @@ public enum ClipMover {
     // MARK: plan
 
     /// Decide every clip before anything is touched. Unsafe cases are refusals and block the whole batch;
-    /// name collisions are skips and only drop that clip.
+    /// name collisions are skips and only drop that clip. An existing destination on a move becomes a
+    /// verified dedupe; on a copy it stays a skip.
     public static func plan(_ clips: [Clip], to folder: URL, organiseByDate: Bool = true,
                             env: Environment, forCopy: Bool = false) -> [Planned] {
         let mounted = env.mountedStems()
@@ -541,10 +565,19 @@ public enum ClipMover {
                 decision = forCopy
                     ? .skip("already in \(folder.lastPathComponent)")
                     : .refuse("already in \(folder.lastPathComponent); that would move the file onto itself")
-            } else if env.fileExists(target.path) {
-                decision = .skip("\(target.lastPathComponent) already exists in \(folder.lastPathComponent)")
             } else if claimed.contains(MoveNaming.collisionKey(target)) {
                 decision = .skip("another selected clip is also named \(target.lastPathComponent)")
+            } else if env.fileExists(target.path) {
+                if forCopy {
+                    decision = .skip("\(target.lastPathComponent) already exists in \(folder.lastPathComponent)")
+                } else if env.isDataless(target.path) {
+                    decision = .skip("destination is a cloud placeholder; source kept")
+                } else {
+                    // A move removes the source only after byte-for-byte verification. Keeping the
+                    // destination is the point: this is a duplicate, not a replacement.
+                    claimed.insert(MoveNaming.collisionKey(target))
+                    decision = .keepDestination(target: target)
+                }
             } else {
                 claimed.insert(MoveNaming.collisionKey(target))
                 decision = .move(target: target,
@@ -593,6 +626,48 @@ public enum ClipMover {
         for (i, p) in planned.enumerated() {
             let size = sizes[i]
             progress?(tally.progress(i + 1, p.name, fileBytes: 0, fileTotal: size))
+            if case let .keepDestination(target) = p.decision {
+                // The destination was already there. Delete the source only when the two files are
+                // byte-for-byte identical; a different file at the destination is never overwritten or
+                // used as an excuse to delete the only other copy.
+                do {
+                    guard try SafeFile.identical(p.source, target) else {
+                        report.outcomes.append(Outcome(clipId: p.clipId, name: p.name,
+                            kind: .skipped("destination has different bytes; source kept")))
+                        tally.finish(size: size, streamed: 0)
+                        progress?(tally.finished(i + 1, p.name, fileTotal: size))
+                        continue
+                    }
+                    guard let stamp = FileStamp.of(target.path) else {
+                        throw MoveError.io("destination disappeared while checking it: \(target.path)")
+                    }
+                    let sourceStamp = FileStamp.of(p.source.path)
+                    if unlink(p.source.path) != 0 {
+                        throw MoveError.io("could not remove the source (\(String(cString: strerror(errno)))); destination kept")
+                    }
+                    // The existing destination is the file now; the source row adopts it and any row
+                    // already at that path is folded in. Undo copies it back rather than deleting it.
+                    journal.entries.append(.init(clipId: p.clipId, from: p.source.path, to: target.path,
+                                                 stamp: stamp, kind: "dedupe", fromStamp: sourceStamp))
+                    try? journal.save(to: env.journalURL)
+                    do {
+                        try catalog.relocate(clipId: p.clipId, to: target.path,
+                                             volume: Scanner.volumeName(for: target.path),
+                                             fileSize: stamp.size, mtime: stamp.mtime)
+                        report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .moved(to: target.path)))
+                    } catch {
+                        report.outcomes.append(Outcome(clipId: p.clipId, name: p.name,
+                            kind: .failed("source removed; destination is at \(target.path), but the catalogue was not updated (\(error))")))
+                    }
+                } catch let e as MoveError {
+                    report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .failed(e.description)))
+                } catch {
+                    report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .failed("\(error)")))
+                }
+                tally.finish(size: size, streamed: 0)
+                progress?(tally.finished(i + 1, p.name, fileTotal: size))
+                continue
+            }
             guard case let .move(target, strategy) = p.decision else {
                 if case .skip(let why) = p.decision {
                     report.outcomes.append(Outcome(clipId: p.clipId, name: p.name, kind: .skipped(why)))
@@ -677,8 +752,13 @@ public enum ClipMover {
 
             guard env.fileExists(e.to), let now = FileStamp.of(e.to) else { out(.skipped("no longer at \(e.to)")); continue }
             guard now == e.stamp else {
-                out(.skipped(e.kind == "copy" ? "modified since the copy, so it was left alone"
-                                              : "modified since the move"))
+                let why: String
+                switch e.kind {
+                case "copy": why = "modified since the copy, so it was left alone"
+                case "dedupe": why = "destination modified since the source was removed"
+                default: why = "modified since the move"
+                }
+                out(.skipped(why))
                 continue
             }
 
@@ -707,6 +787,38 @@ public enum ClipMover {
                 }
                 do { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
                 catch { keep.append(e); out(.failed("cannot recreate \(folder.path): \(error)")); continue }
+            }
+
+            if e.kind == "dedupe" {
+                // The destination predated the move, so undo must copy it back and leave it in place.
+                do {
+                    let t = tally
+                    try SafeFile.copyVerified(to, to: from, hashLimit: env.hashLimit) { done, total in
+                        streamed.bytes = done
+                        progress?(t.progress(i + 1, name, fileBytes: done, fileTotal: max(total, size), streamed: done))
+                    }
+                    if let original = e.fromStamp {
+                        try? FileManager.default.setAttributes(
+                            [.modificationDate: Date(timeIntervalSince1970: original.mtime)],
+                            ofItemAtPath: from.path)
+                    }
+                    guard let restored = FileStamp.of(from.path) else {
+                        throw MoveError.io("restored file not found at \(from.path)")
+                    }
+                    if (try? catalog.clip(id: e.clipId)) != nil {
+                        try catalog.relocate(clipId: e.clipId, to: e.from,
+                                             volume: Scanner.volumeName(for: e.from),
+                                             fileSize: restored.size, mtime: restored.mtime)
+                        out(.moved(to: e.from))
+                    } else {
+                        out(.failed("file restored to \(e.from), but its catalogue row is gone; rescan to index it"))
+                    }
+                } catch let err as MoveError {
+                    if case .collision(let why) = err { out(.skipped(why)) } else { keep.append(e); out(.failed(err.description)) }
+                } catch {
+                    keep.append(e); out(.failed("\(error)"))
+                }
+                continue
             }
 
             do {

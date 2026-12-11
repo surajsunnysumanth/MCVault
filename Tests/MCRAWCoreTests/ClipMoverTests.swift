@@ -125,8 +125,10 @@ final class ClipMoverTests: XCTestCase {
         let byId = Dictionary(uniqueKeysWithValues: plan.map { ($0.clipId, $0.decision) })
 
         XCTAssertEqual(byId[1], .move(target: dst.appendingPathComponent("ok.mcraw"), strategy: .copyVerifyDelete))
-        guard case .skip(let why)? = byId[2] else { return XCTFail("existing file must be a skip") }
-        XCTAssertTrue(why.contains("already exists"))
+        guard case .keepDestination(let existingTarget)? = byId[2] else {
+            return XCTFail("an existing destination is checked for a safe source removal on move")
+        }
+        XCTAssertEqual(existingTarget, dst.appendingPathComponent("taken.mcraw"))
         XCTAssertEqual(byId[3], .move(target: dst.appendingPathComponent("Same.mcraw"), strategy: .copyVerifyDelete))
         guard case .skip(let dupWhy)? = byId[4] else { return XCTFail("second clip with the same name must be a skip") }
         XCTAssertTrue(dupWhy.contains("also named"))
@@ -141,6 +143,67 @@ final class ClipMoverTests: XCTestCase {
         let plan = ClipMover.plan([clip(f.path, id: 1)], to: viaPrivate, env: env())
         guard case .refuse(let why) = plan[0].decision else { return XCTFail("\(plan[0].decision)") }
         XCTAssertTrue(why.contains("onto itself"))
+    }
+
+    // MARK: existing destination
+
+    /// The complaint: a move of a clip that already exists in the destination just skipped, leaving the
+    /// source behind with no way to clear it. An identical duplicate is now a completed move.
+    func testMoveOfAnIdenticalDestinationRemovesTheSourceAndAdoptsTheExistingFile() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("move.db"))
+        let srcFolder = dir.appendingPathComponent("src")
+        let dst = dir.appendingPathComponent("dst")
+        let src = try write("take.mcraw", "pixels", in: srcFolder)
+        let existing = try write("take.mcraw", "pixels", in: dst)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                             ofItemAtPath: src.path)
+        let id = try cat.upsert(.init(clip: clip(src.path), frames: []))
+        try cat.updateMeta(clipId: id, rating: 5, tags: .some("keep,beach"), notes: .some("the one"))
+        let e = env()
+
+        let planned = ClipMover.plan([try XCTUnwrap(cat.clip(id: id))], to: dst, env: e)
+        guard case .keepDestination(let target)? = planned.first?.decision else {
+            return XCTFail("an existing destination must be a verifiable move, not a skip")
+        }
+        XCTAssertEqual(target, existing)
+
+        let report = ClipMover.move(clipIds: [id], to: dst, catalog: cat, env: e)
+        XCTAssertEqual(report.moved.count, 1, report.lines.joined(separator: "\n"))
+        XCTAssertEqual(report.skipped.count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: src.path), "the source is gone after the move")
+        XCTAssertEqual(try String(contentsOf: existing), "pixels", "the pre-existing destination is untouched")
+        XCTAssertEqual(try cat.clip(id: id)?.path, existing.path)
+        XCTAssertEqual(try cat.clip(id: id)?.rating, 5)
+        XCTAssertEqual(try cat.clip(id: id)?.tags, "keep,beach")
+
+        let journal = try XCTUnwrap(try MoveJournal.load(from: e.journalURL))
+        XCTAssertEqual(journal.entries.map(\.kind), ["dedupe"])
+
+        let undo = ClipMover.undoLast(catalog: cat, env: e)
+        XCTAssertEqual(undo.moved.count, 1, undo.lines.joined(separator: "\n"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path), "undo restores the source")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: existing.path), "undo never deletes the original destination")
+        XCTAssertEqual(try String(contentsOf: src), "pixels")
+        XCTAssertEqual(try cat.clip(id: id)?.path, src.path)
+        XCTAssertEqual(FileStamp.of(src.path)?.mtime, 1_700_000_000, "undo restores the source stamp")
+    }
+
+    /// A same-named file with different bytes is not a duplicate; the source must survive.
+    func testMoveOfADifferentDestinationKeepsTheSource() throws {
+        let cat = try Catalog(url: dir.appendingPathComponent("move.db"))
+        let src = try write("take.mcraw", "source", in: dir.appendingPathComponent("src"))
+        let dst = dir.appendingPathComponent("dst")
+        let existing = try write("take.mcraw", "different", in: dst)
+        let id = try cat.upsert(.init(clip: clip(src.path), frames: []))
+        let e = env()
+
+        let report = ClipMover.move(clipIds: [id], to: dst, catalog: cat, env: e)
+        XCTAssertEqual(report.skipped.count, 1, report.lines.joined(separator: "\n"))
+        XCTAssertTrue(report.moved.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: src.path))
+        XCTAssertEqual(try String(contentsOf: existing), "different")
+        XCTAssertEqual(try cat.clip(id: id)?.path, src.path)
+        XCTAssertFalse(ClipMover.canUndo(journalURL: e.journalURL))
     }
 
     // MARK: file primitive
