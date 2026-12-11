@@ -22,6 +22,14 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
     public var highlights: Double = 0
     /// −100…+100.
     public var shadows: Double = 0
+    /// −100…+100: the top of the range (display white and above), beyond what Highlights reaches.
+    public var whites: Double = 0
+    /// −100…+100: the bottom of the range, below what Shadows reaches.
+    public var blacks: Double = 0
+    /// −100…+100: every colour's distance from grey; −100 is monochrome.
+    public var saturation: Double = 0
+    /// −100…+100: like saturation, but weighted towards colours that are not already saturated.
+    public var vibrance: Double = 0
     /// 0…1. Neutralises colour in clipped highlights while the grade pulls them down (S2: the decoder leaves
     /// raw-clipped areas as a purple plateau that Exposure and Highlights would otherwise expose).
     public var neutraliseClipped: Double = 1
@@ -49,6 +57,10 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         g.contrast = c(contrast, Self.toneRange)
         g.highlights = c(highlights, Self.toneRange)
         g.shadows = c(shadows, Self.toneRange)
+        g.whites = c(whites, Self.toneRange)
+        g.blacks = c(blacks, Self.toneRange)
+        g.saturation = c(saturation, Self.toneRange)
+        g.vibrance = c(vibrance, Self.toneRange)
         g.neutraliseClipped = c(neutraliseClipped, 0 ... 1)
         g.lookStrength = c(lookStrength, 0 ... 1)
         return g
@@ -56,7 +68,8 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 
     // A grade written by an older or newer build may lack keys; missing ones take their defaults.
     enum CodingKeys: String, CodingKey {
-        case version, temperature, tint, exposure, contrast, highlights, shadows, neutraliseClipped, lookID, lookStrength
+        case version, temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation, vibrance
+        case neutraliseClipped, lookID, lookStrength
     }
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +81,10 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         contrast = try c.decodeIfPresent(Double.self, forKey: .contrast) ?? 0
         highlights = try c.decodeIfPresent(Double.self, forKey: .highlights) ?? 0
         shadows = try c.decodeIfPresent(Double.self, forKey: .shadows) ?? 0
+        whites = try c.decodeIfPresent(Double.self, forKey: .whites) ?? 0
+        blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
+        saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
+        vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
         neutraliseClipped = try c.decodeIfPresent(Double.self, forKey: .neutraliseClipped) ?? 1
         lookID = try c.decodeIfPresent(String.self, forKey: .lookID)
         lookStrength = try c.decodeIfPresent(Double.self, forKey: .lookStrength) ?? 1
@@ -95,7 +112,8 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 ///      → neutralise clipped highlights   (camera-space clip weight from the as-shot matrix; blend to grey)
 ///      → white balance                   (raw re-develop: M(target) · M(as shot)⁻¹; Bradford without metadata)
 ///      → exposure                        (× 2^EV)
-///      → tone on max(R,G,B) in stops around 18% grey: highlights, shadows, then contrast
+///      → tone on max(R,G,B) in stops around 18% grey: highlights, shadows, whites, blacks, then contrast
+///      → saturation and vibrance around BT.2020 luminance (greys never move)
 ///      → Apple Log
 ///
 /// Neutralising runs first so its weight reads the decoder's own values, before any slider moves them.
@@ -105,7 +123,8 @@ public struct GradePipeline: Sendable {
     let toCamera: simd_double3x3?
     let neutralStrength: Double
     let gain: Double
-    let highlights: Double, shadows: Double, contrast: Double
+    let highlights: Double, shadows: Double, contrast: Double, whites: Double, blacks: Double
+    let saturation: Double, vibrance: Double
 
     /// `colour` is the clip's camera profile; nil (DirectLog, or a clip without a usable profile) uses a
     /// Bradford shift relative to a nominal 6500 K and leaves clipped highlights alone.
@@ -129,6 +148,10 @@ public struct GradePipeline: Sendable {
         highlights = g.highlights / 100
         shadows = g.shadows / 100
         contrast = g.contrast / 100
+        whites = g.whites / 100
+        blacks = g.blacks / 100
+        saturation = g.saturation / 100
+        vibrance = g.vibrance / 100
         // Full strength once the grade pulls highlights half a stop; zero at rest, so a default grade (and a
         // brightening one) leaves the decoder's highlights exactly as they were.
         let pull = max(0, -g.exposure) + max(0, -highlights) * Self.highlightRange
@@ -141,8 +164,10 @@ public struct GradePipeline: Sendable {
 
     /// True when `evaluate` returns its input unchanged.
     public var isIdentity: Bool {
-        whiteBalance == nil && gain == 1 && highlights == 0 && shadows == 0 && contrast == 0 && neutralStrength == 0
+        whiteBalance == nil && gain == 1 && !hasTone && saturation == 0 && vibrance == 0 && neutralStrength == 0
     }
+
+    var hasTone: Bool { highlights != 0 || shadows != 0 || contrast != 0 || whites != 0 || blacks != 0 }
 
     public func evaluate(_ log: SIMD3<Double>) -> SIMD3<Double> {
         if isIdentity { return log }
@@ -156,13 +181,24 @@ public struct GradePipeline: Sendable {
         }
         if let whiteBalance { lin = whiteBalance * lin }
         lin *= gain
-        if highlights != 0 || shadows != 0 || contrast != 0 {
+        if hasTone {
             // On the brightest channel, scaling all three by one ratio: lightness moves, hue does not.
             let peak = lin.max()
             if peak > 1e-7 {
                 let s = log2(peak / 0.18)
                 lin *= pow(2, tone(s) - s)
             }
+        }
+        if saturation != 0 || vibrance != 0 {
+            let y = simd_dot(Self.luma, lin)
+            let peak = lin.max()
+            var k = 1 + saturation
+            if vibrance != 0, peak > 1e-7 {
+                // How colourful it already is, 0 (grey) to 1 (a primary): vibrance fades out towards 1.
+                let chroma = min(1, max(0, (peak - lin.min()) / peak))
+                k *= 1 + vibrance * (1 - chroma) * (1 - chroma)
+            }
+            lin = SIMD3(repeating: y) + (lin - SIMD3(repeating: y)) * max(0, k)
         }
         return SIMD3(AppleLog.fromLinear(lin.x), AppleLog.fromLinear(lin.y), AppleLog.fromLinear(lin.z))
     }
@@ -173,6 +209,9 @@ public struct GradePipeline: Sendable {
         var v = s
         v += highlights * Self.highlightRange * Self.smoothstep(0.5, 4.0, s)
         v += shadows * Self.highlightRange * (1 - Self.smoothstep(-6.0, -0.5, s)) * Self.smoothstep(-10, -6, s)
+        // Whites works above display white (linear 1.0 is 2.47 stops over grey), Blacks in the toe.
+        v += whites * Self.smoothstep(1.5, 6.0, s)
+        v += blacks * (1 - Self.smoothstep(-10.0, -5.5, s))
         return v * (1 + 0.5 * contrast)
     }
 

@@ -677,11 +677,6 @@ private struct ClipPanel: View {
             }
             Readouts(items: readouts)
                 .padding(.horizontal, InspectorMetrics.side)
-            if clip.kind == .mcraw {
-                DevelopBlock(clip: clip, model: model, develop: model.develop)
-                    .padding(.horizontal, InspectorMetrics.side)
-                    .padding(.top, 18)
-            }
             // What a person does to the clip comes before what the header says about it.
             ReviewBlock(clip: clip, model: model, bulk: InspectorBulk(count: 1, clips: [clip]))
                 .padding(.horizontal, InspectorMetrics.side)

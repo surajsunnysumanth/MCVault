@@ -24,7 +24,7 @@ final class DevelopState: ObservableObject {
     private var saveWork: DispatchWorkItem?
     private var pushWork: DispatchWorkItem?
     private var lastPush = Date.distantPast
-    static let pausedInterval = 0.25
+    static let pausedInterval = 0.3
 
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-develop", isDirectory: true)
 
@@ -68,8 +68,34 @@ final class DevelopState: ObservableObject {
 
     // MARK: applying
 
+    /// The expanded player showing this clip, registered by the sheet while it is open.
+    private weak var sheetPlayer: LivePlayerController?
+    private var sheetClipId: Int64?
+
+    func attachSheet(_ player: LivePlayerController, clip: Clip) {
+        load(clip)
+        sheetPlayer = player
+        sheetClipId = clip.id
+    }
+
+    func detachSheet(_ player: LivePlayerController) {
+        guard sheetPlayer === player else { return }
+        flushSave()
+        sheetPlayer = nil
+        sheetClipId = nil
+    }
+
+    /// Every player currently showing the clip being developed.
+    private var players: [LivePlayerController] {
+        guard let model, let id = clipId else { return [] }
+        var out: [LivePlayerController] = []
+        if let sheetPlayer, sheetClipId == id { out.append(sheetPlayer) }
+        if model.previewClipId == id, let inline = model.livePreview { out.append(inline) }
+        return out
+    }
+
     private func pushThrottled() {
-        let playing = model?.livePreview?.isPlaying ?? false
+        let playing = players.contains { $0.isPlaying }
         if playing { push(); return }
         pushWork?.cancel()
         let wait = max(0, Self.pausedInterval - Date().timeIntervalSince(lastPush))
@@ -79,10 +105,12 @@ final class DevelopState: ObservableObject {
     }
 
     private func push() {
-        guard let model, let id = clipId, model.previewClipId == id, let live = model.livePreview else { return }
+        let targets = players
+        guard let model, !targets.isEmpty else { return }
         lastPush = Date()
         let fallback = model.activeLook
-        live.look = (grade.isDefault || showBefore) ? fallback : (makeLook(fallback: fallback) ?? fallback)
+        let look = (grade.isDefault || showBefore) ? fallback : (makeLook(fallback: fallback) ?? fallback)
+        for player in targets { player.look = look }
     }
 
     /// Builds the 33³ table and writes it under a fresh name: the renderers cache tables by path.
@@ -132,7 +160,8 @@ final class DevelopState: ObservableObject {
 
 // MARK: - The panel
 
-struct DevelopBlock: View {
+/// The Develop column of the expanded player: one clip's grade, beside the picture it changes.
+struct DevelopPanel: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     @ObservedObject var develop: DevelopState
@@ -141,58 +170,67 @@ struct DevelopBlock: View {
         let g = develop.grade
         let asShotK = develop.colour?.asShot.temperature ?? 6500
         let asShotTint = develop.colour?.asShot.tint ?? 0
-        let playing = model.previewClipId == clip.id
         VStack(alignment: .leading, spacing: 0) {
-            BlockHead(title: "Develop · test", note: g.isDefault ? "As shot" : "Edited",
-                      noteTone: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
+            HStack {
+                MonoLabel(text: "Develop", size: 10, tracking: 0.12, ink: Theme.Text.secondary)
+                Spacer()
+                MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
+                          ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
+            }
+            .padding(.bottom, 6)
 
-            group("White balance")
-            row("Temp", value: g.temperature ?? asShotK, range: 2500 ... 10000, step: 50,
-                text: { String(format: "%.0f K", $0) }, isDefault: g.temperature == nil,
-                reset: { develop.update { $0.temperature = nil } }) { v in develop.update { $0.temperature = v } }
-            row("Tint", value: g.tint ?? asShotTint, range: -100 ... 100, step: 1,
-                text: { String(format: "%+.0f", $0) }, isDefault: g.tint == nil,
-                reset: { develop.update { $0.tint = nil } }) { v in develop.update { $0.tint = v } }
-            if develop.colour != nil {
-                Text(String(format: "As shot %.0f K, tint %+.0f", asShotK, asShotTint))
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .padding(.bottom, 6)
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    section("White balance")
+                    row("Temperature", value: g.temperature ?? asShotK, range: 2000 ... 12000, step: 50,
+                        text: { String(format: "%.0f K", $0) }, isDefault: g.temperature == nil,
+                        reset: { develop.update { $0.temperature = nil } }) { v in develop.update { $0.temperature = v } }
+                    row("Tint", value: g.tint ?? asShotTint, range: -150 ... 150, step: 1,
+                        text: { String(format: "%+.0f", $0) }, isDefault: g.tint == nil,
+                        reset: { develop.update { $0.tint = nil } }) { v in develop.update { $0.tint = v } }
+                    note(develop.colour == nil
+                         ? "No camera profile in this clip: temperature shifts from a nominal 6500 K."
+                         : String(format: "As shot %.0f K, tint %+.0f. A raw white balance: exact in a DNG export.",
+                                  asShotK, asShotTint))
+
+                    section("Light")
+                    slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
+                    slider("Contrast", \.contrast)
+                    slider("Highlights", \.highlights)
+                    slider("Shadows", \.shadows)
+                    slider("Whites", \.whites)
+                    slider("Blacks", \.blacks)
+
+                    section("Colour")
+                    slider("Vibrance", \.vibrance)
+                    slider("Saturation", \.saturation)
+
+                    section("Clipped highlights")
+                    Toggle(isOn: Binding(get: { g.neutraliseClipped > 0 },
+                                         set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } })) {
+                        Text("Neutralise when pulled down")
+                            .font(Theme.Typography.system(Theme.Typography.caption))
+                            .foregroundStyle(develop.colour == nil ? Theme.Text.tertiary : Theme.Text.secondary)
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(develop.colour == nil)
+                    .help("Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
+
+                    if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
+                        section("Look · \(name)")
+                        row("Strength", value: g.lookStrength * 100, range: 0 ... 100, step: 1,
+                            text: { String(format: "%.0f%%", $0) }, isDefault: g.lookStrength == 1,
+                            reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
+                    }
+
+                    section("DNG still")
+                    note("A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
+                         + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
+                }
+                .padding(.bottom, 8)
             }
 
-            group("Tone")
-            row("Exposure", value: g.exposure, range: Grade.exposureRange, step: 0.05,
-                text: { String(format: "%+.2f EV", $0) }, isDefault: g.exposure == 0,
-                reset: { develop.update { $0.exposure = 0 } }) { v in develop.update { $0.exposure = v } }
-            row("Contrast", value: g.contrast, range: Grade.toneRange, step: 1,
-                text: { String(format: "%+.0f", $0) }, isDefault: g.contrast == 0,
-                reset: { develop.update { $0.contrast = 0 } }) { v in develop.update { $0.contrast = v } }
-            row("Highlights", value: g.highlights, range: Grade.toneRange, step: 1,
-                text: { String(format: "%+.0f", $0) }, isDefault: g.highlights == 0,
-                reset: { develop.update { $0.highlights = 0 } }) { v in develop.update { $0.highlights = v } }
-            row("Shadows", value: g.shadows, range: Grade.toneRange, step: 1,
-                text: { String(format: "%+.0f", $0) }, isDefault: g.shadows == 0,
-                reset: { develop.update { $0.shadows = 0 } }) { v in develop.update { $0.shadows = v } }
-
-            Toggle(isOn: Binding(get: { g.neutraliseClipped > 0 },
-                                 set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } })) {
-                Text("Neutralise clipped highlights")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(develop.colour == nil ? Theme.Text.tertiary : Theme.Text.secondary)
-            }
-            .toggleStyle(.checkbox)
-            .disabled(develop.colour == nil)
-            .help("Takes the purple cast out of clipped skies and lamps while Exposure or Highlights pull them down")
-            .padding(.top, 4)
-
-            if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
-                group("Look · \(name)")
-                row("Strength", value: g.lookStrength * 100, range: 0 ... 100, step: 1,
-                    text: { String(format: "%.0f%%", $0) }, isDefault: g.lookStrength == 1,
-                    reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
-            }
-
-            HStack(spacing: InspectorMetrics.rowGap) {
+            HStack(spacing: 8) {
                 ApertureButton(title: "Before", glyph: develop.showBefore ? "eye.slash" : "eye",
                                on: develop.showBefore, dim: g.isDefault,
                                help: "Show the clip without its grade (click again to return)") {
@@ -201,40 +239,49 @@ struct DevelopBlock: View {
                 ApertureButton(title: "Reset", glyph: "arrow.counterclockwise", dim: g.isDefault,
                                help: "Back to as shot") { develop.reset() }
             }
-            .padding(.top, 12)
-
-            if !playing {
-                Text("Press Play (or ⌘Y) to see the grade on the picture.")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .padding(.top, 8)
-            }
+            .padding(.top, 10)
         }
-        .onAppear { develop.load(clip) }
-        .onChange(of: clip.id) { _ in develop.load(clip) }
     }
 
-    private func group(_ title: String) -> some View {
+    private func section(_ title: String) -> some View {
         MonoLabel(text: title, size: 9, tracking: 0.12, ink: Theme.Text.tertiary)
-            .padding(.top, 8)
+            .padding(.top, 14)
             .padding(.bottom, 4)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.Typography.system(10.5))
+            .foregroundStyle(Theme.Text.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 2)
+    }
+
+    private func slider(_ label: String, _ key: WritableKeyPath<Grade, Double>,
+                        range: ClosedRange<Double> = Grade.toneRange, step: Double = 1,
+                        format: String = "%+.0f") -> some View {
+        let v = develop.grade[keyPath: key]
+        return row(label, value: v, range: range, step: step,
+                   text: { $0 == 0 ? "0" : String(format: format, $0) }, isDefault: v == 0,
+                   reset: { develop.update { $0[keyPath: key] = 0 } }) { new in develop.update { $0[keyPath: key] = new } }
     }
 
     private func row(_ label: String, value: Double, range: ClosedRange<Double>, step: Double,
                      text: @escaping (Double) -> String, isDefault: Bool, reset: @escaping () -> Void,
                      set: @escaping (Double) -> Void) -> some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 1) {
             HStack {
                 Text(label)
                     .font(Theme.Typography.system(Theme.Typography.caption))
                     .foregroundStyle(Theme.Text.secondary)
+                    .onTapGesture(count: 2, perform: reset)
                 Spacer()
                 Text(text(value))
                     .font(Theme.Typography.mono(11))
                     .foregroundStyle(isDefault ? Theme.Text.tertiary : Theme.Text.primary)
                     .onTapGesture(count: 2, perform: reset)
-                    .help("Double-click to reset")
             }
+            .help("Double-click to reset")
             Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) },
                                   set: { set(($0 / step).rounded() * step) }),
                    in: range)
@@ -243,4 +290,3 @@ struct DevelopBlock: View {
         .padding(.vertical, 2)
     }
 }
-

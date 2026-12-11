@@ -98,7 +98,42 @@ struct ExpandedPlayerSheet: View {
         return "\(clip.kind.rawValue.uppercased()) · \(size) · \(fps) · \(clip.numFrames.formatted()) FR"
     }
 
+    /// MotionCam raw clips get the Develop column beside the picture.
+    private var develops: Bool { clip.kind == .mcraw }
+
     var body: some View {
+        HStack(spacing: 0) {
+            player
+            if develops {
+                Rectangle().fill(Theme.Surface.hairline).frame(width: 1)
+                DevelopPanel(clip: clip, model: model, develop: model.develop)
+                    .frame(width: 280)
+                    .padding(.horizontal, 18)
+                    .padding(.top, 22)
+                    .padding(.bottom, 18)
+            }
+        }
+        .frame(width: develops ? 980 + 317 : 980, height: 800)
+        .background(Theme.Surface.sheet)
+        .onAppear {
+            live.isMuted = muted
+            if develops { model.develop.attachSheet(live, clip: clip) }
+            start()
+        }
+        .onChange(of: muted) { _, new in live.isMuted = new }
+        .onChange(of: halfSize) { _, _ in start() }
+        // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
+        // player too (live on Metal, or a re-decode of the frame on screen), through the clip's grade.
+        .onChange(of: model.activeLook) { _, new in
+            live.look = develops ? model.develop.look(for: clip, fallback: new) : new
+        }
+        .onDisappear {
+            model.develop.detachSheet(live)
+            live.stop()
+        }
+    }
+
+    private var player: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 SheetGlyph(symbol: "rectangle.expand.vertical")
@@ -181,7 +216,9 @@ struct ExpandedPlayerSheet: View {
                             model.exportDNG(clip, frame: live.currentFrame)
                         }
                         .buttonStyle(SheetButtonStyle(kind: .plain))
-                        .help("Capture the frame on screen as a full-frame DNG next to the clip")
+                        .help(model.develop.grade.isDefault || model.develop.clipId != clip.id
+                              ? "Capture the frame on screen as a full-frame DNG next to the clip"
+                              : "Capture the frame on screen as a full-frame DNG next to the clip, carrying this grade")
                     }
                     Button(halfSize ? "Full size" : "Half size") {
                         halfSize.toggle()
@@ -193,18 +230,7 @@ struct ExpandedPlayerSheet: View {
             .padding(.top, 12)
             .padding(.bottom, 18)
         }
-        .frame(width: 980, height: 800)
-        .background(Theme.Surface.sheet)
-        .onAppear {
-            live.isMuted = muted
-            start()
-        }
-        .onChange(of: muted) { _, new in live.isMuted = new }
-        .onChange(of: halfSize) { _, _ in start() }
-        // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
-        // player too (live on Metal, or a re-decode of the frame on screen).
-        .onChange(of: model.activeLook) { _, new in live.look = new }
-        .onDisappear { live.stop() }
+        .frame(width: 980)
     }
 
     /// The status row's look, as a borderless mono button that opens the same picker as the toolbar.
@@ -230,7 +256,8 @@ struct ExpandedPlayerSheet: View {
     private func start() {
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: request.rotation,
-                  look: model.activeLook, maxWidth: halfSize ? max(320, clip.width / 2) : 0)
+                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook) : model.activeLook,
+                  maxWidth: halfSize ? max(320, clip.width / 2) : 0)
     }
 
     private func playerButton(_ glyph: String, help: String, action: @escaping () -> Void) -> some View {

@@ -245,7 +245,7 @@ enum AppSnapshot {
         case .cache: CGSize(width: 520, height: 560)
         case .send: CGSize(width: 648, height: 720)
         case .mounted: CGSize(width: 620, height: 560)
-        case .expanded: CGSize(width: 980, height: 800)
+        case .expanded: CGSize(width: (model.selectedClip ?? model.clips.first)?.kind == .mcraw ? 1297 : 980, height: 800)
         case .looks: CGSize(width: 648, height: 600)
         case .picker: CGSize(width: 332, height: model.userLooks.isEmpty ? 330 : 470)
         default: size
