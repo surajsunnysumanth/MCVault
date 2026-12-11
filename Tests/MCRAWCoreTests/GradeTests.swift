@@ -1,0 +1,374 @@
+import XCTest
+import simd
+@testable import MCRAWCore
+
+/// The reference clip's (260101_142703) colour metadata, as the container stores it.
+enum ColourFixture {
+    static let metadata: [String: Any] = [
+        "colorIlluminant1": "d65",
+        "colorIlluminant2": "standarda",
+        "colorMatrix1": [1.2265625, -0.484375, -0.21875, -0.328125, 1.3125, 0, -0.0390625, 0.21875, 0.5234375],
+        "colorMatrix2": [2.046875, -1.21875, -0.5, -0.4609375, 1.4921875, 0.0390625, -0.0078125, 0.09375, 0.9375],
+        "calibrationMatrix1": [0.9765625, 0, 0, 0, 1, 0, 0, 0, 0.984375],
+        "calibrationMatrix2": [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        "forwardMatrix1": [0.4296875, 0.3125, 0.21875, 0.109375, 0.8359375, 0.0546875, -0.015625, -0.234375, 1.0703125],
+        "forwardMatrix2": [0.4296875, 0.3125, 0.21875, 0.109375, 0.8359375, 0.0546875, -0.015625, -0.234375, 1.0703125],
+    ]
+    static let neutral = [0.5693359375, 1.0, 0.650390625]
+    static var colour: CameraColour { CameraColour(metadata: metadata, asShotNeutral: neutral)! }
+}
+
+final class CameraColourTests: XCTestCase {
+    func assertClose(_ a: SIMD3<Double>, _ b: SIMD3<Double>, _ tol: Double, file: StaticString = #filePath, line: UInt = #line) {
+        for i in 0 ..< 3 { XCTAssertEqual(a[i], b[i], accuracy: tol, file: file, line: line) }
+    }
+
+    func testAsShotWhiteRendersNeutral() {
+        let c = ColourFixture.colour
+        // The decoder's matrix takes the camera's white to equal BT.2020 R = G = B (Y = 1).
+        assertClose(c.asShot.cameraToBT2020 * c.asShotNeutral, SIMD3(1, 1, 1), 1e-9)
+        // Pinned from the port; the demo clips solve to plausible indoor whites (3400–4700 K).
+        XCTAssertEqual(c.asShot.temperature, 4082, accuracy: 1)
+        XCTAssertEqual(c.asShot.tint, -15.8, accuracy: 0.1)
+    }
+
+    func testTemperatureTintRoundTrip() {
+        for t in stride(from: 2000.0, through: 12000, by: 500) {
+            for tint in stride(from: -60.0, through: 60, by: 30) {
+                let back = CameraColour.temperatureTint(CameraColour.xy(temperature: t, tint: tint))!
+                XCTAssertEqual(back.temperature, t, accuracy: t * 1e-4)
+                XCTAssertEqual(back.tint, tint, accuracy: 0.05)
+            }
+        }
+    }
+
+    func testAsShotWhiteBalanceIsIdentity() {
+        let c = ColourFixture.colour
+        let m = c.whiteBalance(temperature: c.asShot.temperature, tint: c.asShot.tint)!
+        for i in 0 ..< 3 { for j in 0 ..< 3 { XCTAssertEqual(m[j][i], i == j ? 1 : 0, accuracy: 1e-6) } }
+    }
+
+    func testWhiteBalanceNeutralisesThatLight() {
+        // A grey card lit at 3000 K, as the decoder rendered it with the as-shot white, comes out grey once
+        // the white is set to 3000 K: the raw re-develop property the Bradford shift only approximated.
+        let c = ColourFixture.colour
+        for (t, tint) in [(3000.0, 0.0), (5500, 10), (7500, -20)] {
+            let grey = c.neutral(temperature: t, tint: tint)!
+            let decoded = c.asShot.cameraToBT2020 * grey
+            let fixed = c.whiteBalance(temperature: t, tint: tint)! * decoded
+            assertClose(fixed / fixed.y, SIMD3(1, 1, 1), 1e-6)
+        }
+    }
+
+    func testLowerKelvinIsBluer() {
+        // Lightroom's sense: declaring warmer light than as shot cools the picture.
+        let c = ColourFixture.colour
+        let grey = SIMD3<Double>(0.18, 0.18, 0.18)
+        let cooler = c.whiteBalance(temperature: c.asShot.temperature - 800, tint: c.asShot.tint)! * grey
+        let warmer = c.whiteBalance(temperature: c.asShot.temperature + 800, tint: c.asShot.tint)! * grey
+        XCTAssertGreaterThan(cooler.z / cooler.x, 1.05)
+        XCTAssertLessThan(warmer.z / warmer.x, 0.95)
+    }
+
+    func testColorMatrixOnlyProfileSolves() {
+        var m = ColourFixture.metadata
+        m["forwardMatrix1"] = nil; m["forwardMatrix2"] = nil
+        let c = CameraColour(metadata: m, asShotNeutral: ColourFixture.neutral)!
+        XCTAssertTrue(c.isColorMatrixOnly)
+        // Neutral, but at the camera's own white luminance: this path adapts without normalising Y.
+        let white = c.asShot.cameraToBT2020 * c.asShotNeutral
+        assertClose(white / white.y, SIMD3(1, 1, 1), 1e-6)   // the white solve stops at 1e-7 in xy
+    }
+
+    func testRefusesWhatTheDecoderRefuses() {
+        var oneForward = ColourFixture.metadata
+        oneForward["forwardMatrix2"] = nil
+        XCTAssertNil(CameraColour(metadata: oneForward, asShotNeutral: ColourFixture.neutral))
+        var sameLight = ColourFixture.metadata
+        sameLight["colorIlluminant2"] = "d65"
+        XCTAssertNil(CameraColour(metadata: sameLight, asShotNeutral: ColourFixture.neutral))
+        XCTAssertNil(CameraColour(metadata: ColourFixture.metadata, asShotNeutral: [0.5, 0, 0.6]))
+        XCTAssertNil(CameraColour(metadata: ColourFixture.metadata, asShotNeutral: [0.5, 1]))
+        XCTAssertNil(CameraColour(metadata: [:], asShotNeutral: ColourFixture.neutral))
+    }
+
+    func testReadsNestedAndNumericForms() {
+        var m = ColourFixture.metadata
+        m["colorIlluminant1"] = 21
+        m["colorIlluminant2"] = 17
+        m["forwardMatrix1"] = [[0.4296875, 0.3125, 0.21875], [0.109375, 0.8359375, 0.0546875], [-0.015625, -0.234375, 1.0703125]]
+        let c = CameraColour(metadata: m, asShotNeutral: ColourFixture.neutral)!
+        XCTAssertEqual(c, ColourFixture.colour)
+    }
+}
+
+final class GradeTests: XCTestCase {
+    static func log(_ linear: Double) -> Double { AppleLog.fromLinear(linear) }
+
+    // MARK: identity
+
+    func testDefaultGradeIsTheStandardCube() throws {
+        let standard = try CubeFile.parse(ColourLUT.cube())
+        for colour in [nil, ColourFixture.colour] {
+            let graded = GradeCube.build(grade: Grade(), colour: colour, look: nil, size: ColourLUT.size)
+            XCTAssertEqual(graded.size, standard.size)
+            var worst: Float = 0
+            for i in 0 ..< graded.values.count where i % 4 != 3 {
+                worst = max(worst, abs(graded.values[i] - standard.values[i]))
+            }
+            // The plan asks for ≤ 1/255; the only difference is the standard file's six decimals.
+            XCTAssertLessThan(worst, 1e-5)
+        }
+    }
+
+    func testDefaultPipelineIsIdentity() {
+        XCTAssertTrue(GradePipeline(grade: Grade(), colour: ColourFixture.colour).isIdentity)
+        XCTAssertTrue(GradePipeline(grade: Grade(), colour: nil).isIdentity)
+        var asShot = Grade()
+        let c = ColourFixture.colour
+        asShot.temperature = c.asShot.temperature; asShot.tint = c.asShot.tint
+        XCTAssertTrue(GradePipeline(grade: asShot, colour: c).isIdentity)
+    }
+
+    func testLogRoundTrip() {
+        for v in stride(from: 0.0, through: 1.0, by: 0.01) {
+            XCTAssertEqual(AppleLog.fromLinear(AppleLog.toLinear(v)), v, accuracy: 1e-9)
+        }
+    }
+
+    // MARK: each slider
+
+    func lightness(_ grade: Grade, _ linear: Double, colour: CameraColour? = nil) -> Double {
+        let v = Self.log(linear)
+        let out = GradePipeline(grade: grade, colour: colour).evaluate(SIMD3(v, v, v))
+        return AppleLog.toLinear(out.y)
+    }
+
+    func testExposureIsStops() {
+        var g = Grade()
+        for ev in [-2.0, -1, 1, 2] {
+            g.exposure = ev
+            XCTAssertEqual(lightness(g, 0.18), 0.18 * pow(2, ev), accuracy: 1e-6)
+        }
+    }
+
+    func testExposureIsMonotonic() {
+        var last = -Double.infinity
+        for ev in stride(from: -4.0, through: 4, by: 0.25) {
+            var g = Grade(); g.exposure = ev
+            let y = lightness(g, 0.05)
+            XCTAssertGreaterThan(y, last)
+            last = y
+        }
+    }
+
+    func testContrastPivotsOnGrey() {
+        var g = Grade(); g.contrast = 60
+        XCTAssertEqual(lightness(g, 0.18), 0.18, accuracy: 1e-9)
+        XCTAssertGreaterThan(lightness(g, 0.72), 0.72)
+        XCTAssertLessThan(lightness(g, 0.045), 0.045)
+        g.contrast = -60
+        XCTAssertLessThan(lightness(g, 0.72), 0.72)
+        XCTAssertGreaterThan(lightness(g, 0.045), 0.045)
+    }
+
+    func testHighlightsAndShadowsMoveTheirEnds() {
+        var g = Grade(); g.highlights = -80
+        XCTAssertLessThan(lightness(g, 2.0), 2.0)
+        XCTAssertEqual(lightness(g, 0.05), 0.05, accuracy: 1e-9)
+        g = Grade(); g.shadows = 80
+        XCTAssertGreaterThan(lightness(g, 0.01), 0.01)
+        XCTAssertEqual(lightness(g, 1.0), 1.0, accuracy: 1e-9)
+    }
+
+    func testToneCurveNeverFolds() {
+        for c in [-100.0, 0, 100] {
+            for h in [-100.0, 0, 100] {
+                for s in [-100.0, 0, 100] {
+                    var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s
+                    let p = GradePipeline(grade: g, colour: nil)
+                    var last = -Double.infinity
+                    for x in stride(from: -12.0, through: 7, by: 0.05) {
+                        let y = p.tone(x)
+                        XCTAssertGreaterThanOrEqual(y, last - 1e-12, "c \(c) h \(h) s \(s) at \(x)")
+                        last = y
+                    }
+                }
+            }
+        }
+    }
+
+    func testCubeIsMonotonicInEachSlider() {
+        // Through the whole table (output transform included), a grey ramp stays ordered at every extreme.
+        for (keyPath, values) in [(\Grade.exposure, [-4.0, 4]), (\Grade.contrast, [-100.0, 100]),
+                                  (\Grade.highlights, [-100.0, 100]), (\Grade.shadows, [-100.0, 100])] {
+            for v in values {
+                var g = Grade(); g[keyPath: keyPath] = v
+                let cube = GradeCube.build(grade: g, colour: ColourFixture.colour, look: nil, size: 17)
+                var last = -1.0
+                for i in 0 ..< 17 {
+                    let y = cube.sample(Double(i) / 16, Double(i) / 16, Double(i) / 16)[1]
+                    XCTAssertGreaterThanOrEqual(y, last - 1e-6, "\(keyPath) = \(v), node \(i)")
+                    last = y
+                }
+            }
+        }
+    }
+
+    func testTemperatureWithoutAProfileUsesAGenericShift() {
+        var g = Grade(); g.temperature = 5000
+        let v = Self.log(0.18)
+        let out = GradePipeline(grade: g, colour: nil).evaluate(SIMD3(v, v, v))
+        XCTAssertGreaterThan(out.z, out.x)   // warmer light declared → bluer picture
+        g.temperature = 6500
+        XCTAssertTrue(GradePipeline(grade: g, colour: nil).isIdentity)
+    }
+
+    // MARK: clipped highlights
+
+    /// The decoder's purple plateau where the raw clipped on all three channels (S2b, clip 165027).
+    static let plateau = SIMD3<Double>(3.17, 1.66, 4.54)
+
+    func saturation(_ log: SIMD3<Double>) -> Double {
+        let lin = SIMD3(AppleLog.toLinear(log.x), AppleLog.toLinear(log.y), AppleLog.toLinear(log.z))
+        return (lin.max() - lin.min()) / lin.max()
+    }
+
+    func testNeutralisingTakesTheColourOutOfClippedAreasWhenPulled() {
+        let c = ColourFixture.colour
+        // The plateau sits past the camera's clip point through this profile too.
+        XCTAssertGreaterThan((c.bt2020ToCamera * Self.plateau).max(), 1)
+        let input = SIMD3(Self.log(Self.plateau.x), Self.log(Self.plateau.y), Self.log(Self.plateau.z))
+        var g = Grade(); g.exposure = -1.5
+        let pulled = GradePipeline(grade: g, colour: c).evaluate(input)
+        g.neutraliseClipped = 0
+        let raw = GradePipeline(grade: g, colour: c).evaluate(input)
+        XCTAssertLessThan(saturation(pulled), 0.05)
+        XCTAssertGreaterThan(saturation(raw), 0.5)
+    }
+
+    func testNeutralisingLeavesUnclippedColourAlone() {
+        let c = ColourFixture.colour
+        let skin = SIMD3<Double>(0.30, 0.18, 0.12)
+        let input = SIMD3(Self.log(skin.x), Self.log(skin.y), Self.log(skin.z))
+        var g = Grade(); g.exposure = -1.5
+        let a = GradePipeline(grade: g, colour: c).evaluate(input)
+        g.neutraliseClipped = 0
+        let b = GradePipeline(grade: g, colour: c).evaluate(input)
+        for i in 0 ..< 3 { XCTAssertEqual(a[i], b[i], accuracy: 1e-12) }
+    }
+
+    func testNeutralisingRampsInWithThePull() {
+        let c = ColourFixture.colour
+        let input = SIMD3(Self.log(Self.plateau.x), Self.log(Self.plateau.y), Self.log(Self.plateau.z))
+        var last = Double.infinity
+        for ev in [0.0, -0.1, -0.25, -0.4, -0.5, -1] {
+            var g = Grade(); g.exposure = ev
+            let s = saturation(GradePipeline(grade: g, colour: c).evaluate(input))
+            XCTAssertLessThanOrEqual(s, last + 1e-12)
+            last = s
+        }
+        var brighter = Grade(); brighter.exposure = 1
+        XCTAssertEqual(GradePipeline(grade: brighter, colour: c).neutralStrength, 0)
+    }
+
+    // MARK: looks
+
+    /// A stand-in derived look: a mild warm, crushed curve, already in 0…1.
+    static let look = CubeFile.make(size: 33) { r, g, b in [min(1, r * 0.9 + 0.05), g * 0.85, b * 0.7 + 0.02] }
+
+    func testFullStrengthLookIsTheDerivedCube() {
+        var g = Grade(); g.lookID = "x"; g.lookStrength = 1
+        let built = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
+        for i in 0 ..< built.values.count where i % 4 != 3 {
+            XCTAssertEqual(built.values[i], Self.look.values[i], accuracy: 1e-6)
+        }
+    }
+
+    func testLookStrengthMixesWithStandard() throws {
+        let standard = GradeCube.build(grade: Grade(), colour: nil, look: nil, size: 33)
+        var g = Grade(); g.lookID = "x"; g.lookStrength = 0
+        let none = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
+        XCTAssertEqual(none.values, standard.values)
+        g.lookStrength = 0.5
+        let half = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
+        for i in stride(from: 0, to: half.values.count, by: 97) where i % 4 != 3 {
+            XCTAssertEqual(half.values[i], (standard.values[i] + Self.look.values[i]) / 2, accuracy: 1e-6)
+        }
+    }
+
+    func testGradeRunsBeforeTheLook() {
+        // The look sees graded Apple Log: one stop down, then the look, equals the look sampled at -1 EV.
+        var g = Grade(); g.lookID = "x"; g.exposure = -1
+        let built = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
+        let v = 0.6
+        let down = Self.log(AppleLog.toLinear(v) / 2)
+        let want = Self.look.sample(down, down, down)
+        let got = built.sample(v, v, v)
+        for i in 0 ..< 3 { XCTAssertEqual(got[i], want[i], accuracy: 2e-3) }
+    }
+
+    // MARK: storage
+
+    func testPayloadRoundTripAndDefaults() throws {
+        var g = Grade(); g.exposure = 0.7; g.temperature = 5200; g.lookID = "abc"; g.lookStrength = 0.6
+        XCTAssertEqual(try Grade.decode(payload: try g.payload()), g)
+        XCTAssertEqual(try g.payload(), try g.payload())
+        // Keys missing from an older or newer payload take their defaults.
+        let sparse = try Grade.decode(payload: #"{"exposure":-1}"#)
+        XCTAssertEqual(sparse.exposure, -1)
+        XCTAssertEqual(sparse.neutraliseClipped, 1)
+        XCTAssertEqual(sparse.lookStrength, 1)
+        XCTAssertNil(sparse.temperature)
+    }
+
+    func testClamping() {
+        var g = Grade(); g.exposure = 9; g.contrast = -400; g.temperature = 900; g.lookStrength = 2; g.shadows = .nan
+        let c = g.clamped()
+        XCTAssertEqual(c.exposure, 4); XCTAssertEqual(c.contrast, -100); XCTAssertEqual(c.temperature, 2000)
+        XCTAssertEqual(c.lookStrength, 1); XCTAssertEqual(c.shadows, 0)
+    }
+
+    func testCatalogStoresGradesByRecording() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("grades-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+
+        XCTAssertNil(try cat.grade(fingerprint: "a"))
+        var g = Grade(); g.exposure = -0.5; g.highlights = -40
+        try cat.setGrade(g, fingerprint: "a")
+        var h = Grade(); h.temperature = 3200
+        try cat.setGrade(h, fingerprint: "b")
+        XCTAssertEqual(try cat.grade(fingerprint: "a"), g)
+        XCTAssertEqual(try cat.grades(fingerprints: ["a", "b", "c", ""]), ["a": g, "b": h])
+
+        // Stored clamped; a reset (default or nil) removes the row.
+        var wild = Grade(); wild.exposure = 12
+        try cat.setGrade(wild, fingerprint: "a")
+        XCTAssertEqual(try cat.grade(fingerprint: "a")?.exposure, 4)
+        try cat.setGrade(Grade(), fingerprint: "a")
+        XCTAssertNil(try cat.grade(fingerprint: "a"))
+        try cat.setGrade(nil, fingerprint: "b")
+        XCTAssertNil(try cat.grade(fingerprint: "b"))
+
+        XCTAssertThrowsError(try cat.setGrade(g, fingerprint: "")) { error in
+            XCTAssertEqual(error as? Catalog.GradeError, .noFingerprint)
+        }
+
+        // Survives reopening.
+        try cat.setGrade(g, fingerprint: "z")
+        let again = try Catalog(url: dir.appendingPathComponent("t.db"))
+        XCTAssertEqual(try again.grade(fingerprint: "z"), g)
+    }
+
+    func testBuildTimes() {
+        // Not asserted (debug builds vary); printed for the record against S1's release numbers.
+        for size in [GradeCube.draftSize, GradeCube.finalSize] {
+            var g = Grade(); g.exposure = -0.5; g.contrast = 20
+            let t0 = Date()
+            _ = GradeCube.build(grade: g, colour: ColourFixture.colour, look: nil, size: size)
+            print(String(format: "grade cube %d³: %.1f ms", size, Date().timeIntervalSince(t0) * 1000))
+        }
+    }
+}

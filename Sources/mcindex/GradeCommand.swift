@@ -1,0 +1,225 @@
+import Foundation
+import MCRAWCore
+
+/// `mcindex grade`: one frame of a clip, graded, through the real playback chain.
+///
+/// The grade compiles to one cube (`GradeCube`) and plays as the chain's look on the Metal path, the same
+/// renderer and table the Develop viewer will use, so a still from here is what the app will show.
+///
+///   grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T] [--contrast C]
+///         [--highlights H] [--shadows S] [--neutralise 0..1] [--look file.cube [--look-output g24|709a|asis]]
+///         [--strength 0..1] [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
+enum GradeCommand {
+    static let usage = """
+        grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T]
+              [--contrast C] [--highlights H] [--shadows S] [--neutralise 0..1]
+              [--look file.cube [--look-output g24|709a|asis]] [--strength 0..1]
+              [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
+
+          Renders frame N (default: the middle) graded, through the app's Metal playback chain.
+          --compare   also writes <out>-compare.png: the standard look and the grade side by side
+          --native    full sensor resolution instead of the preview pane's width
+          --stored    start from the grade saved for this recording in the catalogue
+          --save      store the resulting grade for this recording (catalogue clips only)
+          --reset     remove the stored grade and exit
+        """
+
+    static func run(_ args: [String], catalog: Catalog) throws {
+        func arg(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        func number(_ name: String) throws -> Double? {
+            guard let raw = arg(name) else { return nil }
+            guard let v = Double(raw), v.isFinite else { throw Failure("\(name) needs a number, got \(raw)") }
+            return v
+        }
+        guard let target = args.first, !target.hasPrefix("--") else { print(usage); exit(2) }
+
+        // The clip, and its geometry and rotation exactly as the app gets them.
+        var path = NSString(string: target).expandingTildeInPath
+        var known: Clip?
+        if let id = Int64(target) {
+            known = try catalog.find(where: "id = \(id)", limit: 1).first
+            guard let k = known else { throw Failure("no clip \(id) in the catalogue") }
+            path = k.path
+        } else {
+            known = try catalog.find(where: "path = '\(path.replacingOccurrences(of: "'", with: "''"))'", limit: 1).first
+        }
+        guard FileManager.default.fileExists(atPath: path) else { throw Failure("missing: \(path)") }
+        guard path.lowercased().hasSuffix(".mcraw") else {
+            throw Failure("grade reads MotionCam .mcraw clips; DirectLog joins in phase 2b")
+        }
+        let geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int)
+        if let k = known {
+            geo = (k.width, k.height, k.fps ?? 24, k.numFrames, try catalog.appliedRotation(for: k.id))
+        } else {
+            let p = try LiveFrameSource.probe(path: path)
+            geo = (p.width, p.height, p.fps, p.frames, 0)
+        }
+
+        if args.contains("--reset") {
+            guard let k = known else { throw Failure("--reset needs a catalogued clip") }
+            try catalog.setGrade(nil, fingerprint: k.fingerprint)
+            print("grade removed for \(URL(fileURLWithPath: path).lastPathComponent)")
+            return
+        }
+
+        let colour = CameraColour.load(url: URL(fileURLWithPath: path))
+
+        // The grade: the stored one if asked, then each flag on top.
+        var grade = Grade()
+        if args.contains("--stored") {
+            guard let k = known else { throw Failure("--stored needs a catalogued clip") }
+            grade = try catalog.grade(fingerprint: k.fingerprint) ?? Grade()
+        }
+        if let v = try number("--exposure") { grade.exposure = v }
+        if let v = try number("--temperature") { grade.temperature = v }
+        if let v = try number("--tint") { grade.tint = v }
+        if let v = try number("--contrast") { grade.contrast = v }
+        if let v = try number("--highlights") { grade.highlights = v }
+        if let v = try number("--shadows") { grade.shadows = v }
+        if let v = try number("--neutralise") { grade.neutraliseClipped = v }
+        if let v = try number("--strength") { grade.lookStrength = v }
+        let asked = grade
+        grade = grade.clamped()
+        if asked != grade { print("note:   values outside their ranges were clamped") }
+
+        // A look from a file goes through a scratch library (never ~/.mcvault/looks), as lookcheck does.
+        var lookCube: CubeFile?
+        var cleanup: () -> Void = {}
+        defer { cleanup() }
+        if let file = arg("--look") {
+            let scratch = try LookCheck.scratchLook(NSString(string: file).expandingTildeInPath,
+                                                    output: lookOutputEncoding(arg("--look-output")))
+            cleanup = scratch.cleanup
+            guard let url = scratch.resolved.cubeURL() else { throw Failure("look has no cube") }
+            lookCube = try CubeFile.load(url)
+            grade.lookID = scratch.look.id
+        } else if grade.lookID != nil {
+            print("note:   the stored grade names a look; pass --look <file.cube> to apply it (standard look used)")
+        }
+
+        let size = Int(arg("--size") ?? "") ?? GradeCube.finalSize
+        guard CubeFile.sizeRange.contains(size) else { throw Failure("--size must be 2…129") }
+        let t0 = Date()
+        let cube = GradeCube.build(grade: grade, colour: colour, look: lookCube, size: size)
+        let buildMs = Date().timeIntervalSince(t0) * 1000
+
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-grade-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        let previous = cleanup
+        cleanup = { previous(); try? FileManager.default.removeItem(at: work); LookTableCache.evict() }
+        let cubeURL = work.appendingPathComponent("grade.cube")
+        try cube.text().write(to: cubeURL, atomically: true, encoding: .utf8)
+        let graded = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade")
+
+        let frame = Int(arg("--frame") ?? "") ?? geo.frames / 2
+        guard frame >= 0, geo.frames == 0 || frame < geo.frames else {
+            throw Failure("frame \(frame) is outside 0…\(geo.frames - 1)")
+        }
+        let maxWidth = args.contains("--native") ? 0 : LiveFrameSource.previewMaxWidth
+
+        let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        print("clip:   \(path)\(known.map { "  (catalogue id \($0.id))" } ?? "  (not catalogued)")")
+        print("        \(geo.w)x\(geo.h), frame \(frame) of \(geo.frames), rotation \(geo.rotation)")
+        if let colour {
+            print(String(format: "white:  as shot %.0f K, tint %+.1f%@", colour.asShot.temperature, colour.asShot.tint,
+                         grade.temperature == nil && grade.tint == nil ? "" :
+                            String(format: "  ->  %.0f K, tint %+.1f", grade.temperature ?? colour.asShot.temperature,
+                                   grade.tint ?? colour.asShot.tint)))
+        } else {
+            print("white:  no camera profile in this clip; temperature shifts from a nominal 6500 K, clipped highlights untouched")
+        }
+        print(String(format: "grade:  exposure %+.2f EV, contrast %+.0f, highlights %+.0f, shadows %+.0f, neutralise %.2f%@",
+                     grade.exposure, grade.contrast, grade.highlights, grade.shadows, grade.neutraliseClipped,
+                     lookCube == nil ? "" : String(format: ", look at %.0f%%", grade.lookStrength * 100)))
+        print(String(format: "cube:   %d³ built in %.1f ms", size, buildMs))
+
+        let after = try render(path: path, geo: geo, frame: frame, look: graded, maxWidth: maxWidth)
+        let out = URL(fileURLWithPath: NSString(string: arg("--out") ?? "grade-\(name)-f\(frame).png").expandingTildeInPath)
+        try LookCheck.writePNG(after.image, to: out)
+        let wh = LookCheck.whites(after.image)
+        print("render: \(after.image.width)x\(after.image.height), \(after.ran.rawValue)"
+              + String(format: "; %.3f%% of pixels with a channel at 255", wh.anyChannel * 100))
+        print("wrote:  \(out.path)")
+
+        if args.contains("--compare") {
+            let before = try render(path: path, geo: geo, frame: frame, look: .standard, maxWidth: maxWidth)
+            let pair = sideBySide(before.image, after.image)
+            let compare = out.deletingPathExtension().path + "-compare.png"
+            try LookCheck.writePNG(pair, to: URL(fileURLWithPath: compare))
+            print("wrote:  \(compare)  (left: standard look, right: grade)")
+            let d = LookCheck.pixelDiff(after.image, before.image)
+            print(String(format: "change: mean |diff| %.3f/255, max %.0f/255, mean R %+.2f G %+.2f B %+.2f",
+                         d.meanAbs, d.maxAbs, d.mean[0], d.mean[1], d.mean[2]))
+        }
+
+        if args.contains("--save") {
+            guard let k = known else { throw Failure("--save needs a catalogued clip") }
+            var stored = grade
+            if lookCube == nil, args.contains("--stored") == false { stored.lookID = nil }
+            try catalog.setGrade(stored, fingerprint: k.fingerprint)
+            print(stored.isDefault ? "saved:  default grade (nothing stored)" : "saved:  grade stored for this recording")
+        }
+    }
+
+    struct Failure: Error, CustomStringConvertible {
+        let description: String
+        init(_ d: String) { description = d }
+    }
+
+    static func lookOutputEncoding(_ s: String?) -> DisplayEncoding? {
+        switch s?.lowercased() {
+        case nil: return nil
+        case "g24", "2.4", "rec709g24": return .rec709Gamma24
+        case "709a", "rec709a": return .rec709A
+        case "asis", "as-is": return .asIs
+        default: return nil
+        }
+    }
+
+    /// One frame through `LiveFrameSource` on the Metal path, seeking straight to it.
+    static func render(path: String, geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int), frame: Int,
+                       look: ResolvedLook, maxWidth: Int) throws -> (image: LookCheck.Image, ran: LiveFrameSource.Renderer) {
+        let src = LiveFrameSource()
+        src.renderer = .metal
+        let lock = NSLock()
+        var captured: Data?
+        var done = false
+        let keep = { (bytes: () -> Data) in
+            lock.lock(); defer { lock.unlock() }
+            if captured == nil { captured = bytes() }
+            done = true
+        }
+        src.onFrame = { ptr, bytes in keep { Data(bytes: ptr, count: bytes) } }
+        src.onPixelBuffer = { pb in keep { BGRA.read(pb) } }
+        src.onEnd = { lock.lock(); done = true; lock.unlock() }
+        src.onError = { m in lock.lock(); done = true; lock.unlock(); FileHandle.standardError.write(Data("live: \(m)\n".utf8)) }
+        try src.start(path: path, width: geo.w, height: geo.h, fps: geo.fps, rotationDegrees: geo.rotation,
+                      maxWidth: maxWidth, frameCount: 0, look: look, startFrame: frame)
+        let deadline = Date().addingTimeInterval(60)
+        while Date() < deadline {
+            lock.lock(); let finished = done; lock.unlock()
+            if finished { break }
+            usleep(20_000)
+        }
+        src.stop()
+        lock.lock(); defer { lock.unlock() }
+        guard let data = captured, let g = src.geometry else { throw Failure("frame \(frame) not decoded; \(src.lastLog)") }
+        return (LookCheck.image(bgra: data, width: g.width, height: g.height), src.activeRenderer)
+    }
+
+    static func sideBySide(_ a: LookCheck.Image, _ b: LookCheck.Image) -> LookCheck.Image {
+        let gap = 8, h = max(a.height, b.height), w = a.width + gap + b.width
+        var px = [Double](repeating: 0, count: w * h * 3)
+        for (img, x0) in [(a, 0), (b, a.width + gap)] {
+            for y in 0 ..< img.height {
+                for x in 0 ..< img.width {
+                    for c in 0 ..< 3 { px[(y * w + x0 + x) * 3 + c] = img.px[(y * img.width + x) * 3 + c] }
+                }
+            }
+        }
+        return LookCheck.Image(width: w, height: h, px: px)
+    }
+}

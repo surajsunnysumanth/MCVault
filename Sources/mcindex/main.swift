@@ -21,6 +21,7 @@ guard let cmd = args.first else {
       frames <clipId> [--db path]
       thumbs <cacheDir> [--db path]   render a poster JPEG per clip
       lookcheck <clip|id> <frame> <still>  measure playback colour against a reference still
+      grade  <clip|id> [--frame N] [--exposure EV] [--temperature K] ... [--compare]  one graded frame (grade --help)
       move   <folder> <clipId>... [--journal f] [--volume-roots a:b]  move clips, keeping annotations
       copy   <folder> <clipId>... [--journal f] [--volume-roots a:b]  verified copy, indexed, annotations follow
       probe  <clipId>... | --candidates   ask the engine whether its decode of a clip is faithful
@@ -1270,6 +1271,9 @@ case "look":
         }
     }
     exit(0)
+
+case "grade":
+    try GradeCommand.run(Array(args.dropFirst()), catalog: catalog)
 
 case "lookcheck":
     // Headless proof that playback matches a reference still: same source, chain, cube and size as the

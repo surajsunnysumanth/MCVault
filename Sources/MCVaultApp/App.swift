@@ -391,6 +391,8 @@ final class LibraryModel: ObservableObject {
 
     /// `~/.mcvault/looks`. Replaceable only so the snapshot can draw a synthetic library.
     private(set) var lookLibrary = LookLibrary()
+    /// Develop (test build): the selected clip's grade.
+    let develop = DevelopState()
     @Published private(set) var userLooks: [UserLook] = []
     @Published var showLookLibrary = false
     /// The last Add Looks…, for the sheet's import review. Cleared when the sheet closes.
@@ -403,7 +405,11 @@ final class LibraryModel: ObservableObject {
         activeLook = resolved
         lookNotice = resolved.notice
         if let why = resolved.notice { Self.log("look fallback: \(why)") }
-        livePreview?.look = resolved
+        if let id = previewClipId, let clip = clips.first(where: { $0.id == id }) {
+            livePreview?.look = develop.look(for: clip, fallback: resolved)
+        } else {
+            livePreview?.look = resolved
+        }
     }
 
     /// The selected user look's entry, when one is selected.
@@ -634,6 +640,7 @@ final class LibraryModel: ObservableObject {
         if previewLook != .log { lastNonLogLook = previewLook }
         activeLook = ResolvedLook.resolve(previewLook, library: lookLibrary)
         lookNotice = activeLook.notice
+        develop.attach(self)
         let url = VaultPaths.catalogue
         do {
             catalog = try Catalog(url: url)
@@ -726,7 +733,7 @@ final class LibraryModel: ObservableObject {
         let live = LivePlayerController()
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation ?? 0,
-                  look: activeLook)
+                  look: develop.look(for: clip, fallback: activeLook))
         livePreview = live
         previewClipId = clip.id
         Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), look=\(activeLook.userID ?? previewLook.storageValue)")
