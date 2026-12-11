@@ -112,7 +112,7 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 ///      → neutralise clipped highlights   (camera-space clip weight from the as-shot matrix; blend to grey)
 ///      → white balance                   (raw re-develop: M(target) · M(as shot)⁻¹; Bradford without metadata)
 ///      → exposure                        (× 2^EV)
-///      → tone on max(R,G,B) in stops around 18% grey: highlights, shadows, whites, blacks, then contrast
+///      → tone on max(R,G,B), as screen lightness: contrast, highlights, shadows, whites, blacks
 ///      → saturation and vibrance around BT.2020 luminance (greys never move)
 ///      → Apple Log
 ///
@@ -154,13 +154,12 @@ public struct GradePipeline: Sendable {
         vibrance = g.vibrance / 100
         // Full strength once the grade pulls highlights half a stop; zero at rest, so a default grade (and a
         // brightening one) leaves the decoder's highlights exactly as they were.
-        let pull = max(0, -g.exposure) + max(0, -highlights) * Self.highlightRange
+        // Highlights −100 brings display white down by about a stop and a half, Whites −100 by a little.
+        let pull = max(0, -g.exposure) + max(0, -highlights) * 1.5 + max(0, -whites) * 0.5
         neutralStrength = colour == nil ? 0 : g.neutraliseClipped * min(1, pull / 0.5)
     }
 
     static let nominalTemperature = 6500.0
-    /// Stops the Highlights and Shadows segments move at ±100.
-    static let highlightRange = 1.5
 
     /// True when `evaluate` returns its input unchanged.
     public var isIdentity: Bool {
@@ -184,9 +183,9 @@ public struct GradePipeline: Sendable {
         if hasTone {
             // On the brightest channel, scaling all three by one ratio: lightness moves, hue does not.
             let peak = lin.max()
-            if peak > 1e-7 {
-                let s = log2(peak / 0.18)
-                lin *= pow(2, tone(s) - s)
+            if peak > 1e-9 {
+                let x = Self.screen(peak)
+                lin *= Self.linear(screen: tone(x)) / peak
             }
         }
         if saturation != 0 || vibrance != 0 {
@@ -205,15 +204,68 @@ public struct GradePipeline: Sendable {
 
     /// Stops in, stops out. Shaping first, contrast last: contrast scales the slope of the whole curve, so it
     /// can never fold a highlight or shadow segment back on itself (it did with contrast first).
-    func tone(_ s: Double) -> Double {
-        var v = s
-        v += highlights * Self.highlightRange * Self.smoothstep(0.5, 4.0, s)
-        v += shadows * Self.highlightRange * (1 - Self.smoothstep(-6.0, -0.5, s)) * Self.smoothstep(-10, -6, s)
-        // Whites works above display white (linear 1.0 is 2.47 stops over grey), Blacks in the toe.
-        v += whites * Self.smoothstep(1.5, 6.0, s)
-        v += blacks * (1 - Self.smoothstep(-10.0, -5.5, s))
-        return v * (1 + 0.5 * contrast)
+    /// The tone controls, on screen lightness `x` (0 black, 1 display white, above 1 the highlights the
+    /// standard look clips). Every control is zoned where a viewer sees it, as Lightroom's are:
+    ///
+    ///     Blacks       x < 0.25   (screen 0…64)     the black point
+    ///     Shadows      x < 0.6, peak near 0.2        the lower tones
+    ///     Contrast     an S around mid grey (0.335), ends held
+    ///     Highlights   x > 0.35;  pulling it down compresses everything above, clipped areas included,
+    ///                             back under display white
+    ///     Whites       x > 0.5    the white point
+    ///
+    /// Each step is monotonic on its own, so their composition is too: no setting folds the curve.
+    func tone(_ x0: Double) -> Double {
+        var x = x0
+        let p = Self.midGreyScreen
+        if contrast != 0, x < 1 {
+            x += contrast * 1.3 * (x - p) * x * (1 - x)
+        }
+        if highlights < 0 {
+            let knee = 0.45
+            if x > knee {
+                let t = x - knee
+                x = knee + t / (1 + -highlights * 1.6 * t)
+            }
+        } else if highlights > 0 {
+            x += highlights * 0.12 * Self.bump(x, 0.35, 0.72, 1.05)
+        }
+        if shadows != 0, x < 0.6 {
+            let shape = x * (1 - x / 0.6) * (1 - x / 0.6)
+            x += shadows * (shadows > 0 ? 1.6 : 0.9) * shape
+        }
+        if whites > 0 {
+            x += whites * 0.15 * Self.smoothstep(0.5, 1.0, x)
+        } else if whites < 0 {
+            x += whites * 0.15 * Self.smoothstep(0.55, 1.1, x)
+        }
+        if blacks > 0, x < 0.25 {
+            x += blacks * 0.05 * (1 - x / 0.25) * (1 - x / 0.25)
+        } else if blacks < 0, x < 0.3 {
+            x *= 1 + blacks * 0.7 * (1 - x / 0.3) * (1 - x / 0.3)
+        }
+        return max(0, x)
     }
+
+    /// Rises from `a` to 1 at `peak`, falls back to 0 at `b`.
+    static func bump(_ x: Double, _ a: Double, _ peak: Double, _ b: Double) -> Double {
+        smoothstep(a, peak, x) * (1 - smoothstep(peak, b, x))
+    }
+
+    /// Scene linear → screen lightness through the standard look, without its clip at 1.
+    static func screen(_ lin: Double) -> Double {
+        let v = max(0, lin)
+        let e = v > 0.018 ? 1.099 * pow(v, 0.45) - 0.099 : 4.5 * v
+        return pow(e, StandardLook.displayGamma / StandardLook.appleGamma)
+    }
+
+    /// The inverse of `screen`.
+    static func linear(screen x: Double) -> Double {
+        let e = pow(max(0, x), StandardLook.appleGamma / StandardLook.displayGamma)
+        return e >= 0.081 ? pow((e + 0.099) / 1.099, 1 / 0.45) : e / 4.5
+    }
+
+    static let midGreyScreen = screen(0.18)
 
     static let luma = SIMD3<Double>(0.2627, 0.6780, 0.0593)
 

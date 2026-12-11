@@ -188,7 +188,7 @@ final class GradeTests: XCTestCase {
                     var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s
                     let p = GradePipeline(grade: g, colour: nil)
                     var last = -Double.infinity
-                    for x in stride(from: -12.0, through: 7, by: 0.05) {
+                    for x in stride(from: 0.0, through: 4, by: 0.002) {
                         let y = p.tone(x)
                         XCTAssertGreaterThanOrEqual(y, last - 1e-12, "c \(c) h \(h) s \(s) at \(x)")
                         last = y
@@ -419,7 +419,7 @@ final class GradeColourTests: XCTestCase {
             var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s; g.whites = w; g.blacks = b
             let p = GradePipeline(grade: g, colour: nil)
             var last = -Double.infinity
-            for x in stride(from: -14.0, through: 8, by: 0.05) {
+            for x in stride(from: 0.0, through: 4, by: 0.002) {
                 let v = p.tone(x)
                 XCTAssertGreaterThanOrEqual(v, last - 1e-12, "c\(c) h\(h) s\(s) w\(w) b\(b) at \(x)")
                 last = v
@@ -524,5 +524,52 @@ final class DNGGradeTests: XCTestCase {
         try? Data("hello world".utf8).write(to: url)
         var g = Grade(); g.exposure = 1
         XCTAssertThrowsError(try DNGGrade.apply(g, to: url))
+    }
+}
+
+/// The tone controls act where a viewer sees them: each one is measured on screen values (0…255) through
+/// the standard look, at the zone it is named for and away from it.
+final class ToneZoneTests: XCTestCase {
+    func screen(_ stops: Double, _ edit: (inout Grade) -> Void) -> Double {
+        var g = Grade(); edit(&g)
+        let v = AppleLog.fromLinear(0.18 * pow(2, stops))
+        let o = GradePipeline(grade: g, colour: nil).evaluate(SIMD3(v, v, v))
+        return StandardLook.apply([o.x, o.y, o.z])[1] * 255
+    }
+
+    func testShadowsMoveTheLowerTonesNotTheEnds() {
+        let base = screen(-2) { _ in }                       // screen ≈ 30
+        XCTAssertGreaterThan(screen(-2) { $0.shadows = 100 }, base + 20)
+        XCTAssertLessThan(screen(-2) { $0.shadows = -100 }, base - 10)
+        XCTAssertEqual(screen(2.47) { $0.shadows = 100 }, 255, accuracy: 0.5)
+        XCTAssertEqual(screen(-12) { $0.shadows = 100 }, screen(-12) { _ in }, accuracy: 1)
+    }
+
+    func testHighlightsRecoverWhatTheLookClips() {
+        // 2 to 5 stops over grey is all 255 in the standard look; Highlights −100 separates it again.
+        let recovered = [2.47, 3, 4, 5].map { s in screen(s) { $0.highlights = -100 } }
+        XCTAssertEqual(recovered, recovered.sorted())
+        XCTAssertLessThan(recovered.last!, 250)
+        XCTAssertGreaterThan(recovered.last! - recovered.first!, 30)
+        // Grey and the lower tones stay where they were.
+        XCTAssertEqual(screen(0) { $0.highlights = -100 }, screen(0) { _ in }, accuracy: 0.5)
+        XCTAssertEqual(screen(-2) { $0.highlights = -100 }, screen(-2) { _ in }, accuracy: 0.5)
+        XCTAssertGreaterThan(screen(1.5) { $0.highlights = 100 }, screen(1.5) { _ in } + 15)
+    }
+
+    func testWhitesAndBlacksMoveTheirPoints() {
+        XCTAssertLessThan(screen(2.47) { $0.whites = -100 }, 235)
+        XCTAssertGreaterThan(screen(1.5) { $0.whites = 100 }, screen(1.5) { _ in } + 5)
+        XCTAssertGreaterThan(screen(-12) { $0.blacks = 100 }, 8)
+        XCTAssertLessThan(screen(-3) { $0.blacks = -100 }, screen(-3) { _ in } - 4)
+        XCTAssertEqual(screen(0) { $0.blacks = -100 }, screen(0) { _ in }, accuracy: 0.5)
+    }
+
+    func testContrastIsAnSHoldingTheEnds() {
+        XCTAssertEqual(screen(0) { $0.contrast = 100 }, screen(0) { _ in }, accuracy: 0.5)
+        XCTAssertGreaterThan(screen(1.5) { $0.contrast = 100 }, screen(1.5) { _ in } + 10)
+        XCTAssertLessThan(screen(-2) { $0.contrast = 100 }, screen(-2) { _ in } - 4)
+        XCTAssertEqual(screen(-12) { $0.contrast = 100 }, 0, accuracy: 1)
+        XCTAssertGreaterThan(screen(2.47) { $0.contrast = -100 }, 250)
     }
 }
