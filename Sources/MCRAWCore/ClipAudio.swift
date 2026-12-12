@@ -42,6 +42,21 @@ public struct PCMAudio: Equatable {
         self.samples = samples
     }
 
+    /// A plain RIFF WAV of these samples. The decoder writes its sidecar as a stream (sizes left open, or
+    /// RF64), which AVFoundation will not open; this is the same sound with a header it reads.
+    public func wavData() -> Data {
+        var d = Data()
+        func put32(_ v: UInt32) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        func put16(_ v: UInt16) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        d.append(contentsOf: Array("RIFF".utf8)); put32(UInt32(36 + samples.count))
+        d.append(contentsOf: Array("WAVEfmt ".utf8)); put32(16)
+        put16(1); put16(UInt16(channels)); put32(UInt32(sampleRate))
+        put32(UInt32(sampleRate * bytesPerFrame)); put16(UInt16(bytesPerFrame)); put16(UInt16(bitsPerSample))
+        d.append(contentsOf: Array("data".utf8)); put32(UInt32(samples.count))
+        d.append(samples)
+        return d
+    }
+
     public static func load(_ url: URL) throws -> PCMAudio {
         try parseWAV(try Data(contentsOf: url))
     }

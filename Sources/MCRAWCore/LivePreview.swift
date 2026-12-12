@@ -200,7 +200,7 @@ public final class LiveFrameSource {
     public static let previewMaxWidth = 720
 
     /// Resolved at every start, not cached: the app can install or update the engine while it is running.
-    private static var mcraw4vulkan: String {
+    static var mcraw4vulkan: String {
         Engine.resolve()?.executable.path ?? "/usr/local/bin/mcraw4vulkan"
     }
     private static let ffmpeg = "/opt/homebrew/bin/ffmpeg"
@@ -540,7 +540,7 @@ public final class LiveFrameSource {
 
     /// Fill `count` bytes from a pipe, straight into GPU-visible memory. Read this way the decoder
     /// delivers 4000x3000 at ~37-39 fps; the 22.9 fps "pipe only" ceiling was ffmpeg's rawvideo demuxer.
-    private static func readFully(_ fd: Int32, into p: UnsafeMutableRawPointer, count: Int) -> Bool {
+    static func readFully(_ fd: Int32, into p: UnsafeMutableRawPointer, count: Int) -> Bool {
         var got = 0
         while got < count {
             let n = read(fd, p.advanced(by: got), count - got)

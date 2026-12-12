@@ -86,6 +86,7 @@ struct ExpandedPlayerSheet: View {
     @StateObject private var live = LivePlayerController()
     @State private var halfSize = false
     @State private var showLooks = false
+    @State private var showExport = false
     @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     private var clip: Clip { request.clip }
@@ -212,6 +213,17 @@ struct ExpandedPlayerSheet: View {
                     lookButton
                     Spacer(minLength: 0)
                     if clip.kind == .mcraw {
+                        Button("Export…") { showExport = true }
+                            .buttonStyle(SheetButtonStyle(kind: .plain))
+                            .disabled(model.isOffline(clip))
+                            .help("A graded movie of this clip: Share, Edit or Archive, beside the clip")
+                            .popover(isPresented: $showExport, arrowEdge: .top) {
+                                ExportOptionsView(count: 1, onExport: {
+                                    showExport = false
+                                    if live.isPlaying { live.pause() }   // one decoder at a time
+                                    model.exportGraded([clip.id])
+                                }, onCancel: { showExport = false })
+                            }
                         Button("DNG still") {
                             model.exportDNG(clip, frame: live.currentFrame)
                         }

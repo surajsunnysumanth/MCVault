@@ -75,6 +75,14 @@ public final class MetalFrameRenderer {
     public let outWidth: Int
     public let outHeight: Int
     public let rotation: Int
+    /// What the render target holds.
+    public enum Output: Sendable {
+        /// 8-bit BGRA quantised exactly as ffmpeg's chain does: the preview.
+        case display8
+        /// 16-bit half-float RGBA, unquantised: an export, for the encoder to take to 10 or 12 bits.
+        case half16
+    }
+    public let output: Output
     public var frameBytes: Int { sourceWidth * sourceHeight * 6 }
 
     private let device: MTLDevice
@@ -87,12 +95,13 @@ public final class MetalFrameRenderer {
     private var params: Params
     private let paramsLock = NSLock()
 
-    /// Matches `Params` in the shader: ten 32-bit words.
+    /// Matches `Params` in the shader: eleven 32-bit words.
     private struct Params {
         var srcW: UInt32, srcH: UInt32, outW: UInt32, outH: UInt32
         var rotation: UInt32, lutSize: UInt32
         var scaleX: Float, scaleY: Float
         var recovery: Float, knee: Float
+        var quantise8: UInt32
     }
 
     /// Highlight recovery, 0...1; 0 is the cube exactly. Takes effect from the next `render`, so a playing
@@ -137,7 +146,7 @@ public final class MetalFrameRenderer {
 
     /// From a parsed table (normally `LookTableCache`'s, so a seek does not re-read the file).
     public init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
-                table: CubeFile, analytic: Bool, recovery: Double = 0) throws {
+                table: CubeFile, analytic: Bool, recovery: Double = 0, output: Output = .display8) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Err.noDevice }
         guard let queue = device.makeCommandQueue() else { throw Err.alloc("command queue") }
         let rot = ((rotation % 360) + 360) % 360
@@ -150,7 +159,8 @@ public final class MetalFrameRenderer {
         self.outHeight = outHeight
         self.rotation = rot
         self.analytic = analytic
-        pipeline = try Self.pipeline(for: device)
+        self.output = output
+        pipeline = try Self.pipeline(for: device, output: output)
         lut = try Self.buffer(for: table, device: device)
 
         var cache: CVMetalTextureCache?
@@ -159,7 +169,7 @@ public final class MetalFrameRenderer {
         self.cache = cache
 
         let attrs: [CFString: Any] = [
-            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey: output == .half16 ? kCVPixelFormatType_64RGBAHalf : kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey: outWidth,
             kCVPixelBufferHeightKey: outHeight,
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
@@ -178,7 +188,7 @@ public final class MetalFrameRenderer {
                         outW: UInt32(outWidth), outH: UInt32(outHeight),
                         rotation: UInt32(rot), lutSize: UInt32(table.size),
                         scaleX: Float(uprightW) / Float(outWidth), scaleY: Float(uprightH) / Float(outHeight),
-                        recovery: 0, knee: 1)
+                        recovery: 0, knee: 1, quantise8: output == .display8 ? 1 : 0)
         self.recovery = recovery
     }
 
@@ -219,7 +229,7 @@ public final class MetalFrameRenderer {
         guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pb) == kCVReturnSuccess, let pb
         else { throw Err.alloc("pixel buffer") }
         var cvTex: CVMetalTexture?
-        guard CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, pb, nil, .bgra8Unorm,
+        guard CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, cache, pb, nil, Self.pixelFormat(output),
                                                         outWidth, outHeight, 0, &cvTex) == kCVReturnSuccess,
               let cvTex, let target = CVMetalTextureGetTexture(cvTex)
         else { throw Err.alloc("render target") }
@@ -281,12 +291,17 @@ public final class MetalFrameRenderer {
     // MARK: pipeline
 
     private static let lock = NSLock()
-    private static var compiled: [ObjectIdentifier: MTLRenderPipelineState] = [:]
+    private static var compiled: [String: MTLRenderPipelineState] = [:]
+
+    private static func pixelFormat(_ output: Output) -> MTLPixelFormat {
+        output == .half16 ? .rgba16Float : .bgra8Unorm
+    }
 
     /// Compiled once per device and kept: source compile costs tens of ms, every loop restart would pay it.
-    private static func pipeline(for device: MTLDevice) throws -> MTLRenderPipelineState {
+    private static func pipeline(for device: MTLDevice, output: Output) throws -> MTLRenderPipelineState {
         lock.lock(); defer { lock.unlock() }
-        if let p = compiled[ObjectIdentifier(device)] { return p }
+        let key = "\(device.registryID)-\(output)"
+        if let p = compiled[key] { return p }
         let library: MTLLibrary
         do { library = try device.makeLibrary(source: shaderSource, options: nil) }
         catch { throw Err.shader("\(error)") }
@@ -295,10 +310,10 @@ public final class MetalFrameRenderer {
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vf
         desc.fragmentFunction = ff
-        desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+        desc.colorAttachments[0].pixelFormat = pixelFormat(output)
         let p: MTLRenderPipelineState
         do { p = try device.makeRenderPipelineState(descriptor: desc) } catch { throw Err.shader("\(error)") }
-        compiled[ObjectIdentifier(device)] = p
+        compiled[key] = p
         return p
     }
 
@@ -312,6 +327,7 @@ public final class MetalFrameRenderer {
         uint rotation, lutSize;
         float scaleX, scaleY;
         float recovery, knee;
+        uint quantise8;
     };
 
     vertex float4 mcv_fullscreen(uint vid [[vertex_id]]) {
@@ -426,6 +442,7 @@ public final class MetalFrameRenderer {
         } else {
             look = tetrahedral(lut, P.lutSize, clamp(rgb, 0.0, 1.0));   // rgb48 clips, then the cube
         }
+        if (P.quantise8 == 0) return float4(clamp(look, 0.0, 1.0), 1.0);   // an export: the encoder quantises
         float3 v16 = floor(clamp(look, 0.0, 1.0) * 65535.0);  // lut3d writes rgb48 by truncation
         float3 v8 = min(floor((v16 + 128.0) / 256.0), 255.0); // ffmpeg rgb48 -> bgra
         return float4(v8 / 255.0, 1.0);

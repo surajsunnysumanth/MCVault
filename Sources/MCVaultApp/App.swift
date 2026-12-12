@@ -524,6 +524,12 @@ final class LibraryModel: ObservableObject {
     private var decodeProbeRunning = false
     /// Whether the notice in the status strip is a problem rather than confirmation, so it is drawn as one.
     @Published var noticeIsProblem = false
+    /// The graded movie being written, and the ones waiting behind it.
+    @Published var exportRun: ExportRun?
+    var exportQueue: [QueuedExport] = []
+    let exportStop = ExportStop()
+    /// Export options asked for from the library (a sheet); the expanded player uses a popover.
+    @Published var exportRequest: ExportRequest?
     /// What the last grade paste replaced, by fingerprint, for Undo Paste Grade.
     @Published var gradeUndo: [(String, Grade?)] = []
 

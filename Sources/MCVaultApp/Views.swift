@@ -87,6 +87,13 @@ struct LibraryView: View {
         .sheet(item: $model.missingRemoval) { MissingRemovalSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.expandedPlayer) { ExpandedPlayerSheet(request: $0, model: model).apertureSheet() }
         .sheet(isPresented: $model.showLookLibrary) { LookLibrarySheet(model: model).apertureSheet() }
+        .sheet(item: $model.exportRequest) { req in
+            ExportOptionsView(count: req.ids.count, onExport: {
+                model.exportRequest = nil
+                model.exportGraded(req.ids)
+            }, onCancel: { model.exportRequest = nil })
+            .apertureSheet()
+        }
         .cullingKeys(for: model)
         // Phones are discovered on launch and whenever the app comes forward; there is no polling.
         .onAppear { model.discoverPhones(force: true) }
@@ -193,6 +200,11 @@ struct ClipContextMenu: View {
         }
         if model.canUndoPasteGrade {
             Button("Undo Paste Grade") { model.undoPasteGrade() }
+        }
+        if clip.kind == .mcraw {
+            Button(ids.count > 1 ? "Export \(ids.count) Graded Movies…" : "Export Graded Movie…") {
+                model.exportRequest = ExportRequest(ids: ids)
+            }
         }
         Divider()
         // Culling from the thumbnail: mark it here, and the delete follows without a trip to the inspector.

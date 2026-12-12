@@ -1275,6 +1275,9 @@ case "look":
 case "grade":
     try GradeCommand.run(Array(args.dropFirst()), catalog: catalog)
 
+case "export":
+    try ExportCommand.run(Array(args.dropFirst()), catalog: catalog)
+
 case "lookcheck":
     // Headless proof that playback matches a reference still: same source, chain, cube and size as the
     // app, raw bytes compared on a common grid. Exit 0 only if it passes.

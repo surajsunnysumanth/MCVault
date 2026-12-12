@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache, send, mounted, expanded, looks, picker
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache, send, mounted, expanded, looks, picker, export
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -232,6 +232,8 @@ enum AppSnapshot {
                 .apertureSheet())
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
+        case .export:
+            AnyView(ExportOptionsView(count: 1, onExport: {}, onCancel: {}).apertureSheet())
         case .picker:
             // The popover's content on the popover's surface: a popover cannot be opened offscreen.
             AnyView(LookPicker(model: model)
@@ -247,10 +249,15 @@ enum AppSnapshot {
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: (model.selectedClip ?? model.clips.first)?.kind == .mcraw ? 1297 : 980, height: 800)
         case .looks: CGSize(width: 648, height: 600)
+        case .export: CGSize(width: 340, height: 330)
         case .picker: CGSize(width: 332, height: model.userLooks.isEmpty ? 330 : 470)
         default: size
         }
 
+        if CommandLine.arguments.contains("--export-running"), let clip = model.clips.first {
+            model.exportRun = ExportRun(name: (clip.path as NSString).lastPathComponent, done: 52,
+                                        total: clip.numFrames, queued: 2)
+        }
         if value("--delete-confirm") != nil, let pending = model.pendingDelete {
             // The same surface `LibraryView` presents it on.
             root = AnyView(DeleteConfirmSheet(pending: pending, model: model).apertureSheet()
@@ -407,7 +414,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .cache, .send, .mounted, .expanded, .looks, .picker: model.mode = .list
+        case .list, .sidebar, .proxy, .cache, .send, .mounted, .expanded, .looks, .picker, .export: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:

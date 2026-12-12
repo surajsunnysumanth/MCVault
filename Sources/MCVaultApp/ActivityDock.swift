@@ -66,7 +66,15 @@ struct ActivityDock: View {
             ForEach(jobs) { job in
                 if job.id == jobs.first?.id { separator }
                 jobView(job, full: full)
-                if job.stoppable { StopButton(model: model) }
+                if job.stoppable {
+                    if job.id == "export" {
+                        StopButton(model: model, action: { model.stopExports() },
+                                   isStopping: model.exportRun?.stopping == true,
+                                   tip: "Stop the export; the half-written movie is removed and the queue cleared")
+                    } else {
+                        StopButton(model: model)
+                    }
+                }
             }
             Spacer(minLength: 0)
             trailing(full: full)
@@ -176,6 +184,13 @@ struct ActivityDock: View {
                                     label: b.mode == .offload ? "Offload" : "Copy",
                                     detail: detail, tone: trouble ? .warning : .ok, peek: .phone))
             }
+        }
+        if let e = model.exportRun {
+            let more = e.queued > 0 ? " · \(e.queued) more" : ""
+            list.append(DockJob(id: "export", glyph: "film", label: "Export",
+                                detail: e.total > 0 ? "\(e.done)/\(e.total)\(more)" : "\(e.done) frames\(more)",
+                                file: e.name, fraction: e.total > 0 ? Double(e.done) / Double(e.total) : nil,
+                                spinning: e.total <= 0, stoppable: true))
         }
         if let p = model.moveProgress {
             let kind = model.moveJob?.kind ?? .move
