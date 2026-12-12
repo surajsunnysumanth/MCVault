@@ -116,27 +116,65 @@ extension View {
 struct ViewerKeys: ViewModifier {
     enum Key { case cull(Culling.Action), previous, next, zoom }
     let onKey: (Key) -> Void
-    @State private var monitor: Any?
+    @State private var monitors: [Any] = []
+    @State private var window: NSWindow?
+    /// Set by the first click or key in the sheet: from then on, focus is the person's to place.
+    @State private var touched = false
 
     func body(content: Content) -> some View {
         content
+            .background(WindowProbe { found in
+                guard window !== found else { return }
+                window = found
+                releaseInitialFocus()
+            })
             .onAppear {
-                guard monitor == nil else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                guard monitors.isEmpty else { return }
+                if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { event in
                     handle(event) ? nil : event
-                }
+                }) { monitors.append(m) }
+                if let m = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { event in
+                    if event.window === window { touched = true }
+                    return event
+                }) { monitors.append(m) }
             }
             .onDisappear {
-                if let monitor { NSEvent.removeMonitor(monitor) }
-                monitor = nil
+                monitors.forEach(NSEvent.removeMonitor)
+                monitors = []
             }
+    }
+
+    /// A sheet hands the keyboard to its first text field, the note, as it opens, and the arrows and P / X
+    /// would then type into it. The viewer opens with nothing focused instead. AppKit and SwiftUI both place
+    /// that focus a beat after the window appears, so it is released again shortly after, unless the person
+    /// has clicked or typed by then.
+    private func releaseInitialFocus() {
+        for delay in [0.0, 0.15, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard !touched, let window, Self.isTyping(in: window) else { return }
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+
+    private static func isTyping(in window: NSWindow) -> Bool {
+        guard let responder = window.firstResponder else { return false }
+        return responder is NSText || responder is NSTextView
     }
 
     private func handle(_ event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Only the viewer's own sheet, and only while nothing is attached to it (an alert, the New tag prompt).
-        guard let window = NSApp.keyWindow, window.sheetParent != nil, window.attachedSheet == nil else { return false }
-        if let responder = window.firstResponder, responder is NSText || responder is NSTextView { return false }
+        guard let key = NSApp.keyWindow, key === window, key.attachedSheet == nil else { return false }
+        touched = true
+        if Self.isTyping(in: key) {
+            // Return or Esc in the note ends the typing and gives the keys back (Esc does not close the sheet).
+            if event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53 {
+                key.makeFirstResponder(nil)
+                return true
+            }
+            return false
+        }
         switch event.keyCode {
         case 123: onKey(.previous); return true
         case 124: onKey(.next); return true
@@ -147,5 +185,26 @@ struct ViewerKeys: ViewModifier {
         guard let action = Culling.action(for: characters) else { return false }
         onKey(.cull((action == .reject && event.modifierFlags.contains(.shift)) ? .pick : action))
         return true
+    }
+}
+
+/// Reports the window a SwiftUI view ends up in.
+private struct WindowProbe: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView { Probe(found: found) }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        let found: (NSWindow) -> Void
+        init(found: @escaping (NSWindow) -> Void) {
+            self.found = found
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { DispatchQueue.main.async { self.found(window) } }
+        }
     }
 }
