@@ -12,7 +12,8 @@ import MCRAWCore
 enum GradeCommand {
     static let usage = """
         grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T]
-              [--contrast C] [--highlights H] [--shadows S] [--neutralise 0..1]
+              [--contrast C] [--highlights H] [--shadows S] [--whites W] [--blacks B]
+              [--saturation S] [--vibrance V] [--neutralise 0..1]
               [--look file.cube [--look-output g24|709a|asis]] [--strength 0..1]
               [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
 
@@ -73,14 +74,7 @@ enum GradeCommand {
             guard let k = known else { throw Failure("--stored needs a catalogued clip") }
             grade = try catalog.grade(fingerprint: k.fingerprint) ?? Grade()
         }
-        if let v = try number("--exposure") { grade.exposure = v }
-        if let v = try number("--temperature") { grade.temperature = v }
-        if let v = try number("--tint") { grade.tint = v }
-        if let v = try number("--contrast") { grade.contrast = v }
-        if let v = try number("--highlights") { grade.highlights = v }
-        if let v = try number("--shadows") { grade.shadows = v }
-        if let v = try number("--neutralise") { grade.neutraliseClipped = v }
-        if let v = try number("--strength") { grade.lookStrength = v }
+        try applyFlags(args, to: &grade)
         let asked = grade
         grade = grade.clamped()
         if asked != grade { print("note:   values outside their ranges were clamped") }
@@ -162,6 +156,23 @@ enum GradeCommand {
             try catalog.setGrade(stored, fingerprint: k.fingerprint)
             print(stored.isDefault ? "saved:  default grade (nothing stored)" : "saved:  grade stored for this recording")
         }
+    }
+
+    /// The slider flags, on top of whatever grade is given.
+    static func applyFlags(_ args: [String], to grade: inout Grade) throws {
+        func number(_ name: String) throws -> Double? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            guard let v = Double(args[i + 1]), v.isFinite else { throw Failure("\(name) needs a number, got \(args[i + 1])") }
+            return v
+        }
+        let keys: [(String, WritableKeyPath<Grade, Double>)] = [
+            ("--exposure", \.exposure), ("--contrast", \.contrast), ("--highlights", \.highlights),
+            ("--shadows", \.shadows), ("--whites", \.whites), ("--blacks", \.blacks),
+            ("--saturation", \.saturation), ("--vibrance", \.vibrance),
+            ("--neutralise", \.neutraliseClipped), ("--strength", \.lookStrength)]
+        for (flag, key) in keys { if let v = try number(flag) { grade[keyPath: key] = v } }
+        if let v = try number("--temperature") { grade.temperature = v }
+        if let v = try number("--tint") { grade.tint = v }
     }
 
     struct Failure: Error, CustomStringConvertible {

@@ -614,3 +614,31 @@ final class GradePasteTests: XCTestCase {
         XCTAssertNil(try catalog.grade(fingerprint: "c"))
     }
 }
+
+final class ExportPartsTests: XCTestCase {
+    func testCleanWAVRoundTrips() throws {
+        let pcm = PCMAudio(sampleRate: 48000, channels: 2, bitsPerSample: 16, samples: Data((0 ..< 4000).map { UInt8($0 & 0xff) }))
+        let back = try PCMAudio.parseWAV(pcm.wavData())
+        XCTAssertEqual(back.samples, pcm.samples)
+        XCTAssertEqual(back.sampleRate, 48000)
+        XCTAssertEqual(back.channels, 2)
+    }
+
+    func testOutputSizeRotatesAndFitsTheLongSide() {
+        XCTAssertTrue(GradedExport.outputSize(width: 4080, height: 3060, rotation: 0, size: .original) == (4080, 3060))
+        XCTAssertTrue(GradedExport.outputSize(width: 4080, height: 3060, rotation: 90, size: .original) == (3060, 4080))
+        XCTAssertTrue(GradedExport.outputSize(width: 4080, height: 3060, rotation: 0, size: .hd) == (1920, 1440))
+        XCTAssertTrue(GradedExport.outputSize(width: 4080, height: 3060, rotation: 270, size: .uhd) == (2880, 3840))
+        XCTAssertTrue(GradedExport.outputSize(width: 1920, height: 1080, rotation: 0, size: .uhd) == (1920, 1080))
+    }
+
+    func testOutputNameNeverOverwrites() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("exp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let clip = dir.appendingPathComponent("A_clip.mcraw").path
+        XCTAssertEqual(GradedExport.outputURL(forClip: clip).lastPathComponent, "A_clip_graded.mov")
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("A_clip_graded.mov").path, contents: Data())
+        XCTAssertEqual(GradedExport.outputURL(forClip: clip).lastPathComponent, "A_clip_graded 2.mov")
+    }
+}

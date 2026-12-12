@@ -169,10 +169,14 @@ struct BatchPill: View {
 /// `.stopb`: Stop, on `--errorWash`. Stops between files; the file in flight finishes.
 struct StopButton: View {
     @ObservedObject var model: LibraryModel
+    /// Another job's Stop (a graded export); a phone transfer's by default.
+    var action: (() -> Void)? = nil
+    var isStopping: Bool? = nil
+    var tip = "Stop after the file in progress; nothing is deleted mid-file"
 
     var body: some View {
-        let stopping = model.transferBatch?.stopRequested == true
-        Button { model.stopTransfer() } label: {
+        let stopping = isStopping ?? (model.transferBatch?.stopRequested == true)
+        Button { if let action { action() } else { model.stopTransfer() } } label: {
             HStack(spacing: PhoneMetrics.stopGap) {
                 Image(systemName: "stop.fill").font(BrowserMetrics.symbol(PhoneMetrics.stopGlyph))
                 Text(stopping ? "Stopping…" : "Stop")
@@ -189,7 +193,7 @@ struct StopButton: View {
         }
         .buttonStyle(.plain)
         .disabled(stopping)
-        .help("Stop after the file in progress; nothing is deleted mid-file")
+        .help(tip)
     }
 }
 
