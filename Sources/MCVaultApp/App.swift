@@ -141,6 +141,18 @@ struct MCVaultApp: App {
                 Button("Cache…") { model.showCache = true }
                     .keyboardShortcut(",", modifiers: .command)
                 Button("Looks…") { model.showLookLibrary = true }
+                Divider()
+                Button("Copy Grade") {
+                    let id = model.develop.sheetClip ?? model.selection
+                    if let clip = model.allClips.first(where: { $0.id == id }) { model.copyGrade(from: clip) }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled((model.develop.sheetClip ?? model.selection) == nil)
+                Button("Paste Grade") { model.pasteGrade(to: model.gradeTargets()) }
+                    .keyboardShortcut("v", modifiers: [.command, .shift])
+                    .disabled(model.develop.clipboard == nil || model.gradeTargets().isEmpty)
+                Button("Undo Paste Grade") { model.undoPasteGrade() }
+                    .disabled(!model.canUndoPasteGrade)
             }
         }
     }
@@ -512,6 +524,8 @@ final class LibraryModel: ObservableObject {
     private var decodeProbeRunning = false
     /// Whether the notice in the status strip is a problem rather than confirmation, so it is drawn as one.
     @Published var noticeIsProblem = false
+    /// What the last grade paste replaced, by fingerprint, for Undo Paste Grade.
+    @Published var gradeUndo: [(String, Grade?)] = []
 
     private(set) var catalog: Catalog?
     private(set) var allClips: [Clip] = []

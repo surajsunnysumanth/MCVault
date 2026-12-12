@@ -184,6 +184,17 @@ struct ClipContextMenu: View {
         Button("Reveal in Finder") { model.reveal(clip) }
         Divider()
         let ids = model.actionIds(for: clip)
+        if clip.kind == .mcraw {
+            Button("Copy Grade") { model.copyGrade(from: clip) }
+                .disabled(!model.hasGrade(clip))
+        }
+        if model.develop.clipboard != nil {
+            Button(ids.count > 1 ? "Paste Grade to \(ids.count) Clips" : "Paste Grade") { model.pasteGrade(to: ids) }
+        }
+        if model.canUndoPasteGrade {
+            Button("Undo Paste Grade") { model.undoPasteGrade() }
+        }
+        Divider()
         // Culling from the thumbnail: mark it here, and the delete follows without a trip to the inspector.
         Button("Pick · keep") { model.setFlag(1, on: ids) }
         Button("Reject · drop") { model.setFlag(-1, on: ids) }
