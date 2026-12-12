@@ -46,6 +46,7 @@ extension LibraryModel {
         gradeUndo = before
         develop.reloadIfShowing(fingerprints: seen)
         refreshGraded()
+        refreshGradedPosters(only: seen)
         let skipped = chosen.count - raw.count
         let wb = develop.pasteWhiteBalance ? "" : ", white balance kept"
         notice = raw.isEmpty
@@ -60,8 +61,10 @@ extension LibraryModel {
     func undoPasteGrade() {
         guard let catalog, !gradeUndo.isEmpty else { return }
         for (fp, old) in gradeUndo { try? catalog.setGrade(old, fingerprint: fp) }
-        develop.reloadIfShowing(fingerprints: Set(gradeUndo.map(\.0)))
+        let undone = Set(gradeUndo.map(\.0))
+        develop.reloadIfShowing(fingerprints: undone)
         refreshGraded()
+        refreshGradedPosters(only: undone)
         notice = "Put back the grade\(gradeUndo.count == 1 ? "" : "s") of \(gradeUndo.count) clip\(gradeUndo.count == 1 ? "" : "s")"
         gradeUndo = []
     }

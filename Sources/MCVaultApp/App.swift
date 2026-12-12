@@ -153,6 +153,7 @@ struct MCVaultApp: App {
                     .disabled(model.develop.clipboard == nil || model.gradeTargets().isEmpty)
                 Button("Undo Paste Grade") { model.undoPasteGrade() }
                     .disabled(!model.canUndoPasteGrade)
+                Toggle("Show Grades in Thumbnails", isOn: $model.gradedThumbnails)
             }
         }
     }
@@ -526,6 +527,14 @@ final class LibraryModel: ObservableObject {
     @Published var noticeIsProblem = false
     /// The graded movie being written, and the ones waiting behind it.
     @Published var exportRun: ExportRun?
+    var gradedPosterQueue: [GradedPosterJob] = []
+    var gradedPosterRunning = false
+    @Published var gradedThumbnails = GradedPosters.enabled {
+        didSet {
+            UserDefaults.standard.set(gradedThumbnails, forKey: GradedPosters.enabledKey)
+            posterVersion += 1   // every Poster reloads, graded or not
+        }
+    }
     var exportQueue: [QueuedExport] = []
     let exportStop = ExportStop()
     /// Export options asked for from the library (a sheet); the expanded player uses a popover.
@@ -1737,6 +1746,7 @@ final class LibraryModel: ObservableObject {
     func reload() {
         refreshProxies()
         refreshGraded()
+        defer { refreshGradedPosters() }
         checkAppUpdateIfNeeded()
         guard let catalog else { return }
         problems = []
@@ -2158,8 +2168,8 @@ final class LibraryModel: ObservableObject {
 
     /// Full-resolution preview, presented as an Aperture sheet rather than a separate window.
     func openPlayerWindow(_ clip: Clip) {
-        // The expanded player is the raw player; a still or a stock movie is shown in the inspector.
-        guard clip.kind != .still, !clip.isStock else { return }
+        // Every kind opens: a raw clip plays through the engine, a movie through the frame strip, a still
+        // as the photograph. A raw clip whose file is gone shows its poster and says why.
         guard playable(clip) else { return }
         let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
         expandedPlayer = ExpandedPlayerRequest(clip: clip, rotation: rotation ?? 0)

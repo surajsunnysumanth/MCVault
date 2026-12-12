@@ -74,33 +74,62 @@ struct ExpandedPlayerRequest: Identifiable {
     let rotation: Int
 }
 
-/// The expanded player, presented as an Aperture sheet rather than a separate window.
+/// The expanded viewer, presented as an Aperture sheet rather than a separate window: any clip in the
+/// library, at full size, with ‹ › (or the arrow keys) to step through the view and zoom to see real pixels.
 ///
-/// The sheet owns the `LivePlayerController` and stops it on every exit path: Close, Escape, or the sheet
-/// being dismissed by the system. That is the fix for the old pop-out window retaining a live decoder and
-/// audio after its window had visibly closed.
+/// A raw clip plays through the engine (with Develop beside it for MotionCam), a movie through the frame
+/// strip, a still as the photograph. The sheet owns its players and stops them on every exit path and on
+/// every step: Close, Escape, ‹ ›, or the sheet being dismissed by the system.
 struct ExpandedPlayerSheet: View {
     let request: ExpandedPlayerRequest
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @StateObject private var live = LivePlayerController()
+    @StateObject private var movie = MovieFrameStrip()
+    @StateObject private var sound = MovieSound()
+    @State private var clip: Clip
+    @State private var rotation: Int
+    @State private var still: NSImage?
+    @State private var movieScrub: Double?
     @State private var halfSize = false
     @State private var showLooks = false
     @State private var showExport = false
+    @State private var zoom: Double?          // nil: fit; else image pixels per screen pixel (1 = 100%)
+    @State private var focus = CGPoint(x: 0.5, y: 0.5)
     @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
-    private var clip: Clip { request.clip }
+    init(request: ExpandedPlayerRequest, model: LibraryModel) {
+        self.request = request
+        self.model = model
+        _clip = State(initialValue: request.clip)
+        _rotation = State(initialValue: request.rotation)
+        _zoom = State(initialValue: AppSnapshot.active ? AppSnapshot.expandedZoom : nil)
+    }
+
+    private enum Media { case raw, movie, still }
+    private var media: Media {
+        switch clip.format {
+        case .still: return .still
+        case .stockMovie, .directLog: return .movie
+        case .mcraw, .mlv: return .raw
+        }
+    }
 
     private var title: String { (clip.path as NSString).lastPathComponent }
 
     private var subtitle: String {
-        let fps = clip.fps.map { String(format: "%.2f FPS", $0) } ?? "— FPS"
         let size = "\(clip.width) × \(clip.height)"
+        if media == .still { return "STILL · \(size)" }
+        let fps = clip.fps.map { String(format: "%.2f FPS", $0) } ?? "— FPS"
         return "\(clip.kind.rawValue.uppercased()) · \(size) · \(fps) · \(clip.numFrames.formatted()) FR"
     }
 
     /// MotionCam raw clips get the Develop column beside the picture.
     private var develops: Bool { clip.kind == .mcraw }
+
+    private var index: Int? { model.clips.firstIndex { $0.id == clip.id } }
+    private var previous: Clip? { index.flatMap { $0 > 0 ? model.clips[$0 - 1] : nil } }
+    private var next: Clip? { index.flatMap { $0 + 1 < model.clips.count ? model.clips[$0 + 1] : nil } }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -118,21 +147,95 @@ struct ExpandedPlayerSheet: View {
         .background(Theme.Surface.sheet)
         .onAppear {
             live.isMuted = muted
-            if develops { model.develop.attachSheet(live, clip: clip) }
-            start()
+            sound.isMuted = muted
+            open()
         }
-        .onChange(of: muted) { _, new in live.isMuted = new }
-        .onChange(of: halfSize) { _, _ in start() }
+        .onChange(of: muted) { _, new in live.isMuted = new; sound.isMuted = new }
+        .onChange(of: halfSize) { _, _ in if media == .raw { start() } }
         // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
         // player too (live on Metal, or a re-decode of the frame on screen), through the clip's grade.
         .onChange(of: model.activeLook) { _, new in
-            live.look = develops ? model.develop.look(for: clip, fallback: new) : new
+            if media == .raw { live.look = develops ? model.develop.look(for: clip, fallback: new) : new }
         }
-        .onDisappear {
-            model.develop.detachSheet(live)
-            live.stop()
+        .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
+        .onDisappear { close() }
+    }
+
+    // MARK: stepping
+
+    private func step(to target: Clip?) {
+        guard let target else { return }
+        close()
+        clip = target
+        rotation = (try? model.catalog?.appliedRotation(for: target.id)) ?? 0
+        zoom = nil
+        focus = CGPoint(x: 0.5, y: 0.5)
+        model.click(target)   // the library follows, and an inline preview of another clip stops
+        open()
+    }
+
+    private func open() {
+        switch media {
+        case .raw:
+            if develops { model.develop.attachSheet(live, clip: clip) }
+            if FileManager.default.fileExists(atPath: clip.path) { start() }
+        case .movie:
+            openMovie(at: 0)
+        case .still:
+            loadStill()
         }
     }
+
+    private func close() {
+        model.develop.detachSheet(live)
+        live.stop()
+        movie.stop()
+        sound.stop()
+        still = nil
+    }
+
+    private func start() {
+        live.play(path: clip.path, width: clip.width, height: clip.height,
+                  fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation,
+                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook) : model.activeLook,
+                  maxWidth: halfSize ? max(320, clip.width / 2) : 0)
+    }
+
+    /// The CST for a DirectLog recording, unless LOG is showing; a stock movie plays as recorded.
+    private var movieLook: DirectLogCST.Profile? {
+        guard !model.showLog, !clip.isStock else { return nil }
+        return DirectLogCST.profile(filename: title, colorSpace: clip.colorSpace, transfer: clip.transfer)
+    }
+    private var movieDuration: Double { clip.durationS ?? max(0, Double(clip.numFrames) / max(1, clip.fps ?? 24)) }
+
+    private func openMovie(at seconds: Double) {
+        let url = URL(fileURLWithPath: clip.path)
+        let turn = clip.isStock ? (StockCamera.movieFacts(url: url)?.rotation ?? 0)
+                                : ((try? Scanner.indexOne(url: url))?.rotation ?? 0)
+        movie.maxEdge = MovieFrameStrip.expandedTarget
+        movie.open(path: clip.path, width: clip.width, height: clip.height, rotation: turn,
+                   fps: clip.fps ?? 24, duration: movieDuration, look: movieLook)
+        if seconds > 0 { movie.seek(to: seconds) }
+        sound.play(path: clip.path, seconds: seconds)
+    }
+
+    /// The photograph at full resolution (up to 8192 px on the long side), upright.
+    private func loadStill() {
+        let path = clip.path, id = clip.id
+        Task { @MainActor in
+            let image = await Task.detached(priority: .userInitiated) { () -> NSImage? in
+                guard let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil) else { return nil }
+                let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                             kCGImageSourceCreateThumbnailWithTransform: true,
+                                             kCGImageSourceThumbnailMaxPixelSize: 8192]
+                guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }.value
+            if clip.id == id { still = image }
+        }
+    }
+
+    // MARK: layout
 
     private var player: some View {
         VStack(spacing: 0) {
@@ -147,8 +250,18 @@ struct ExpandedPlayerSheet: View {
                     MonoLabel(text: subtitle, size: 10.5, tracking: 0.06)
                 }
                 Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    playerButton("chevron.left", help: "Previous clip (←)", disabled: previous == nil) { step(to: previous) }
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                    if let index {
+                        MonoLabel(text: "\(index + 1) / \(model.clips.count)", size: 9.5, tracking: 0.06)
+                            .frame(minWidth: 64)
+                    }
+                    playerButton("chevron.right", help: "Next clip (→)", disabled: next == nil) { step(to: next) }
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                }
                 Button("Close") {
-                    live.stop()
+                    close()
                     dismiss()
                 }
                 .buttonStyle(SheetButtonStyle(kind: .plain))
@@ -164,54 +277,22 @@ struct ExpandedPlayerSheet: View {
                     .padding(.bottom, 10)
             }
 
-            ZStack {
-                Color.black
-                LivePreviewLayerView(displayLayer: live.displayLayer)
-                    .allowsHitTesting(false)
-                if let scrub = live.scrubPreview {
-                    Image(nsImage: scrub)
-                        .resizable()
-                        .scaledToFit()
-                        .allowsHitTesting(false)
-                }
-                if let error = live.error {
-                    DecoderFailureCard(message: error)
-                        .padding(Theme.Space.xl)
-                        .allowsHitTesting(false)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 558)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-            .padding(.horizontal, 22)
+            ZoomStage(pixels: pixelSize, zoom: $zoom, focus: $focus) { viewer }
+                .frame(maxWidth: .infinity)
+                .frame(height: 558)
+                .background(Color.black)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
+                .overlay(alignment: .topTrailing) { zoomBadge.padding(10) }
+                .padding(.horizontal, 22)
 
             VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    playerButton(live.isPlaying ? "pause.fill" : "play.fill",
-                                 help: live.isPlaying ? "Pause (⌘Y)" : "Play (⌘Y)") {
-                        live.togglePlayback()
-                    }
-                    playerButton("stop.fill", help: "Stop and return to the first frame") {
-                        live.stop()
-                    }
-                    TimelineBar(live: live, frameCount: clip.numFrames, fps: clip.fps ?? 24,
-                                compact: false, tint: Theme.Signal.fill,
-                                onScrub: { live.previewScrub($0) })
-                        .frame(maxWidth: .infinity)
-                    playerButton(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                                 help: muted ? "Sound off. Click to hear the clip's audio" : "Click to mute") {
-                        muted.toggle()
-                    }
-                }
-
+                transport
                 HStack(spacing: 8) {
-                    MonoLabel(text: halfSize ? "HALF RESOLUTION" : "NATIVE RESOLUTION",
-                              size: 9.5, tracking: 0.08)
-                    Text("·").foregroundStyle(Theme.Text.tertiary)
-                    lookButton
+                    statusLine
                     Spacer(minLength: 0)
+                    zoomButton
                     if clip.kind == .mcraw {
                         Button("Export…") { showExport = true }
                             .buttonStyle(SheetButtonStyle(kind: .plain))
@@ -232,10 +313,12 @@ struct ExpandedPlayerSheet: View {
                               ? "Capture the frame on screen as a full-frame DNG next to the clip"
                               : "Capture the frame on screen as a full-frame DNG next to the clip, carrying this grade")
                     }
-                    Button(halfSize ? "Full size" : "Half size") {
-                        halfSize.toggle()
+                    if media == .raw {
+                        Button(halfSize ? "Full size" : "Half size") {
+                            halfSize.toggle()
+                        }
+                        .buttonStyle(SheetButtonStyle(kind: .plain))
                     }
-                    .buttonStyle(SheetButtonStyle(kind: .plain))
                 }
             }
             .padding(.horizontal, 22)
@@ -243,6 +326,159 @@ struct ExpandedPlayerSheet: View {
             .padding(.bottom, 18)
         }
         .frame(width: 980)
+    }
+
+    @ViewBuilder private var viewer: some View {
+        switch media {
+        case .raw:
+            ZStack {
+                if !FileManager.default.fileExists(atPath: clip.path) {
+                    Poster(id: clip.id, version: model.posterVersion, fit: true, matte: .black)
+                } else {
+                    LivePreviewLayerView(displayLayer: live.displayLayer)
+                }
+                if let scrub = live.scrubPreview {
+                    Image(nsImage: scrub).resizable().scaledToFit()
+                }
+                if let error = live.error {
+                    DecoderFailureCard(message: error).padding(Theme.Space.xl)
+                }
+            }
+            .allowsHitTesting(false)
+        case .movie:
+            ZStack {
+                if let frame = movie.frame {
+                    Image(nsImage: frame).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                } else if let failure = movie.failure {
+                    DecoderFailureCard(message: failure).padding(Theme.Space.xl)
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .allowsHitTesting(false)
+        case .still:
+            ZStack {
+                if let still {
+                    Image(nsImage: still).resizable().interpolation(zoom ?? 0 > 1 ? .none : .high)
+                        .aspectRatio(contentMode: .fit)
+                } else {
+                    Poster(id: clip.id, version: model.posterVersion, fit: true, matte: .black)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The picture's size in its own pixels, upright: what 100% is measured against.
+    private var pixelSize: CGSize {
+        switch media {
+        case .raw:
+            let turned = rotation % 180 != 0
+            let w = turned ? clip.height : clip.width, h = turned ? clip.width : clip.height
+            let k = halfSize ? 0.5 : 1.0
+            return CGSize(width: max(1, Double(w) * k), height: max(1, Double(h) * k))
+        case .movie:
+            if let f = movie.frame { return f.size }
+            return CGSize(width: max(1, clip.width), height: max(1, clip.height))
+        case .still:
+            if let s = still { return s.size }
+            return CGSize(width: max(1, clip.width), height: max(1, clip.height))
+        }
+    }
+
+    @ViewBuilder private var transport: some View {
+        switch media {
+        case .raw:
+            HStack(spacing: 10) {
+                playerButton(live.isPlaying ? "pause.fill" : "play.fill",
+                             help: live.isPlaying ? "Pause (⌘Y)" : "Play (⌘Y)") {
+                    live.togglePlayback()
+                }
+                playerButton("stop.fill", help: "Stop and return to the first frame") {
+                    live.stop()
+                }
+                TimelineBar(live: live, frameCount: clip.numFrames, fps: clip.fps ?? 24,
+                            compact: false, tint: Theme.Signal.fill,
+                            onScrub: { live.previewScrub($0) })
+                    .frame(maxWidth: .infinity)
+                muteButton
+            }
+        case .movie:
+            HStack(spacing: 10) {
+                playerButton(movie.playing ? "pause.fill" : (movie.finished ? "arrow.clockwise" : "play.fill"),
+                             help: movie.playing ? "Pause" : "Play") {
+                    if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: 0); return }
+                    movie.toggle()
+                    if movie.playing { sound.play(path: clip.path, seconds: movie.position) } else { sound.pause() }
+                }
+                Slider(value: Binding(get: { movieScrub ?? movie.position }, set: { movieScrub = $0 }),
+                       in: 0 ... max(0.1, movieDuration)) { editing in
+                    guard !editing, let target = movieScrub else { return }
+                    movie.seek(to: target)
+                    sound.seek(to: target)
+                    if movie.playing { sound.resume() }
+                    movieScrub = nil
+                }
+                .controlSize(.small)
+                .tint(Theme.Signal.fill)
+                Text(String(format: "%.1f / %.1f s", movieScrub ?? movie.position, movieDuration))
+                    .font(.system(size: 10, design: .monospaced)).monospacedDigit()
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .frame(width: 96, alignment: .trailing)
+                muteButton
+            }
+        case .still:
+            HStack { Spacer() }.frame(height: 30)
+        }
+    }
+
+    private var muteButton: some View {
+        playerButton(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                     help: muted ? "Sound off. Click to hear the clip's audio" : "Click to mute") {
+            muted.toggle()
+        }
+    }
+
+    @ViewBuilder private var statusLine: some View {
+        switch media {
+        case .raw:
+            MonoLabel(text: halfSize ? "HALF RESOLUTION" : "NATIVE RESOLUTION", size: 9.5, tracking: 0.08)
+            Text("·").foregroundStyle(Theme.Text.tertiary)
+            lookButton
+        case .movie:
+            MonoLabel(text: "\(Int(pixelSize.width))×\(Int(pixelSize.height)) PREVIEW"
+                      + (clip.isStock ? "" : (model.showLog ? " · LOG" : " · REC709")), size: 9.5, tracking: 0.08)
+        case .still:
+            MonoLabel(text: still == nil ? "LOADING…" : "\(Int(pixelSize.width))×\(Int(pixelSize.height))",
+                      size: 9.5, tracking: 0.08)
+        }
+    }
+
+    private var zoomButton: some View {
+        Button(zoom == nil ? "100%" : "Fit") {
+            zoom = zoom == nil ? 1 : nil
+        }
+        .buttonStyle(SheetButtonStyle(kind: .plain))
+        .keyboardShortcut("z", modifiers: [])
+        .help(zoom == nil ? "See real pixels: 100%, then drag to look around (Z, or double-click the picture)"
+                          : "Back to the whole picture (Z)")
+    }
+
+    @ViewBuilder private var zoomBadge: some View {
+        if let zoom {
+            Menu {
+                ForEach([1.0, 2.0, 4.0], id: \.self) { z in
+                    Button("\(Int(z * 100))%") { self.zoom = z }
+                }
+                Button("Fit") { self.zoom = nil }
+            } label: {
+                MonoLabel(text: "\(Int(zoom * 100))%", size: 9.5, tracking: 0.08, ink: .white)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(Capsule().fill(Color.black.opacity(0.6)))
+        }
     }
 
     /// The status row's look, as a borderless mono button that opens the same picker as the toolbar.
@@ -265,24 +501,80 @@ struct ExpandedPlayerSheet: View {
         }
     }
 
-    private func start() {
-        live.play(path: clip.path, width: clip.width, height: clip.height,
-                  fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: request.rotation,
-                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook) : model.activeLook,
-                  maxWidth: halfSize ? max(320, clip.width / 2) : 0)
-    }
-
-    private func playerButton(_ glyph: String, help: String, action: @escaping () -> Void) -> some View {
+    private func playerButton(_ glyph: String, help: String, disabled: Bool = false,
+                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: glyph)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.Text.primary)
+                .foregroundStyle(disabled ? Theme.Text.tertiary : Theme.Text.primary)
                 .frame(width: 32, height: 30)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.Surface.field))
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .disabled(disabled)
         .help(help)
+    }
+}
+
+/// A picture that fits its frame, or sits at a real-pixel zoom (1 = one image pixel per screen pixel) and is
+/// dragged around. Double-click toggles between fit and 100% at the point clicked.
+struct ZoomStage<Content: View>: View {
+    let pixels: CGSize
+    @Binding var zoom: Double?
+    /// The image point (0…1 on each axis) at the centre of the frame.
+    @Binding var focus: CGPoint
+    @ViewBuilder let content: () -> Content
+    @Environment(\.displayScale) private var displayScale
+    @State private var dragFrom: CGPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            let fit = min(geo.size.width / pixels.width, geo.size.height / pixels.height)
+            let perPixel = zoom.map { $0 / displayScale } ?? fit
+            let size = CGSize(width: pixels.width * perPixel, height: pixels.height * perPixel)
+            let f = clamped(focus, size: size, frame: geo.size)
+            content()
+                .frame(width: size.width, height: size.height)
+                .position(x: geo.size.width / 2 + (0.5 - f.x) * size.width,
+                          y: geo.size.height / 2 + (0.5 - f.y) * size.height)
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture(count: 2).onEnded { tap in
+                    if zoom == nil {
+                        // The point under the pointer comes to the middle at 100%.
+                        let ox = (geo.size.width - size.width) / 2, oy = (geo.size.height - size.height) / 2
+                        focus = CGPoint(x: min(1, max(0, (tap.location.x - ox) / size.width)),
+                                        y: min(1, max(0, (tap.location.y - oy) / size.height)))
+                        zoom = 1
+                    } else {
+                        zoom = nil
+                        focus = CGPoint(x: 0.5, y: 0.5)
+                    }
+                })
+                .simultaneousGesture(DragGesture(minimumDistance: 2).onChanged { drag in
+                    guard zoom != nil else { return }
+                    let start = dragFrom ?? f
+                    if dragFrom == nil { dragFrom = f }
+                    focus = clamped(CGPoint(x: start.x - drag.translation.width / size.width,
+                                            y: start.y - drag.translation.height / size.height),
+                                    size: size, frame: geo.size)
+                }.onEnded { _ in dragFrom = nil })
+                .onHover { inside in
+                    guard zoom != nil else { return }
+                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                }
+        }
+        .clipped()
+    }
+
+    /// Keeps the picture covering the frame: no dragging it off into black.
+    private func clamped(_ p: CGPoint, size: CGSize, frame: CGSize) -> CGPoint {
+        func axis(_ v: CGFloat, _ content: CGFloat, _ view: CGFloat) -> CGFloat {
+            guard content > view else { return 0.5 }
+            let half = view / 2 / content
+            return min(1 - half, max(half, v))
+        }
+        return CGPoint(x: axis(p.x, size.width, frame.width), y: axis(p.y, size.height, frame.height))
     }
 }

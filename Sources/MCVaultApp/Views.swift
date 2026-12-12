@@ -279,14 +279,14 @@ struct Poster: View {
         // Keyed on the version too, so rotating a poster reloads it from disk instead of showing
         // the decoded image the view already holds.
         .task(id: "\(id)-\(version)") {
-            let url = VaultPaths.posterURL(id)
+            let url = GradedPosters.url(for: id)
             image = NSImage(contentsOf: url)
             if let image { onLoad?(image.size) }
         }
         // A poster backfilled in the background lands here, so the tile fills in without touching the grid.
         .onReceive(NotificationCenter.default.publisher(for: .mcvaultPosterReady)) { note in
             guard let ready = note.object as? Int64, ready == id else { return }
-            image = NSImage(contentsOf: VaultPaths.posterURL(id))
+            image = NSImage(contentsOf: GradedPosters.url(for: id))
             if let image { onLoad?(image.size) }
         }
     }

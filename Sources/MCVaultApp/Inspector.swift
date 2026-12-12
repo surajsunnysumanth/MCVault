@@ -1308,9 +1308,11 @@ private struct ToolStrip: View {
                 if bulk.isBulk {
                     proxy
                 } else {
-                    ApertureButton(glyph: "arrow.up.left.and.arrow.down.right", dim: offline || movie,
-                                   help: movie ? "\(clip.isStock ? "This movie" : "DirectLog") plays in this panel; the expanded player is for raw clips"
-                                               : "Open at full resolution in the expanded player") { model.openPlayerWindow(clip) }
+                    ApertureButton(glyph: "arrow.up.left.and.arrow.down.right", dim: offline,
+                                   help: "Open large, with ‹ › to step through the clips and zoom to 100%") {
+                        if movie { model.stopPreview() }   // the expanded viewer plays its own copy
+                        model.openPlayerWindow(clip)
+                    }
                 }
             }
             HStack(spacing: 6) {
