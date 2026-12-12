@@ -534,6 +534,39 @@ extension View {
 
 /// `.mbtn`: a sheet's push button. `.plain` is graphite, `.defaultWhite` is the graphite accent's default
 /// (white), `.send` is the orange Send — the only orange in any sheet.
+/// A two- or three-way switch drawn like the sheet's own buttons: a graphite track, the chosen segment lit.
+/// Used where AppKit's segmented control reads ambiguously in the dark theme (which half is on?).
+struct ApertureSegmented<Value: Hashable>: View {
+    let options: [(value: Value, title: String)]
+    @Binding var selection: Value
+    var height: CGFloat = 30
+    var segmentWidth: CGFloat = 52
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let option = options[i]
+                let on = option.value == selection
+                Button { selection = option.value } label: {
+                    Text(option.title)
+                        .font(Theme.Typography.system(height < 28 ? 11.5 : 12.5,
+                                                      weight: on ? Theme.Typography.weightSemibold : Theme.Typography.weightRegular))
+                        .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                        .frame(width: segmentWidth, height: height - 4)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(on ? Color(nsColor: Theme.color("#4a4d54")) : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.Surface.field))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(Color.black.opacity(0.6), lineWidth: 0.5))
+    }
+}
+
 struct SheetButtonStyle: ButtonStyle {
     enum Kind { case plain, defaultWhite, send, destructive }
     var kind: Kind = .plain

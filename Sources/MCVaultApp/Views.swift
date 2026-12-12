@@ -168,6 +168,8 @@ struct ClipContextMenu: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
+        Button("Open Large") { model.openPlayerWindow(clip) }
+        Divider()
         if clip.kind == .mlv {
             if let m = model.mlvMount(for: clip) {
                 Button("Unmount DNG sequence") { model.unmountMLV(m) }

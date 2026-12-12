@@ -77,8 +77,11 @@ struct ExpandedPlayerRequest: Identifiable {
 /// The expanded viewer, presented as an Aperture sheet rather than a separate window: any clip in the
 /// library, at full size, with ‹ › (or the arrow keys) to step through the view and zoom to see real pixels.
 ///
-/// A raw clip plays through the engine (with Develop beside it for MotionCam), a movie through the frame
-/// strip, a still as the photograph. The sheet owns its players and stops them on every exit path and on
+/// Every kind of clip gets the same sheet: the picture, and beside it a column with two tabs. Review holds
+/// the inspector's own stars, labels, Pick / Reject, tags and note, so a cull can go clip by clip here with
+/// P / X / U advancing as they do in the library. Develop holds the grade, for MotionCam raw only for now.
+///
+/// A raw clip plays through the engine, a movie through the frame strip, a still as the photograph. The sheet owns its players and stops them on every exit path and on
 /// every step: Close, Escape, ‹ ›, or the sheet being dismissed by the system.
 struct ExpandedPlayerSheet: View {
     let request: ExpandedPlayerRequest
@@ -92,6 +95,7 @@ struct ExpandedPlayerSheet: View {
     @State private var still: NSImage?
     @State private var movieScrub: Double?
     @State private var halfSize = false
+    @AppStorage("expandedViewerTab") private var tabChoice = Tab.review.rawValue
     @State private var showLooks = false
     @State private var showExport = false
     @State private var zoom: Double?          // nil: fit; else image pixels per screen pixel (1 = 100%)
@@ -106,6 +110,7 @@ struct ExpandedPlayerSheet: View {
         _zoom = State(initialValue: AppSnapshot.active ? AppSnapshot.expandedZoom : nil)
     }
 
+    enum Tab: String { case review, develop }
     private enum Media { case raw, movie, still }
     private var media: Media {
         switch clip.format {
@@ -124,8 +129,22 @@ struct ExpandedPlayerSheet: View {
         return "\(clip.kind.rawValue.uppercased()) · \(size) · \(fps) · \(clip.numFrames.formatted()) FR"
     }
 
-    /// MotionCam raw clips get the Develop column beside the picture.
+    /// MotionCam raw clips can be developed; everything else is reviewed only.
     private var develops: Bool { clip.kind == .mcraw }
+
+    /// The tab on show: the last one chosen, as long as this clip has it.
+    private var tab: Tab {
+        if let forced = AppSnapshot.active ? AppSnapshot.expandedTab.flatMap(Tab.init(rawValue:)) : nil {
+            return develops ? forced : .review
+        }
+        return develops ? (Tab(rawValue: tabChoice) ?? .review) : .review
+    }
+
+    /// The clip as the library holds it now, so a flag or tag set here shows at once.
+    private var current: Clip { model.clips.first { $0.id == clip.id } ?? clip }
+
+    /// The side column's width, the same for every kind of clip so stepping never resizes the sheet.
+    private static let columnWidth: CGFloat = 280
 
     private var index: Int? { model.clips.firstIndex { $0.id == clip.id } }
     private var previous: Clip? { index.flatMap { $0 > 0 ? model.clips[$0 - 1] : nil } }
@@ -134,20 +153,28 @@ struct ExpandedPlayerSheet: View {
     var body: some View {
         HStack(spacing: 0) {
             player
-            if develops {
-                Rectangle().fill(Theme.Surface.hairline).frame(width: 1)
-                DevelopPanel(clip: clip, model: model, develop: model.develop)
-                    .frame(width: 280)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 22)
-                    .padding(.bottom, 18)
-            }
+            Rectangle().fill(Theme.Surface.hairline).frame(width: 1)
+            column
+                .frame(width: Self.columnWidth)
+                .padding(.horizontal, 18)
+                .padding(.top, 22)
+                .padding(.bottom, 18)
         }
-        .frame(width: develops ? 980 + 317 : 980, height: 800)
+        .frame(width: 980 + Self.columnWidth + 37, height: 800)
         .background(Theme.Surface.sheet)
+        .modifier(ViewerKeys { key in
+            switch key {
+            case .cull(let action): cull(action)
+            case .previous: step(to: previous)
+            case .next: step(to: next)
+            case .zoom: zoom = zoom == nil ? 1 : nil
+            }
+        })
         .onAppear {
             live.isMuted = muted
             sound.isMuted = muted
+            // Review acts on the selection: make it this clip and only this one.
+            if model.selection != clip.id || model.selectedIds.count > 1 { model.selectOnly(clip.id) }
             open()
         }
         .onChange(of: muted) { _, new in live.isMuted = new; sound.isMuted = new }
@@ -159,6 +186,97 @@ struct ExpandedPlayerSheet: View {
         }
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
         .onDisappear { close() }
+    }
+
+    // MARK: side column
+
+    private var column: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            tabBar
+                .padding(.bottom, 14)
+            switch tab {
+            case .review:
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ReviewBlock(clip: current, model: model, bulk: InspectorBulk(count: 1, clips: [current]),
+                                    headed: false)
+                        cullingHint
+                            .padding(.top, 18)
+                    }
+                }
+            case .develop:
+                DevelopPanel(clip: clip, model: model, develop: model.develop, titled: false)
+            }
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// REVIEW · DEVELOP, as mono tabs with the chosen one underlined. Develop is plainly there but dim for a
+    /// clip it cannot grade yet, and says why.
+    private var tabBar: some View {
+        HStack(spacing: 16) {
+            tabButton(.review, title: "Review", enabled: true,
+                      help: "Rating, label, Pick / Reject, tags and a note")
+            tabButton(.develop, title: "Develop", enabled: develops,
+                      help: develops ? "White balance, tone and colour for this clip"
+                          : "Colour tools are for MotionCam raw clips; stills and movies get them later")
+            Spacer(minLength: 0)
+            if tab == .develop {
+                let g = model.develop.grade
+                MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
+                          ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
+            } else {
+                MonoLabel(text: ReviewBlock(clip: current, model: model,
+                                            bulk: InspectorBulk(count: 1, clips: [current])).headline,
+                          size: 9.5, tracking: 0.1)
+            }
+        }
+        .frame(height: 22)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
+    }
+
+    private func tabButton(_ which: Tab, title: String, enabled: Bool, help: String) -> some View {
+        let on = tab == which
+        return Button { tabChoice = which.rawValue } label: {
+            MonoLabel(text: title, size: 10, tracking: 0.12,
+                      ink: on ? Theme.Text.primary : enabled ? Theme.Text.secondary : Theme.Text.tertiary.opacity(0.6))
+                .frame(maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    if on { Rectangle().fill(Theme.Text.primary).frame(height: 1.5) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help(help)
+    }
+
+    /// The keys, where somebody culling looks for them.
+    private var cullingHint: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MonoLabel(text: "Keys", tracking: 0.12)
+            ForEach([("P", "Pick, then the next clip"), ("X", "Reject, then the next clip"),
+                     ("U", "Clear the flag"), ("← →", "Previous / next clip"), ("Z", "100% / fit")], id: \.0) { key, what in
+                HStack(spacing: 10) {
+                    Text(key)
+                        .font(Theme.Typography.mono(10))
+                        .foregroundStyle(Theme.Text.secondary)
+                        .frame(width: 34, alignment: .leading)
+                    Text(what)
+                        .font(Theme.Typography.system(Theme.Typography.caption))
+                        .foregroundStyle(Theme.Text.tertiary)
+                }
+            }
+        }
+    }
+
+    /// One culling keystroke: flag this clip as the library would, then follow the library to the clip after.
+    private func cull(_ action: Culling.Action) {
+        model.selectOnly(clip.id)
+        model.flagAndAdvance(action)
+        guard let next = model.selection, next != clip.id,
+              let target = model.clips.first(where: { $0.id == next }) else { return }
+        step(to: target)
     }
 
     // MARK: stepping
@@ -252,13 +370,11 @@ struct ExpandedPlayerSheet: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     playerButton("chevron.left", help: "Previous clip (←)", disabled: previous == nil) { step(to: previous) }
-                        .keyboardShortcut(.leftArrow, modifiers: [])
                     if let index {
                         MonoLabel(text: "\(index + 1) / \(model.clips.count)", size: 9.5, tracking: 0.06)
                             .frame(minWidth: 64)
                     }
                     playerButton("chevron.right", help: "Next clip (→)", disabled: next == nil) { step(to: next) }
-                        .keyboardShortcut(.rightArrow, modifiers: [])
                 }
                 Button("Close") {
                     close()
@@ -292,6 +408,7 @@ struct ExpandedPlayerSheet: View {
                 HStack(spacing: 8) {
                     statusLine
                     Spacer(minLength: 0)
+                    if media == .raw { resolutionPicker }
                     zoomButton
                     if clip.kind == .mcraw {
                         Button("Export…") { showExport = true }
@@ -312,12 +429,6 @@ struct ExpandedPlayerSheet: View {
                         .help(model.develop.grade.isDefault || model.develop.clipId != clip.id
                               ? "Capture the frame on screen as a full-frame DNG next to the clip"
                               : "Capture the frame on screen as a full-frame DNG next to the clip, carrying this grade")
-                    }
-                    if media == .raw {
-                        Button(halfSize ? "Full size" : "Half size") {
-                            halfSize.toggle()
-                        }
-                        .buttonStyle(SheetButtonStyle(kind: .plain))
                     }
                 }
             }
@@ -442,8 +553,6 @@ struct ExpandedPlayerSheet: View {
     @ViewBuilder private var statusLine: some View {
         switch media {
         case .raw:
-            MonoLabel(text: halfSize ? "HALF RESOLUTION" : "NATIVE RESOLUTION", size: 9.5, tracking: 0.08)
-            Text("·").foregroundStyle(Theme.Text.tertiary)
             lookButton
         case .movie:
             MonoLabel(text: "\(Int(pixelSize.width))×\(Int(pixelSize.height)) PREVIEW"
@@ -454,12 +563,19 @@ struct ExpandedPlayerSheet: View {
         }
     }
 
+    /// Full or half decode resolution. Half decodes a quarter of the pixels, for smoother playback on a long
+    /// clip; 100% then means a pixel of the half-size picture.
+    private var resolutionPicker: some View {
+        ApertureSegmented(options: [(false, "Full"), (true, "Half")], selection: $halfSize)
+            .help(halfSize ? "Decoding at half resolution: smoother on a long clip"
+                           : "Decoding every pixel. Half is smoother on a long clip")
+    }
+
     private var zoomButton: some View {
         Button(zoom == nil ? "100%" : "Fit") {
             zoom = zoom == nil ? 1 : nil
         }
         .buttonStyle(SheetButtonStyle(kind: .plain))
-        .keyboardShortcut("z", modifiers: [])
         .help(zoom == nil ? "See real pixels: 100%, then drag to look around (Z, or double-click the picture)"
                           : "Back to the whole picture (Z)")
     }

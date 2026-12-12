@@ -1276,7 +1276,7 @@ private struct ToolStrip: View {
 
     var body: some View {
         if !bulk.isBulk, clip.kind == .still {
-            // A still keeps only what applies to a picture: turning its poster. No expanded player, DNG
+            // A still keeps what applies to a picture: turning its poster and opening it large. No DNG
             // still or proxy, because each of those is about frames it does not have.
             HStack(spacing: 6) {
                 ApertureButton(title: "Left", glyph: "arrow.counterclockwise", help: "Rotate poster left (⌘[)") {
@@ -1285,6 +1285,7 @@ private struct ToolStrip: View {
                 ApertureButton(title: "Right", glyph: "arrow.clockwise", help: "Rotate poster right (⌘])") {
                     model.rotateSelection(turns: 1)
                 }
+                expand
             }
         } else {
             tools
@@ -1308,11 +1309,7 @@ private struct ToolStrip: View {
                 if bulk.isBulk {
                     proxy
                 } else {
-                    ApertureButton(glyph: "arrow.up.left.and.arrow.down.right", dim: offline,
-                                   help: "Open large, with ‹ › to step through the clips and zoom to 100%") {
-                        if movie { model.stopPreview() }   // the expanded viewer plays its own copy
-                        model.openPlayerWindow(clip)
-                    }
+                    expand
                 }
             }
             HStack(spacing: 6) {
@@ -1335,6 +1332,14 @@ private struct ToolStrip: View {
         }
     }
 
+    /// The expanded viewer, the same button in the same place for every kind of clip.
+    private var expand: some View {
+        ApertureButton(glyph: "arrow.up.left.and.arrow.down.right", dim: offline,
+                       help: "Open large to review and cull: ‹ › step through the clips, P / X flag, zoom to 100%") {
+            model.openPlayerWindow(clip)
+        }
+    }
+
     private var proxy: some View {
         let movie = !clip.hasRawFrames
         let readyHelp = clip.isStock ? "A stock camera file is already edit-ready — there is no proxy to bake"
@@ -1349,11 +1354,13 @@ private struct ToolStrip: View {
 }
 
 /// `.blk#review`: stars, labels, Pick and Reject, tags and the note. In bulk it applies to the selection
-/// and says where the selection disagrees.
-private struct ReviewBlock: View {
+/// and says where the selection disagrees. The expanded viewer's Review tab shows the same block.
+struct ReviewBlock: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     let bulk: InspectorBulk
+    /// False under the expanded viewer's Review tab, which carries the summary itself.
+    var headed = true
     @State private var showNewTag = false
     @State private var newTagText = ""
 
@@ -1378,8 +1385,10 @@ private struct ReviewBlock: View {
         let label = shared(\.label) ?? nil
         let flag = shared(\.flag) ?? 0
         VStack(alignment: .leading, spacing: 0) {
-            BlockHead(title: bulk.isBulk ? "Review · applies to \(bulk.count)" : "Review",
-                      note: summary(rating: rating, label: label, flag: flag))
+            if headed {
+                BlockHead(title: bulk.isBulk ? "Review · applies to \(bulk.count)" : "Review",
+                          note: summary(rating: rating, label: label, flag: flag))
+            }
 
             HStack(spacing: 0) {
                 stars(rating)
@@ -1431,6 +1440,11 @@ private struct ReviewBlock: View {
         } message: {
             Text("Applied to the whole selection. Tags are lowercase and comma-free.")
         }
+    }
+
+    /// The block's summary line, for a header drawn elsewhere.
+    var headline: String {
+        summary(rating: shared(\.rating) ?? 0, label: shared(\.label) ?? nil, flag: shared(\.flag) ?? 0)
     }
 
     /// `UNRATED · NO LABEL`, `3★ · PICKED · RED`; in bulk, `ALL UNRATED · MIXED FLAGS · NO LABELS`.

@@ -106,3 +106,46 @@ extension View {
         modifier(CullingKeyMonitor(model: model))
     }
 }
+
+/// The keys inside the expanded viewer, a sheet, where the library's monitor stands aside: the culling letters
+/// (`P`, `X`, `⇧X`, `U`), ← → to step, and `Z` to zoom.
+///
+/// Not key equivalents on purpose, for the reason the library's are not: an equivalent fires before the field
+/// editor sees the keystroke, so a `z` or an arrow typed into the note would zoom or step instead. Typing in a
+/// field (a note, a new tag) is typing.
+struct ViewerKeys: ViewModifier {
+    enum Key { case cull(Culling.Action), previous, next, zoom }
+    let onKey: (Key) -> Void
+    @State private var monitor: Any?
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard monitor == nil else { return }
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                    handle(event) ? nil : event
+                }
+            }
+            .onDisappear {
+                if let monitor { NSEvent.removeMonitor(monitor) }
+                monitor = nil
+            }
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        // Only the viewer's own sheet, and only while nothing is attached to it (an alert, the New tag prompt).
+        guard let window = NSApp.keyWindow, window.sheetParent != nil, window.attachedSheet == nil else { return false }
+        if let responder = window.firstResponder, responder is NSText || responder is NSTextView { return false }
+        switch event.keyCode {
+        case 123: onKey(.previous); return true
+        case 124: onKey(.next); return true
+        default: break
+        }
+        guard let characters = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        if characters == "z", !event.modifierFlags.contains(.shift) { onKey(.zoom); return true }
+        guard let action = Culling.action(for: characters) else { return false }
+        onKey(.cull((action == .reject && event.modifierFlags.contains(.shift)) ? .pick : action))
+        return true
+    }
+}
