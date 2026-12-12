@@ -43,6 +43,10 @@ final class MovieFrameStrip: ObservableObject {
     /// Longest edge of the decoded frame. A strip is not a grading monitor; 560 px is plenty and keeps the
     /// CPU cost of decoding a 4K ProRes file at 24 fps trivial.
     static let target = 560
+    /// The expanded viewer's frames: big enough to fill it and to zoom into, still cheap for ffmpeg to pipe.
+    static let expandedTarget = 1920
+    /// Longest edge of frames from the next `open`.
+    var maxEdge = MovieFrameStrip.target
 
     func open(path: String, width: Int, height: Int, rotation: Int,
               fps: Double = 24, duration: Double = 0, look: DirectLogCST.Profile? = nil) {
@@ -55,7 +59,7 @@ final class MovieFrameStrip: ObservableObject {
         let turned = rotation == 90 || rotation == 270
         let displayW = turned ? height : width
         let displayH = turned ? width : height
-        let scale = Double(Self.target) / Double(max(displayW, displayH))
+        let scale = min(1, Double(maxEdge) / Double(max(displayW, displayH)))
         var w = Int((Double(displayW) * scale).rounded())
         var h = Int((Double(displayH) * scale).rounded())
         w -= w % 2; h -= h % 2                      // yuv420 needs even dimensions

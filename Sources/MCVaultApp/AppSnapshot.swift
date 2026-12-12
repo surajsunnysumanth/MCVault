@@ -44,6 +44,11 @@ enum AppSnapshot {
 
     /// True while a snapshot is being built; read by the model to leave background work alone.
     static var active = false
+    /// `--graded-posters`: render the graded posters and wait for them before drawing. Without it a snapshot
+    /// starts no decoder for them, so it can never exit with one still running.
+    static var renderGradedPosters = false
+    /// `--zoom 1`: the expanded viewer drawn at that zoom, centred.
+    static var expandedZoom: Double?
 
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
     /// over an offscreen window: the only other way to see that state is to ask a person to look.
@@ -81,6 +86,15 @@ enum AppSnapshot {
             return CGSize(width: parts[0], height: parts[1])
         }()
         if let tile = Double(value("--tile") ?? "180") { model.tileWidth = CGFloat(tile) }
+        if argv.contains("--graded-posters") {
+            renderGradedPosters = true
+            model.refreshGradedPosters()
+            let deadline = Date().addingTimeInterval(180)
+            while (model.gradedPosterRunning || !model.gradedPosterQueue.isEmpty) && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            }
+            print("snapshot: graded posters \(GradedPosters.readyCount) ready")
+        }
         // `--hover <name>` leaves that phone tile's Preview pill up (see `hoveredPhoneTile`).
         if let clip = value("--hover") { hoveredPhoneTile = clip }
         // `--volume Vault` and `--folder <path>` land where a person would have clicked, so the screenshots
@@ -120,6 +134,11 @@ enum AppSnapshot {
         if target != .phone, target != .phonegrid, let n = Int(value("--select") ?? "") {
             model.clearSelection()
             for (i, clip) in model.clips.prefix(n).enumerated() { model.click(clip, command: i > 0) }
+        }
+        expandedZoom = value("--zoom").flatMap(Double.init)
+        if let raw = value("--select-id"), let id = Int64(raw), let clip = model.clips.first(where: { $0.id == id }) {
+            model.clearSelection()
+            model.click(clip)
         }
         // `--dng-demo`: draw the post-export confirmation without running a mount or writing a file.
         if argv.contains("--dng-demo"), let clip = model.selectedClip ?? model.clips.first {

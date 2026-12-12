@@ -47,7 +47,8 @@ public enum PosterGenerator {
         r.frameCount > 2 ? min(r.frameCount - 1, r.frameCount / 2) : 0
     }
 
-    public static func render(_ r: Request, to url: URL, maxWidth: Int = 960) -> Outcome {
+    /// `look`: a raw clip's poster through this look (a graded poster's grade cube) instead of the still look.
+    public static func render(_ r: Request, to url: URL, maxWidth: Int = 960, look: ResolvedLook? = nil) -> Outcome {
         guard FileManager.default.fileExists(atPath: r.path) else { return .failed("file missing") }
         if r.kind == .movie { return renderMovie(r, to: url, maxWidth: maxWidth) }
         if r.kind == .still { return renderStill(path: r.path, to: url, maxWidth: maxWidth) }
@@ -80,7 +81,7 @@ public enum PosterGenerator {
             // poster frame, so the first frame delivered is the one wanted.
             try src.start(path: r.path, width: r.width, height: r.height, fps: r.fps,
                           rotationDegrees: r.rotation, maxWidth: maxWidth, frameCount: 0,
-                          log: true, startFrame: frame)
+                          log: look == nil, look: look, startFrame: frame)
         } catch {
             return .failed("decode: \(error)")
         }

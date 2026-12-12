@@ -28,6 +28,8 @@ final class DevelopState: ObservableObject {
     private var cubeURL: URL?
     private var counter = 0
     private var saveWork: DispatchWorkItem?
+    private var posterWork: DispatchWorkItem?
+    private var settleWork: DispatchWorkItem?
     private var pushWork: DispatchWorkItem?
     private var lastPush = Date.distantPast
     static let pausedInterval = 0.3
@@ -127,17 +129,24 @@ final class DevelopState: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 
-    private func push() {
+    /// While dragging: the 33³ draft, fast to build. Once the sliders rest: 65³, the table an export uses.
+    private func push(final: Bool = false) {
         let targets = players
         guard let model, !targets.isEmpty else { return }
         lastPush = Date()
         let fallback = model.activeLook
-        let look = (grade.isDefault || showBefore) ? fallback : (makeLook(fallback: fallback) ?? fallback)
+        let size = final ? GradeCube.finalSize : GradeCube.draftSize
+        let look = (grade.isDefault || showBefore) ? fallback : (makeLook(fallback: fallback, size: size) ?? fallback)
         for player in targets { player.look = look }
+        settleWork?.cancel()
+        guard !final, !grade.isDefault, !showBefore else { return }
+        let work = DispatchWorkItem { [weak self] in Task { @MainActor in self?.push(final: true) } }
+        settleWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
     }
 
     /// Builds the 33³ table and writes it under a fresh name: the renderers cache tables by path.
-    private func makeLook(fallback: ResolvedLook) -> ResolvedLook? {
+    private func makeLook(fallback: ResolvedLook, size: Int = GradeCube.finalSize) -> ResolvedLook? {
         var lookCube: CubeFile?
         var g = grade
         if fallback.userID != nil, let url = fallback.cubeURL() {
@@ -146,7 +155,7 @@ final class DevelopState: ObservableObject {
         } else {
             g.lookID = nil
         }
-        let cube = GradeCube.build(grade: g, colour: colour, look: lookCube, size: GradeCube.draftSize)
+        let cube = GradeCube.build(grade: g, colour: colour, look: lookCube, size: size)
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         counter += 1
@@ -182,6 +191,12 @@ final class DevelopState: ObservableObject {
         if graded != model.gradedFingerprints.contains(fingerprint) {
             if graded { model.gradedFingerprints.insert(fingerprint) } else { model.gradedFingerprints.remove(fingerprint) }
         }
+        // The thumbnail follows once the sliders have rested: one poster render, not one per drag step.
+        posterWork?.cancel()
+        let fp = fingerprint
+        let work = DispatchWorkItem { [weak model] in Task { @MainActor in model?.refreshGradedPosters(only: [fp]) } }
+        posterWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 }
 
