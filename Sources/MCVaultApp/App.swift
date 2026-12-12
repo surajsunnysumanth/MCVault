@@ -2171,6 +2171,7 @@ final class LibraryModel: ObservableObject {
         // Every kind opens: a raw clip plays through the engine, a movie through the frame strip, a still
         // as the photograph. A raw clip whose file is gone shows its poster and says why.
         guard playable(clip) else { return }
+        if movieClip?.id == clip.id { stopPreview() }   // the expanded viewer plays its own copy of a movie
         let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
         expandedPlayer = ExpandedPlayerRequest(clip: clip, rotation: rotation ?? 0)
     }

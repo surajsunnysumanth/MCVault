@@ -212,19 +212,23 @@ struct DevelopPanel: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     @ObservedObject var develop: DevelopState
+    /// False under the expanded viewer's tabs, which already say "Develop" and whether it is edited.
+    var titled = true
 
     var body: some View {
         let g = develop.grade
         let asShotK = develop.colour?.asShot.temperature ?? 6500
         let asShotTint = develop.colour?.asShot.tint ?? 0
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                MonoLabel(text: "Develop", size: 10, tracking: 0.12, ink: Theme.Text.secondary)
-                Spacer()
-                MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
-                          ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
+            if titled {
+                HStack {
+                    MonoLabel(text: "Develop", size: 10, tracking: 0.12, ink: Theme.Text.secondary)
+                    Spacer()
+                    MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
+                              ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
+                }
+                .padding(.bottom, 6)
             }
-            .padding(.bottom, 6)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -328,14 +332,9 @@ struct DevelopPanel: View {
                 .font(Theme.Typography.system(Theme.Typography.caption))
                 .foregroundStyle(Theme.Text.secondary)
             Spacer()
-            Picker("", selection: Binding(get: { g.base }, set: { b in develop.update { $0.base = b } })) {
-                Text("Raw").tag(Grade.Base.raw)
-                Text("Standard").tag(Grade.Base.standard)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: 150)
+            ApertureSegmented(options: [(Grade.Base.raw, "Raw"), (Grade.Base.standard, "Standard")],
+                              selection: Binding(get: { g.base }, set: { b in develop.update { $0.base = b } }),
+                              height: 24, segmentWidth: 72)
         }
         .padding(.vertical, 3)
         .help("Raw: highlights roll off gently, so everything the camera recorded stays visible. "

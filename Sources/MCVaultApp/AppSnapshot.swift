@@ -49,6 +49,8 @@ enum AppSnapshot {
     static var renderGradedPosters = false
     /// `--zoom 1`: the expanded viewer drawn at that zoom, centred.
     static var expandedZoom: Double?
+    /// `--tab review|develop`: the expanded viewer's side tab.
+    static var expandedTab: String?
 
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
     /// over an offscreen window: the only other way to see that state is to ask a person to look.
@@ -136,6 +138,7 @@ enum AppSnapshot {
             for (i, clip) in model.clips.prefix(n).enumerated() { model.click(clip, command: i > 0) }
         }
         expandedZoom = value("--zoom").flatMap(Double.init)
+        expandedTab = value("--tab")
         if let raw = value("--select-id"), let id = Int64(raw), let clip = model.clips.first(where: { $0.id == id }) {
             model.clearSelection()
             model.click(clip)
@@ -266,7 +269,7 @@ enum AppSnapshot {
         case .cache: CGSize(width: 520, height: 560)
         case .send: CGSize(width: 648, height: 720)
         case .mounted: CGSize(width: 620, height: 560)
-        case .expanded: CGSize(width: (model.selectedClip ?? model.clips.first)?.kind == .mcraw ? 1297 : 980, height: 800)
+        case .expanded: CGSize(width: 1297, height: 800)
         case .looks: CGSize(width: 648, height: 600)
         case .export: CGSize(width: 340, height: 330)
         case .picker: CGSize(width: 332, height: model.userLooks.isEmpty ? 330 : 470)
