@@ -73,6 +73,8 @@ public enum GradedExport {
         /// Clockwise degrees, as the catalogue stores it.
         public var rotation: Int
         public var cube: CubeFile
+        /// The grade's regional stage (`GradeRender.make`), run ahead of `cube`.
+        public var local: LocalTone?
         public var preset: Preset
         public var size: Size
         public var output: URL
@@ -80,7 +82,9 @@ public enum GradedExport {
         public var frameLimit: Int
 
         public init(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
-                    cube: CubeFile, preset: Preset, size: Size = .original, output: URL, frameLimit: Int = 0) {
+                    cube: CubeFile, local: LocalTone? = nil, preset: Preset, size: Size = .original, output: URL,
+                    frameLimit: Int = 0) {
+            self.local = local
             self.path = path; self.width = width; self.height = height; self.fps = fps
             self.frameCount = frameCount; self.rotation = rotation; self.cube = cube; self.preset = preset
             self.size = size; self.output = output; self.frameLimit = frameLimit
@@ -146,7 +150,7 @@ public enum GradedExport {
         do {
             renderer = try MetalFrameRenderer(sourceWidth: r.width, sourceHeight: r.height, outWidth: outW,
                                               outHeight: outH, rotation: r.rotation, table: r.cube,
-                                              analytic: false, output: .half16)
+                                              analytic: false, output: .half16, local: r.local)
             slots = try (0 ..< 2).map { _ in try renderer.makeSlot() }
         } catch { throw Failure.setup("\(error)") }
 

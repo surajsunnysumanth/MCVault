@@ -60,7 +60,8 @@ public enum PosterGenerator {
         }
 
         let src = LiveFrameSource()
-        src.renderer = .ffmpeg
+        // A grade's regional stage runs only on the GPU; everything else keeps the ffmpeg chain.
+        src.renderer = look?.local == nil ? .ffmpeg : .metal
         let lock = NSLock()
         var captured: Data?
         var index = 0
@@ -71,6 +72,12 @@ public enum PosterGenerator {
             if captured == nil { captured = Data(bytes: ptr, count: bytes) }
             index += 1
             if captured != nil { done = true }
+            lock.unlock()
+        }
+        src.onPixelBuffer = { pb in
+            lock.lock()
+            if captured == nil { captured = BGRA.read(pb) }
+            done = true
             lock.unlock()
         }
         src.onEnd = { lock.lock(); done = true; lock.unlock() }

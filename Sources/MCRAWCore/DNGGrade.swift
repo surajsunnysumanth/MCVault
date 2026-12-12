@@ -102,7 +102,7 @@ public enum DNGGrade {
         let fields: [(String, Double)] = [("Contrast2012", g.contrast), ("Highlights2012", g.highlights),
                                           ("Shadows2012", g.shadows), ("Whites2012", g.whites),
                                           ("Blacks2012", g.blacks), ("Saturation", g.saturation),
-                                          ("Vibrance", g.vibrance)]
+                                          ("Vibrance", g.vibrance), ("Clarity2012", g.clarity)]
         guard fields.contains(where: { $0.1 != 0 }) else { return nil }
         // Every field, zeros included, so Lightroom's sliders land in a known state; Adobe writes 0 unsigned.
         let attrs = fields.map { name, v -> String in

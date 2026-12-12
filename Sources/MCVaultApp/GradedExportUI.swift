@@ -76,10 +76,11 @@ extension LibraryModel {
         Task { @MainActor in
             let outcome: Result<GradedExport.Result, Error> = await Task.detached(priority: .userInitiated) {
                 let colour = CameraColour.load(url: URL(fileURLWithPath: clip.path))
-                let cube = GradeCube.build(grade: grade, colour: colour, look: job.look, size: GradeCube.finalSize)
+                let render = GradeRender.make(grade: grade, colour: colour, look: job.look, size: GradeCube.finalSize)
                 let request = GradedExport.Request(
                     path: clip.path, width: clip.width, height: clip.height, fps: clip.fps ?? 24,
-                    frameCount: clip.numFrames, rotation: rotation, cube: cube, preset: job.preset, size: job.size,
+                    frameCount: clip.numFrames, rotation: rotation, cube: render.cube, local: render.local,
+                    preset: job.preset, size: job.size,
                     output: GradedExport.outputURL(forClip: clip.path))
                 var last = Date.distantPast
                 do {
