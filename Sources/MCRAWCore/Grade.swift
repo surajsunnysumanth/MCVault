@@ -117,6 +117,19 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 ///      → Apple Log
 ///
 /// Neutralising runs first so its weight reads the decoder's own values, before any slider moves them.
+extension Grade {
+    /// This grade pasted onto a clip whose own grade is `target`. Without `whiteBalance` the target keeps
+    /// its temperature and tint: clips shot under other light usually need their own.
+    public func pasted(onto target: Grade, whiteBalance: Bool) -> Grade {
+        var g = self
+        if !whiteBalance {
+            g.temperature = target.temperature
+            g.tint = target.tint
+        }
+        return g.clamped()
+    }
+}
+
 public struct GradePipeline: Sendable {
     public let grade: Grade
     let whiteBalance: simd_double3x3?

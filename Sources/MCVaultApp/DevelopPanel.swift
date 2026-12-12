@@ -17,6 +17,12 @@ final class DevelopState: ObservableObject {
         didSet { if showBefore != oldValue { push() } }
     }
 
+    /// The copied grade, and the clip it came from (for the panel's "copied from" line).
+    @Published private(set) var clipboard: Grade?
+    @Published private(set) var clipboardSource = ""
+    /// Whether a paste carries white balance. Off by default: clips shot under other light need their own.
+    @Published var pasteWhiteBalance = false
+
     private var fingerprint = ""
     private weak var model: LibraryModel?
     private var cubeURL: URL?
@@ -48,6 +54,23 @@ final class DevelopState: ObservableObject {
         guard !grade.isDefault, !showBefore else { return fallback }
         return makeLook(fallback: fallback) ?? fallback
     }
+
+    func copy(_ grade: Grade, from name: String) {
+        clipboard = grade
+        clipboardSource = name
+    }
+
+    /// Another path wrote this clip's grade (a paste or an undo): show and play the stored one.
+    func reloadIfShowing(fingerprints: Set<String>) {
+        guard clipId != nil, fingerprints.contains(fingerprint) else { return }
+        saveWork?.cancel()
+        saveWork = nil
+        grade = ((try? model?.catalog?.grade(fingerprint: fingerprint)) ?? nil) ?? Grade()
+        push()
+    }
+
+    /// The clip open in the expanded player, if any: Copy and Paste in the menu act on it first.
+    var sheetClip: Int64? { sheetPlayer == nil ? nil : sheetClipId }
 
     func update(_ change: (inout Grade) -> Void) {
         var g = grade
@@ -223,6 +246,22 @@ struct DevelopPanel: View {
                             reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
                     }
 
+                    section("Copy and paste")
+                    if let source = develop.clipboard.map({ _ in develop.clipboardSource }) {
+                        note("Copied from \(source).")
+                    } else {
+                        note("Copy this grade, then paste it here on another clip or on a selection in the library "
+                             + "(right-click, or ⇧⌘V).")
+                    }
+                    Toggle(isOn: $develop.pasteWhiteBalance) {
+                        Text("Paste white balance too")
+                            .font(Theme.Typography.system(Theme.Typography.caption))
+                            .foregroundStyle(Theme.Text.secondary)
+                    }
+                    .toggleStyle(.checkbox)
+                    .padding(.top, 4)
+                    .help("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
+
                     section("DNG still")
                     note("A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
                          + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
@@ -230,6 +269,13 @@ struct DevelopPanel: View {
                 .padding(.bottom, 8)
             }
 
+            HStack(spacing: 8) {
+                ApertureButton(title: "Copy", glyph: "doc.on.doc", dim: g.isDefault,
+                               help: "Copy this clip's grade (⇧⌘C)") { model.copyGrade(from: clip) }
+                ApertureButton(title: "Paste", glyph: "doc.on.clipboard", dim: develop.clipboard == nil,
+                               help: "Paste the copied grade onto this clip (⇧⌘V)") { model.pasteGrade(to: [clip.id]) }
+            }
+            .padding(.top, 10)
             HStack(spacing: 8) {
                 ApertureButton(title: "Before", glyph: develop.showBefore ? "eye.slash" : "eye",
                                on: develop.showBefore, dim: g.isDefault,
@@ -239,7 +285,7 @@ struct DevelopPanel: View {
                 ApertureButton(title: "Reset", glyph: "arrow.counterclockwise", dim: g.isDefault,
                                help: "Back to as shot") { develop.reset() }
             }
-            .padding(.top, 10)
+            .padding(.top, 8)
         }
     }
 

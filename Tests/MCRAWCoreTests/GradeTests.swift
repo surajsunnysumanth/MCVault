@@ -573,3 +573,44 @@ final class ToneZoneTests: XCTestCase {
         XCTAssertGreaterThan(screen(2.47) { $0.contrast = -100 }, 250)
     }
 }
+
+final class GradePasteTests: XCTestCase {
+    func testPasteKeepsTheTargetsWhiteBalanceUnlessAsked() {
+        var source = Grade(); source.exposure = 0.5; source.contrast = 20; source.temperature = 3200; source.tint = 10
+        var target = Grade(); target.temperature = 5600; target.shadows = 40
+        let kept = source.pasted(onto: target, whiteBalance: false)
+        XCTAssertEqual(kept.temperature, 5600)
+        XCTAssertNil(kept.tint)
+        XCTAssertEqual(kept.exposure, 0.5)
+        XCTAssertEqual(kept.shadows, 0, "everything but white balance comes from the copy")
+        let all = source.pasted(onto: target, whiteBalance: true)
+        XCTAssertEqual(all, source)
+    }
+
+    func testPastingAsShotOntoAnAsShotClipStaysDefault() {
+        XCTAssertTrue(Grade().pasted(onto: Grade(), whiteBalance: false).isDefault)
+    }
+
+    func testPasteAndUndoThroughTheCatalogue() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("paste-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let catalog = try Catalog(url: dir.appendingPathComponent("c.db"))
+        var a = Grade(); a.highlights = -60; a.temperature = 4000
+        var b = Grade(); b.temperature = 6000
+        try catalog.setGrade(b, fingerprint: "b")
+        // Paste a onto b and onto an ungraded c, remembering what was there.
+        var undo: [(String, Grade?)] = []
+        for fp in ["b", "c"] {
+            let old = try catalog.grade(fingerprint: fp)
+            try catalog.setGrade(a.pasted(onto: old ?? Grade(), whiteBalance: false), fingerprint: fp)
+            undo.append((fp, old))
+        }
+        XCTAssertEqual(try catalog.grade(fingerprint: "b")?.highlights, -60)
+        XCTAssertEqual(try catalog.grade(fingerprint: "b")?.temperature, 6000)
+        XCTAssertNil(try catalog.grade(fingerprint: "c")?.temperature)
+        for (fp, old) in undo { try catalog.setGrade(old, fingerprint: fp) }
+        XCTAssertEqual(try catalog.grade(fingerprint: "b"), b)
+        XCTAssertNil(try catalog.grade(fingerprint: "c"))
+    }
+}
