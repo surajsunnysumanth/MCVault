@@ -1458,6 +1458,7 @@ private struct ClipLedgerRow: View {
                          + Text(clip.stockOwnerLabel.map { " · \($0.uppercased())" } ?? "").foregroundStyle(Theme.Text.tertiary))
         }
         if model.proxiedIDs.contains(clip.id) { parts.append(Text("PROXY").foregroundStyle(Theme.Text.secondary)) }
+        if model.isGraded(clip) { parts.append(Text("GRADED").foregroundStyle(Theme.Text.secondary)) }
         if clip.kind == .movie, let badge = clip.colourBadge {
             parts.append(Text("\(badge.uppercased())\(clip.codec.map { " · \($0.uppercased())" } ?? "")")
                 .foregroundStyle(Theme.Text.tertiary))

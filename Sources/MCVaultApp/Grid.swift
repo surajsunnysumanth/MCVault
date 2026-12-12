@@ -397,6 +397,7 @@ struct ClipFrame: View {
             FrameTag(text: narrow ? nil : "PARTIAL", led: .warn).help(note.summary + " — " + note.detail)
         }
         if model.proxiedIDs.contains(clip.id), !narrow { FrameTag(text: "PROXY", led: nil) }
+        if model.isGraded(clip), !narrow { FrameTag(text: "GRADED", led: nil).help("Has a Develop grade") }
     }
 
     /// `.cap`: the full name and `24.02 FPS · 3648×2736 · 147 FR · 69 MM`.
