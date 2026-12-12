@@ -176,8 +176,12 @@ final class DevelopState: ObservableObject {
     func flushSave() {
         saveWork?.cancel()
         saveWork = nil
-        guard !fingerprint.isEmpty, let catalog = model?.catalog else { return }
-        try? catalog.setGrade(grade, fingerprint: fingerprint)
+        guard !fingerprint.isEmpty, let model, let catalog = model.catalog else { return }
+        guard (try? catalog.setGrade(grade, fingerprint: fingerprint)) != nil else { return }
+        let graded = !grade.isDefault
+        if graded != model.gradedFingerprints.contains(fingerprint) {
+            if graded { model.gradedFingerprints.insert(fingerprint) } else { model.gradedFingerprints.remove(fingerprint) }
+        }
     }
 }
 

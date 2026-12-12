@@ -30,6 +30,20 @@ extension Catalog {
 
     /// Grades for the given fingerprints; recordings without one are absent. A row that no longer decodes
     /// is skipped rather than failing the whole read.
+    /// Every recording that has a grade: what the Library badges.
+    public func gradedFingerprints() throws -> Set<String> {
+        try createGradesTable()
+        var st: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT fingerprint FROM grades", -1, &st, nil) == SQLITE_OK
+        else { throw Err.prepare("list grades") }
+        defer { sqlite3_finalize(st) }
+        var out = Set<String>()
+        while sqlite3_step(st) == SQLITE_ROW {
+            if let c = sqlite3_column_text(st, 0) { out.insert(String(cString: c)) }
+        }
+        return out
+    }
+
     public func grades(fingerprints: [String]) throws -> [String: Grade] {
         try createGradesTable()
         let wanted = Array(Set(fingerprints.filter { !$0.isEmpty }))

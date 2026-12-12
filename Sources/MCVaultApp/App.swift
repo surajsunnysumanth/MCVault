@@ -929,6 +929,14 @@ final class LibraryModel: ObservableObject {
 
     /// Clips whose proxy file exists right now, so a view can say Proxied / No Proxy without a stat each.
     @Published private(set) var proxiedIDs: Set<Int64> = []
+    /// Recordings with a Develop grade: the Library marks their clips GRADED.
+    @Published var gradedFingerprints: Set<String> = []
+
+    func refreshGraded() { gradedFingerprints = ((try? catalog?.gradedFingerprints()) ?? nil) ?? [] }
+
+    func isGraded(_ clip: Clip) -> Bool {
+        clip.kind == .mcraw && !clip.fingerprint.isEmpty && gradedFingerprints.contains(clip.fingerprint)
+    }
     @Published private(set) var proxyBusy = false
     @Published private(set) var proxyProgress: Double = 0
     @Published private(set) var proxyStatus = ""
@@ -1722,6 +1730,7 @@ final class LibraryModel: ObservableObject {
 
     func reload() {
         refreshProxies()
+        refreshGraded()
         checkAppUpdateIfNeeded()
         guard let catalog else { return }
         problems = []
