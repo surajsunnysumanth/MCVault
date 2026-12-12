@@ -3,13 +3,26 @@ import simd
 
 /// One clip's Develop settings. Stored per recording (content fingerprint), so copies share it.
 ///
-/// Every control is pointwise, so the whole grade, the output transform and an optional look compile into
-/// one 3D table keyed by the decoder's Apple Log (`GradeCube`), the same kind of table both renderers
-/// already read. A default grade reproduces the standard look exactly.
+/// Most controls are pointwise and compile, with the output transform and an optional look, into one 3D
+/// table keyed by the decoder's Apple Log (`GradeCube`). Highlights, Shadows and Clarity are regional: they
+/// read each pixel's neighbourhood, so they run on the GPU ahead of the table (`LocalTone`). `GradeRender`
+/// builds both halves.
 public struct Grade: Codable, Equatable, Hashable, Sendable {
-    public static let currentVersion = 1
+    public static let currentVersion = 2
+
+    /// Where the grade starts from.
+    public enum Base: String, Codable, Sendable, CaseIterable {
+        /// A raw developer's start: the standard look below the upper highlights, then a shoulder that rolls
+        /// everything the camera recorded (up to Apple Log's ceiling) under display white instead of clipping it.
+        case raw
+        /// Apple Log to Rec.709 exactly as Resolve's conversion shows it, clipping 2.5 stops over grey.
+        case standard
+    }
 
     public var version = Grade.currentVersion
+    /// New grades start raw. Grades stored before there was a choice decode as `.standard`, so they keep the
+    /// picture they were made on.
+    public var base: Base = .raw
     /// White balance as the light's colour temperature, Kelvin. Nil is as shot.
     public var temperature: Double?
     /// DNG tint: positive magenta, negative green. Nil is as shot.
@@ -30,6 +43,8 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
     public var saturation: Double = 0
     /// −100…+100: like saturation, but weighted towards colours that are not already saturated.
     public var vibrance: Double = 0
+    /// −100…+100: local contrast in the midtones; texture and edges against their surroundings.
+    public var clarity: Double = 0
     /// 0…1. Neutralises colour in clipped highlights while the grade pulls them down (S2: the decoder leaves
     /// raw-clipped areas as a purple plateau that Exposure and Highlights would otherwise expose).
     public var neutraliseClipped: Double = 1
@@ -61,6 +76,7 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         g.blacks = c(blacks, Self.toneRange)
         g.saturation = c(saturation, Self.toneRange)
         g.vibrance = c(vibrance, Self.toneRange)
+        g.clarity = c(clarity, Self.toneRange)
         g.neutraliseClipped = c(neutraliseClipped, 0 ... 1)
         g.lookStrength = c(lookStrength, 0 ... 1)
         return g
@@ -68,13 +84,14 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 
     // A grade written by an older or newer build may lack keys; missing ones take their defaults.
     enum CodingKeys: String, CodingKey {
-        case version, temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation, vibrance
-        case neutraliseClipped, lookID, lookStrength
+        case version, base, temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation
+        case vibrance, clarity, neutraliseClipped, lookID, lookStrength
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
+        base = try c.decodeIfPresent(Base.self, forKey: .base) ?? .standard
         temperature = try c.decodeIfPresent(Double.self, forKey: .temperature)
         tint = try c.decodeIfPresent(Double.self, forKey: .tint)
         exposure = try c.decodeIfPresent(Double.self, forKey: .exposure) ?? 0
@@ -85,6 +102,7 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         blacks = try c.decodeIfPresent(Double.self, forKey: .blacks) ?? 0
         saturation = try c.decodeIfPresent(Double.self, forKey: .saturation) ?? 0
         vibrance = try c.decodeIfPresent(Double.self, forKey: .vibrance) ?? 0
+        clarity = try c.decodeIfPresent(Double.self, forKey: .clarity) ?? 0
         neutraliseClipped = try c.decodeIfPresent(Double.self, forKey: .neutraliseClipped) ?? 1
         lookID = try c.decodeIfPresent(String.self, forKey: .lookID)
         lookStrength = try c.decodeIfPresent(Double.self, forKey: .lookStrength) ?? 1
@@ -110,13 +128,18 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
 ///
 ///     Apple Log → scene linear BT.2020
 ///      → neutralise clipped highlights   (camera-space clip weight from the as-shot matrix; blend to grey)
+///      → [local] highlights, shadows, clarity: a gain from the pixel's neighbourhood (`LocalTone`, GPU)
 ///      → white balance                   (raw re-develop: M(target) · M(as shot)⁻¹; Bradford without metadata)
 ///      → exposure                        (× 2^EV)
-///      → tone on max(R,G,B), as screen lightness: contrast, highlights, shadows, whites, blacks
+///      → tone on max(R,G,B), as screen lightness: contrast, [global] highlights, shadows, whites, blacks,
+///        then the raw base's shoulder
 ///      → saturation and vibrance around BT.2020 luminance (greys never move)
 ///      → Apple Log
 ///
 /// Neutralising runs first so its weight reads the decoder's own values, before any slider moves them.
+/// `Stage.full` is everything pointwise (highlights and shadows as global curves, no clarity): the reference,
+/// and the fallback where no GPU stage runs. `Stage.afterLocal` is what the table holds when `LocalTone` has
+/// already neutralised and applied highlights, shadows and clarity.
 extension Grade {
     /// This grade pasted onto a clip whose own grade is `target`. Without `whiteBalance` the target keeps
     /// its temperature and tint: clips shot under other light usually need their own.
@@ -131,19 +154,26 @@ extension Grade {
 }
 
 public struct GradePipeline: Sendable {
+    public enum Stage: Sendable { case full, afterLocal }
+
     public let grade: Grade
+    public let stage: Stage
     let whiteBalance: simd_double3x3?
     let toCamera: simd_double3x3?
     let neutralStrength: Double
     let gain: Double
     let highlights: Double, shadows: Double, contrast: Double, whites: Double, blacks: Double
     let saturation: Double, vibrance: Double
+    let rolloff: Bool
+    /// The neutralise strength the grade asks for, whichever stage applies it.
+    let neutralRequested: Double
 
     /// `colour` is the clip's camera profile; nil (DirectLog, or a clip without a usable profile) uses a
     /// Bradford shift relative to a nominal 6500 K and leaves clipped highlights alone.
-    public init(grade: Grade, colour: CameraColour?) {
+    public init(grade: Grade, colour: CameraColour?, stage: Stage = .full) {
         let g = grade.clamped()
         self.grade = g
+        self.stage = stage
         toCamera = colour?.bt2020ToCamera
 
         let asShotT = colour?.asShot.temperature ?? Self.nominalTemperature
@@ -158,8 +188,10 @@ public struct GradePipeline: Sendable {
         }
 
         gain = pow(2, g.exposure)
-        highlights = g.highlights / 100
-        shadows = g.shadows / 100
+        let local = stage == .afterLocal
+        highlights = local ? 0 : g.highlights / 100
+        shadows = local ? 0 : g.shadows / 100
+        rolloff = g.base == .raw
         contrast = g.contrast / 100
         whites = g.whites / 100
         blacks = g.blacks / 100
@@ -168,8 +200,10 @@ public struct GradePipeline: Sendable {
         // Full strength once the grade pulls highlights half a stop; zero at rest, so a default grade (and a
         // brightening one) leaves the decoder's highlights exactly as they were.
         // Highlights −100 brings display white down by about a stop and a half, Whites −100 by a little.
-        let pull = max(0, -g.exposure) + max(0, -highlights) * 1.5 + max(0, -whites) * 0.5
-        neutralStrength = colour == nil ? 0 : g.neutraliseClipped * min(1, pull / 0.5)
+        // The raw base shows everything up to the ceiling, plateaus included, so it neutralises at rest.
+        let pull = max(0, -g.exposure) + max(0, -g.highlights / 100) * 1.5 + max(0, -whites) * 0.5
+        neutralRequested = colour == nil ? 0 : g.neutraliseClipped * (rolloff ? 1 : min(1, pull / 0.5))
+        neutralStrength = local ? 0 : neutralRequested
     }
 
     static let nominalTemperature = 6500.0
@@ -179,7 +213,7 @@ public struct GradePipeline: Sendable {
         whiteBalance == nil && gain == 1 && !hasTone && saturation == 0 && vibrance == 0 && neutralStrength == 0
     }
 
-    var hasTone: Bool { highlights != 0 || shadows != 0 || contrast != 0 || whites != 0 || blacks != 0 }
+    var hasTone: Bool { highlights != 0 || shadows != 0 || contrast != 0 || whites != 0 || blacks != 0 || rolloff }
 
     public func evaluate(_ log: SIMD3<Double>) -> SIMD3<Double> {
         if isIdentity { return log }
@@ -197,8 +231,16 @@ public struct GradePipeline: Sendable {
             // On the brightest channel, scaling all three by one ratio: lightness moves, hue does not.
             let peak = lin.max()
             if peak > 1e-9 {
-                let x = Self.screen(peak)
-                lin *= Self.linear(screen: tone(x)) / peak
+                var x = tone(Self.screen(peak))
+                if rolloff { x = Self.shoulder(x) }
+                lin *= Self.linear(screen: x) / peak
+                if rolloff, x > Self.whiteMix {
+                    // Path to white: what nears display white loses its colour, as film and raw developers
+                    // do, so a bright lamp ends white rather than as a flat saturated blob.
+                    let w = Self.smoothstep(Self.whiteMix, 1, x) * 0.7
+                    let y = simd_dot(Self.luma, lin)
+                    lin += (SIMD3(repeating: y) - lin) * w
+                }
             }
         }
         if saturation != 0 || vibrance != 0 {
@@ -234,19 +276,7 @@ public struct GradePipeline: Sendable {
         if contrast != 0, x < 1 {
             x += contrast * 1.3 * (x - p) * x * (1 - x)
         }
-        if highlights < 0 {
-            let knee = 0.45
-            if x > knee {
-                let t = x - knee
-                x = knee + t / (1 + -highlights * 1.6 * t)
-            }
-        } else if highlights > 0 {
-            x += highlights * 0.12 * Self.bump(x, 0.35, 0.72, 1.05)
-        }
-        if shadows != 0, x < 0.6 {
-            let shape = x * (1 - x / 0.6) * (1 - x / 0.6)
-            x += shadows * (shadows > 0 ? 1.6 : 0.9) * shape
-        }
+        x = Self.highlightsShadows(x, highlights: highlights, shadows: shadows)
         if whites > 0 {
             x += whites * 0.15 * Self.smoothstep(0.5, 1.0, x)
         } else if whites < 0 {
@@ -258,6 +288,41 @@ public struct GradePipeline: Sendable {
             x *= 1 + blacks * 0.7 * (1 - x / 0.3) * (1 - x / 0.3)
         }
         return max(0, x)
+    }
+
+    /// The raw base's shoulder, on screen lightness: unchanged up to `knee`, then a rational roll-off whose
+    /// slope starts at 1 and which reaches display white exactly at Apple Log's ceiling (12× diffuse white,
+    /// 6.1 stops over grey). The standard look's display white lands near 0.90; Whites puts it back.
+    static func shoulder(_ x: Double) -> Double {
+        guard x > shoulderKnee else { return x }
+        let u = (x - shoulderKnee) / (1 - shoulderKnee)
+        let uw = shoulderWhite
+        let h = min(1, u * (1 + u / (uw * uw)) / (1 + u))
+        return shoulderKnee + (1 - shoulderKnee) * h
+    }
+
+    static let shoulderKnee = 0.8
+    static let shoulderWhite = (screen(AppleLog.toLinear(1)) - shoulderKnee) / (1 - shoulderKnee)
+    static let whiteMix = 0.9
+
+    /// Highlights and Shadows on screen lightness, −1…+1 each. Global in `Stage.full`; the local stage reads
+    /// the same curve at the neighbourhood's brightness.
+    static func highlightsShadows(_ x0: Double, highlights: Double, shadows: Double) -> Double {
+        var x = x0
+        if highlights < 0 {
+            let knee = 0.45
+            if x > knee {
+                let t = x - knee
+                x = knee + t / (1 + -highlights * 1.6 * t)
+            }
+        } else if highlights > 0 {
+            x += highlights * 0.12 * bump(x, 0.35, 0.72, 1.05)
+        }
+        if shadows != 0, x < 0.6 {
+            let shape = x * (1 - x / 0.6) * (1 - x / 0.6)
+            x += shadows * (shadows > 0 ? 1.6 : 0.9) * shape
+        }
+        return x
     }
 
     /// Rises from `a` to 1 at `peak`, falls back to 0 at `b`.
@@ -310,8 +375,9 @@ public enum GradeCube {
     /// `look` is the look's derived cube (`LookLibrary.preparedCube`, already re-encoded to Rec.709-A); nil
     /// plays the standard look. With a look, `grade.lookStrength` mixes it with the standard look. Nodes
     /// are clamped to 0…1, like every derived cube, so both renderers read identical values.
-    public static func build(grade: Grade, colour: CameraColour?, look: CubeFile?, size: Int = draftSize) -> CubeFile {
-        let pipeline = GradePipeline(grade: grade, colour: colour)
+    public static func build(grade: Grade, colour: CameraColour?, look: CubeFile?, size: Int = draftSize,
+                             stage: GradePipeline.Stage = .full) -> CubeFile {
+        let pipeline = GradePipeline(grade: grade, colour: colour, stage: stage)
         let strength = look == nil ? 0 : pipeline.grade.lookStrength
         let n = size
         let d = Double(n - 1)

@@ -13,13 +13,14 @@ enum GradeCommand {
     static let usage = """
         grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T]
               [--contrast C] [--highlights H] [--shadows S] [--whites W] [--blacks B]
-              [--saturation S] [--vibrance V] [--neutralise 0..1]
+              [--saturation S] [--vibrance V] [--clarity C] [--base raw|standard] [--neutralise 0..1]
               [--look file.cube [--look-output g24|709a|asis]] [--strength 0..1]
               [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
 
           Renders frame N (default: the middle) graded, through the app's Metal playback chain.
           --compare   also writes <out>-compare.png: the standard look and the grade side by side
           --native    full sensor resolution instead of the preview pane's width
+          --global    Highlights and Shadows as global curves, no Clarity (the pointwise reference)
           --stored    start from the grade saved for this recording in the catalogue
           --save      store the resulting grade for this recording (catalogue clips only)
           --reset     remove the stored grade and exit
@@ -97,7 +98,11 @@ enum GradeCommand {
         let size = Int(arg("--size") ?? "") ?? GradeCube.finalSize
         guard CubeFile.sizeRange.contains(size) else { throw Failure("--size must be 2…129") }
         let t0 = Date()
-        let cube = GradeCube.build(grade: grade, colour: colour, look: lookCube, size: size)
+        // `--global`: the pointwise reference, Highlights and Shadows as curves and no Clarity.
+        let global = args.contains("--global")
+        let (cube, local) = global
+            ? (GradeCube.build(grade: grade, colour: colour, look: lookCube, size: size), nil)
+            : GradeRender.make(grade: grade, colour: colour, look: lookCube, size: size)
         let buildMs = Date().timeIntervalSince(t0) * 1000
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-grade-\(UUID().uuidString)")
@@ -106,7 +111,7 @@ enum GradeCommand {
         cleanup = { previous(); try? FileManager.default.removeItem(at: work); LookTableCache.evict() }
         let cubeURL = work.appendingPathComponent("grade.cube")
         try cube.text().write(to: cubeURL, atomically: true, encoding: .utf8)
-        let graded = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade")
+        let graded = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade", local: local)
 
         let frame = Int(arg("--frame") ?? "") ?? geo.frames / 2
         guard frame >= 0, geo.frames == 0 || frame < geo.frames else {
@@ -128,7 +133,9 @@ enum GradeCommand {
         print(String(format: "grade:  exposure %+.2f EV, contrast %+.0f, highlights %+.0f, shadows %+.0f, neutralise %.2f%@",
                      grade.exposure, grade.contrast, grade.highlights, grade.shadows, grade.neutraliseClipped,
                      lookCube == nil ? "" : String(format: ", look at %.0f%%", grade.lookStrength * 100)))
-        print(String(format: "cube:   %d³ built in %.1f ms", size, buildMs))
+        print(String(format: "cube:   %d³ built in %.1f ms; base %@, clarity %+.0f, %@", size, buildMs,
+                     grade.base.rawValue, grade.clarity,
+                     global ? "global tone (reference)" : (local == nil ? "no local stage" : "local stage on the GPU")))
 
         let after = try render(path: path, geo: geo, frame: frame, look: graded, maxWidth: maxWidth)
         let out = URL(fileURLWithPath: NSString(string: arg("--out") ?? "grade-\(name)-f\(frame).png").expandingTildeInPath)
@@ -168,11 +175,15 @@ enum GradeCommand {
         let keys: [(String, WritableKeyPath<Grade, Double>)] = [
             ("--exposure", \.exposure), ("--contrast", \.contrast), ("--highlights", \.highlights),
             ("--shadows", \.shadows), ("--whites", \.whites), ("--blacks", \.blacks),
-            ("--saturation", \.saturation), ("--vibrance", \.vibrance),
+            ("--saturation", \.saturation), ("--vibrance", \.vibrance), ("--clarity", \.clarity),
             ("--neutralise", \.neutraliseClipped), ("--strength", \.lookStrength)]
         for (flag, key) in keys { if let v = try number(flag) { grade[keyPath: key] = v } }
         if let v = try number("--temperature") { grade.temperature = v }
         if let v = try number("--tint") { grade.tint = v }
+        if let i = args.firstIndex(of: "--base"), i + 1 < args.count {
+            guard let b = Grade.Base(rawValue: args[i + 1]) else { throw Failure("--base is raw or standard") }
+            grade.base = b
+        }
     }
 
     struct Failure: Error, CustomStringConvertible {

@@ -50,10 +50,12 @@ final class DevelopState: ObservableObject {
     }
 
     /// The look a preview of `clip` should start with: its grade when it has one, else the app's look.
-    func look(for clip: Clip, fallback: ResolvedLook) -> ResolvedLook {
+    /// `inDevelop`: the player beside the Develop panel, which shows the grade's starting point (the raw
+    /// base) even before anything is changed, so the first slider move does not jump.
+    func look(for clip: Clip, fallback: ResolvedLook, inDevelop: Bool = false) -> ResolvedLook {
         guard clip.kind == .mcraw else { return fallback }
         if clip.id != clipId { load(clip) }
-        guard !grade.isDefault, !showBefore else { return fallback }
+        guard !showBefore, inDevelop || !grade.isDefault else { return fallback }
         return makeLook(fallback: fallback) ?? fallback
     }
 
@@ -136,10 +138,13 @@ final class DevelopState: ObservableObject {
         lastPush = Date()
         let fallback = model.activeLook
         let size = final ? GradeCube.finalSize : GradeCube.draftSize
-        let look = (grade.isDefault || showBefore) ? fallback : (makeLook(fallback: fallback, size: size) ?? fallback)
-        for player in targets { player.look = look }
+        let developing = showBefore ? fallback : (makeLook(fallback: fallback, size: size) ?? fallback)
+        for player in targets {
+            // The Develop player always shows the grade; the library's own preview only a stored one.
+            player.look = (player === sheetPlayer || !grade.isDefault) ? developing : fallback
+        }
         settleWork?.cancel()
-        guard !final, !grade.isDefault, !showBefore else { return }
+        guard !final, !showBefore else { return }
         let work = DispatchWorkItem { [weak self] in Task { @MainActor in self?.push(final: true) } }
         settleWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
@@ -155,7 +160,7 @@ final class DevelopState: ObservableObject {
         } else {
             g.lookID = nil
         }
-        let cube = GradeCube.build(grade: g, colour: colour, look: lookCube, size: size)
+        let (cube, local) = GradeRender.make(grade: g, colour: colour, look: lookCube, size: size)
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         counter += 1
@@ -170,7 +175,7 @@ final class DevelopState: ObservableObject {
             }
         }
         cubeURL = url
-        return ResolvedLook(source: .user(id: "grade-\(counter)", cube: url), name: "Grade")
+        return ResolvedLook(source: .user(id: "grade-\(counter)", cube: url), name: "Grade", local: local)
     }
 
     // MARK: storing
@@ -236,6 +241,7 @@ struct DevelopPanel: View {
                                   asShotK, asShotTint))
 
                     section("Light")
+                    basePicker(g)
                     slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
                     slider("Contrast", \.contrast)
                     slider("Highlights", \.highlights)
@@ -243,20 +249,26 @@ struct DevelopPanel: View {
                     slider("Whites", \.whites)
                     slider("Blacks", \.blacks)
 
-                    section("Colour")
+                    note("Highlights, Shadows and Clarity work region by region, like Lightroom's: "
+                         + "texture inside a sky or a shadow keeps its contrast.")
+
+                    section("Presence")
+                    slider("Clarity", \.clarity)
                     slider("Vibrance", \.vibrance)
                     slider("Saturation", \.saturation)
 
                     section("Clipped highlights")
                     Toggle(isOn: Binding(get: { g.neutraliseClipped > 0 },
                                          set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } })) {
-                        Text("Neutralise when pulled down")
+                        Text(g.base == .raw ? "Neutralise clipped colour" : "Neutralise when pulled down")
                             .font(Theme.Typography.system(Theme.Typography.caption))
                             .foregroundStyle(develop.colour == nil ? Theme.Text.tertiary : Theme.Text.secondary)
                     }
                     .toggleStyle(.checkbox)
                     .disabled(develop.colour == nil)
-                    .help("Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
+                    .help(g.base == .raw
+                          ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
+                          : "Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
 
                     if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
                         section("Look · \(name)")
@@ -297,8 +309,8 @@ struct DevelopPanel: View {
             .padding(.top, 10)
             HStack(spacing: 8) {
                 ApertureButton(title: "Before", glyph: develop.showBefore ? "eye.slash" : "eye",
-                               on: develop.showBefore, dim: g.isDefault,
-                               help: "Show the clip without its grade (click again to return)") {
+                               on: develop.showBefore, dim: false,
+                               help: "Show the clip as the library shows it ungraded: the standard look (click again to return)") {
                     develop.showBefore.toggle()
                 }
                 ApertureButton(title: "Reset", glyph: "arrow.counterclockwise", dim: g.isDefault,
@@ -306,6 +318,28 @@ struct DevelopPanel: View {
             }
             .padding(.top, 8)
         }
+    }
+
+    /// Raw: the standard look with a highlight shoulder, everything the camera recorded inside display
+    /// white. Standard: Resolve's conversion, clipping 2.5 stops over grey.
+    private func basePicker(_ g: Grade) -> some View {
+        HStack {
+            Text("Base")
+                .font(Theme.Typography.system(Theme.Typography.caption))
+                .foregroundStyle(Theme.Text.secondary)
+            Spacer()
+            Picker("", selection: Binding(get: { g.base }, set: { b in develop.update { $0.base = b } })) {
+                Text("Raw").tag(Grade.Base.raw)
+                Text("Standard").tag(Grade.Base.standard)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: 150)
+        }
+        .padding(.vertical, 3)
+        .help("Raw: highlights roll off gently, so everything the camera recorded stays visible. "
+              + "Standard: Apple Log to Rec.709 as Resolve shows it, clipping 2.5 stops over grey")
     }
 
     private func section(_ title: String) -> some View {

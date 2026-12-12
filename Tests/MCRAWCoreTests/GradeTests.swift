@@ -110,7 +110,7 @@ final class GradeTests: XCTestCase {
     func testDefaultGradeIsTheStandardCube() throws {
         let standard = try CubeFile.parse(ColourLUT.cube())
         for colour in [nil, ColourFixture.colour] {
-            let graded = GradeCube.build(grade: Grade(), colour: colour, look: nil, size: ColourLUT.size)
+            let graded = GradeCube.build(grade: Grade.std, colour: colour, look: nil, size: ColourLUT.size)
             XCTAssertEqual(graded.size, standard.size)
             var worst: Float = 0
             for i in 0 ..< graded.values.count where i % 4 != 3 {
@@ -122,9 +122,9 @@ final class GradeTests: XCTestCase {
     }
 
     func testDefaultPipelineIsIdentity() {
-        XCTAssertTrue(GradePipeline(grade: Grade(), colour: ColourFixture.colour).isIdentity)
-        XCTAssertTrue(GradePipeline(grade: Grade(), colour: nil).isIdentity)
-        var asShot = Grade()
+        XCTAssertTrue(GradePipeline(grade: Grade.std, colour: ColourFixture.colour).isIdentity)
+        XCTAssertTrue(GradePipeline(grade: Grade.std, colour: nil).isIdentity)
+        var asShot = Grade.std
         let c = ColourFixture.colour
         asShot.temperature = c.asShot.temperature; asShot.tint = c.asShot.tint
         XCTAssertTrue(GradePipeline(grade: asShot, colour: c).isIdentity)
@@ -145,7 +145,7 @@ final class GradeTests: XCTestCase {
     }
 
     func testExposureIsStops() {
-        var g = Grade()
+        var g = Grade.std
         for ev in [-2.0, -1, 1, 2] {
             g.exposure = ev
             XCTAssertEqual(lightness(g, 0.18), 0.18 * pow(2, ev), accuracy: 1e-6)
@@ -155,7 +155,7 @@ final class GradeTests: XCTestCase {
     func testExposureIsMonotonic() {
         var last = -Double.infinity
         for ev in stride(from: -4.0, through: 4, by: 0.25) {
-            var g = Grade(); g.exposure = ev
+            var g = Grade.std; g.exposure = ev
             let y = lightness(g, 0.05)
             XCTAssertGreaterThan(y, last)
             last = y
@@ -163,7 +163,7 @@ final class GradeTests: XCTestCase {
     }
 
     func testContrastPivotsOnGrey() {
-        var g = Grade(); g.contrast = 60
+        var g = Grade.std; g.contrast = 60
         XCTAssertEqual(lightness(g, 0.18), 0.18, accuracy: 1e-9)
         XCTAssertGreaterThan(lightness(g, 0.72), 0.72)
         XCTAssertLessThan(lightness(g, 0.045), 0.045)
@@ -173,10 +173,10 @@ final class GradeTests: XCTestCase {
     }
 
     func testHighlightsAndShadowsMoveTheirEnds() {
-        var g = Grade(); g.highlights = -80
+        var g = Grade.std; g.highlights = -80
         XCTAssertLessThan(lightness(g, 2.0), 2.0)
         XCTAssertEqual(lightness(g, 0.05), 0.05, accuracy: 1e-9)
-        g = Grade(); g.shadows = 80
+        g = Grade.std; g.shadows = 80
         XCTAssertGreaterThan(lightness(g, 0.01), 0.01)
         XCTAssertEqual(lightness(g, 1.0), 1.0, accuracy: 1e-9)
     }
@@ -185,7 +185,7 @@ final class GradeTests: XCTestCase {
         for c in [-100.0, 0, 100] {
             for h in [-100.0, 0, 100] {
                 for s in [-100.0, 0, 100] {
-                    var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s
+                    var g = Grade.std; g.contrast = c; g.highlights = h; g.shadows = s
                     let p = GradePipeline(grade: g, colour: nil)
                     var last = -Double.infinity
                     for x in stride(from: 0.0, through: 4, by: 0.002) {
@@ -203,7 +203,7 @@ final class GradeTests: XCTestCase {
         for (keyPath, values) in [(\Grade.exposure, [-4.0, 4]), (\Grade.contrast, [-100.0, 100]),
                                   (\Grade.highlights, [-100.0, 100]), (\Grade.shadows, [-100.0, 100])] {
             for v in values {
-                var g = Grade(); g[keyPath: keyPath] = v
+                var g = Grade.std; g[keyPath: keyPath] = v
                 let cube = GradeCube.build(grade: g, colour: ColourFixture.colour, look: nil, size: 17)
                 var last = -1.0
                 for i in 0 ..< 17 {
@@ -216,7 +216,7 @@ final class GradeTests: XCTestCase {
     }
 
     func testTemperatureWithoutAProfileUsesAGenericShift() {
-        var g = Grade(); g.temperature = 5000
+        var g = Grade.std; g.temperature = 5000
         let v = Self.log(0.18)
         let out = GradePipeline(grade: g, colour: nil).evaluate(SIMD3(v, v, v))
         XCTAssertGreaterThan(out.z, out.x)   // warmer light declared → bluer picture
@@ -239,7 +239,7 @@ final class GradeTests: XCTestCase {
         // The plateau sits past the camera's clip point through this profile too.
         XCTAssertGreaterThan((c.bt2020ToCamera * Self.plateau).max(), 1)
         let input = SIMD3(Self.log(Self.plateau.x), Self.log(Self.plateau.y), Self.log(Self.plateau.z))
-        var g = Grade(); g.exposure = -1.5
+        var g = Grade.std; g.exposure = -1.5
         let pulled = GradePipeline(grade: g, colour: c).evaluate(input)
         g.neutraliseClipped = 0
         let raw = GradePipeline(grade: g, colour: c).evaluate(input)
@@ -251,7 +251,7 @@ final class GradeTests: XCTestCase {
         let c = ColourFixture.colour
         let skin = SIMD3<Double>(0.30, 0.18, 0.12)
         let input = SIMD3(Self.log(skin.x), Self.log(skin.y), Self.log(skin.z))
-        var g = Grade(); g.exposure = -1.5
+        var g = Grade.std; g.exposure = -1.5
         let a = GradePipeline(grade: g, colour: c).evaluate(input)
         g.neutraliseClipped = 0
         let b = GradePipeline(grade: g, colour: c).evaluate(input)
@@ -263,12 +263,12 @@ final class GradeTests: XCTestCase {
         let input = SIMD3(Self.log(Self.plateau.x), Self.log(Self.plateau.y), Self.log(Self.plateau.z))
         var last = Double.infinity
         for ev in [0.0, -0.1, -0.25, -0.4, -0.5, -1] {
-            var g = Grade(); g.exposure = ev
+            var g = Grade.std; g.exposure = ev
             let s = saturation(GradePipeline(grade: g, colour: c).evaluate(input))
             XCTAssertLessThanOrEqual(s, last + 1e-12)
             last = s
         }
-        var brighter = Grade(); brighter.exposure = 1
+        var brighter = Grade.std; brighter.exposure = 1
         XCTAssertEqual(GradePipeline(grade: brighter, colour: c).neutralStrength, 0)
     }
 
@@ -278,7 +278,7 @@ final class GradeTests: XCTestCase {
     static let look = CubeFile.make(size: 33) { r, g, b in [min(1, r * 0.9 + 0.05), g * 0.85, b * 0.7 + 0.02] }
 
     func testFullStrengthLookIsTheDerivedCube() {
-        var g = Grade(); g.lookID = "x"; g.lookStrength = 1
+        var g = Grade.std; g.lookID = "x"; g.lookStrength = 1
         let built = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
         for i in 0 ..< built.values.count where i % 4 != 3 {
             XCTAssertEqual(built.values[i], Self.look.values[i], accuracy: 1e-6)
@@ -286,8 +286,8 @@ final class GradeTests: XCTestCase {
     }
 
     func testLookStrengthMixesWithStandard() throws {
-        let standard = GradeCube.build(grade: Grade(), colour: nil, look: nil, size: 33)
-        var g = Grade(); g.lookID = "x"; g.lookStrength = 0
+        let standard = GradeCube.build(grade: Grade.std, colour: nil, look: nil, size: 33)
+        var g = Grade.std; g.lookID = "x"; g.lookStrength = 0
         let none = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
         XCTAssertEqual(none.values, standard.values)
         g.lookStrength = 0.5
@@ -299,7 +299,7 @@ final class GradeTests: XCTestCase {
 
     func testGradeRunsBeforeTheLook() {
         // The look sees graded Apple Log: one stop down, then the look, equals the look sampled at -1 EV.
-        var g = Grade(); g.lookID = "x"; g.exposure = -1
+        var g = Grade.std; g.lookID = "x"; g.exposure = -1
         let built = GradeCube.build(grade: g, colour: nil, look: Self.look, size: 33)
         let v = 0.6
         let down = Self.log(AppleLog.toLinear(v) / 2)
@@ -311,7 +311,7 @@ final class GradeTests: XCTestCase {
     // MARK: storage
 
     func testPayloadRoundTripAndDefaults() throws {
-        var g = Grade(); g.exposure = 0.7; g.temperature = 5200; g.lookID = "abc"; g.lookStrength = 0.6
+        var g = Grade.std; g.exposure = 0.7; g.temperature = 5200; g.lookID = "abc"; g.lookStrength = 0.6
         XCTAssertEqual(try Grade.decode(payload: try g.payload()), g)
         XCTAssertEqual(try g.payload(), try g.payload())
         // Keys missing from an older or newer payload take their defaults.
@@ -323,7 +323,7 @@ final class GradeTests: XCTestCase {
     }
 
     func testClamping() {
-        var g = Grade(); g.exposure = 9; g.contrast = -400; g.temperature = 900; g.lookStrength = 2; g.shadows = .nan
+        var g = Grade.std; g.exposure = 9; g.contrast = -400; g.temperature = 900; g.lookStrength = 2; g.shadows = .nan
         let c = g.clamped()
         XCTAssertEqual(c.exposure, 4); XCTAssertEqual(c.contrast, -100); XCTAssertEqual(c.temperature, 2000)
         XCTAssertEqual(c.lookStrength, 1); XCTAssertEqual(c.shadows, 0)
@@ -336,15 +336,15 @@ final class GradeTests: XCTestCase {
         let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
 
         XCTAssertNil(try cat.grade(fingerprint: "a"))
-        var g = Grade(); g.exposure = -0.5; g.highlights = -40
+        var g = Grade.std; g.exposure = -0.5; g.highlights = -40
         try cat.setGrade(g, fingerprint: "a")
-        var h = Grade(); h.temperature = 3200
+        var h = Grade.std; h.temperature = 3200
         try cat.setGrade(h, fingerprint: "b")
         XCTAssertEqual(try cat.grade(fingerprint: "a"), g)
         XCTAssertEqual(try cat.grades(fingerprints: ["a", "b", "c", ""]), ["a": g, "b": h])
 
         // Stored clamped; a reset (default or nil) removes the row.
-        var wild = Grade(); wild.exposure = 12
+        var wild = Grade.std; wild.exposure = 12
         try cat.setGrade(wild, fingerprint: "a")
         XCTAssertEqual(try cat.grade(fingerprint: "a")?.exposure, 4)
         try cat.setGrade(Grade(), fingerprint: "a")
@@ -365,7 +365,7 @@ final class GradeTests: XCTestCase {
     func testBuildTimes() {
         // Not asserted (debug builds vary); printed for the record against S1's release numbers.
         for size in [GradeCube.draftSize, GradeCube.finalSize] {
-            var g = Grade(); g.exposure = -0.5; g.contrast = 20
+            var g = Grade.std; g.exposure = -0.5; g.contrast = 20
             let t0 = Date()
             _ = GradeCube.build(grade: g, colour: ColourFixture.colour, look: nil, size: size)
             print(String(format: "grade cube %d³: %.1f ms", size, Date().timeIntervalSince(t0) * 1000))
@@ -385,17 +385,17 @@ final class GradeColourTests: XCTestCase {
     func testSaturationLeavesGreyAndScalesColour() {
         let grey = SIMD3<Double>(0.18, 0.18, 0.18), skin = SIMD3<Double>(0.30, 0.18, 0.12)
         for s in [-100.0, -40, 40, 100] {
-            var g = Grade(); g.saturation = s
+            var g = Grade.std; g.saturation = s
             let out = run(g, grey)
             for i in 0 ..< 3 { XCTAssertEqual(out[i], 0.18, accuracy: 1e-9) }
             XCTAssertEqual(s > 0, chroma(run(g, skin)) > chroma(skin))
         }
-        var mono = Grade(); mono.saturation = -100
+        var mono = Grade.std; mono.saturation = -100
         XCTAssertLessThan(chroma(run(mono, skin)), 1e-9)
     }
 
     func testVibranceFavoursMutedColours() {
-        var g = Grade(); g.vibrance = 80
+        var g = Grade.std; g.vibrance = 80
         let muted = SIMD3<Double>(0.20, 0.18, 0.16), vivid = SIMD3<Double>(0.40, 0.08, 0.04)
         let gainMuted = chroma(run(g, muted)) / chroma(muted)
         let gainVivid = chroma(run(g, vivid)) / chroma(vivid)
@@ -405,10 +405,10 @@ final class GradeColourTests: XCTestCase {
 
     func testWhitesAndBlacksWorkAtTheEnds() {
         func y(_ g: Grade, _ v: Double) -> Double { run(g, SIMD3(repeating: v)).y }
-        var g = Grade(); g.whites = -100
+        var g = Grade.std; g.whites = -100
         XCTAssertLessThan(y(g, 4.0), 4.0)
         XCTAssertEqual(y(g, 0.18), 0.18, accuracy: 1e-9)
-        g = Grade(); g.blacks = 100
+        g = Grade.std; g.blacks = 100
         XCTAssertGreaterThan(y(g, 0.002), 0.002)
         XCTAssertEqual(y(g, 0.18), 0.18, accuracy: 1e-9)
     }
@@ -416,7 +416,7 @@ final class GradeColourTests: XCTestCase {
     func testFullToneCurveNeverFolds() {
         let extremes = [-100.0, 100]
         for c in extremes { for h in extremes { for s in extremes { for w in extremes { for b in extremes {
-            var g = Grade(); g.contrast = c; g.highlights = h; g.shadows = s; g.whites = w; g.blacks = b
+            var g = Grade.std; g.contrast = c; g.highlights = h; g.shadows = s; g.whites = w; g.blacks = b
             let p = GradePipeline(grade: g, colour: nil)
             var last = -Double.infinity
             for x in stride(from: 0.0, through: 4, by: 0.002) {
@@ -531,7 +531,7 @@ final class DNGGradeTests: XCTestCase {
 /// the standard look, at the zone it is named for and away from it.
 final class ToneZoneTests: XCTestCase {
     func screen(_ stops: Double, _ edit: (inout Grade) -> Void) -> Double {
-        var g = Grade(); edit(&g)
+        var g = Grade.std; edit(&g)
         let v = AppleLog.fromLinear(0.18 * pow(2, stops))
         let o = GradePipeline(grade: g, colour: nil).evaluate(SIMD3(v, v, v))
         return StandardLook.apply([o.x, o.y, o.z])[1] * 255
@@ -641,4 +641,10 @@ final class ExportPartsTests: XCTestCase {
         FileManager.default.createFile(atPath: dir.appendingPathComponent("A_clip_graded.mov").path, contents: Data())
         XCTAssertEqual(GradedExport.outputURL(forClip: clip).lastPathComponent, "A_clip_graded 2.mov")
     }
+}
+
+extension Grade {
+    /// The pointwise maths on the standard base: what these tests were written against, and what a grade
+    /// stored before the raw base still renders as.
+    static var std: Grade { var g = Grade(); g.base = .standard; return g }
 }

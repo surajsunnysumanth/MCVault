@@ -1,6 +1,8 @@
 import CoreVideo
 import Foundation
 import Metal
+import MetalPerformanceShaders
+import simd
 
 /// The GPU half of the preview: decoder YUV in, display-ready BGRA out, without ffmpeg's per-pixel work.
 ///
@@ -23,6 +25,11 @@ import Metal
 /// (Apple Log -> linear -> Rec.709 primaries -> `HighlightRecovery` shoulder -> OETF -> 2.4 / 1.961), on
 /// R'G'B' that is not clipped at 1.0, so the shoulder sees the linear values the CST would have clipped and
 /// any Y above video white as well. At 0 the shader runs the cube branch exactly as before.
+///
+/// A grade's local stage (`LocalTone`: Highlights, Shadows, Clarity) adds two steps in the same command
+/// buffer ahead of the draw: a compute pass that averages log2 luminance over blocks of the full-resolution
+/// source (so preview and export see the same neighbourhoods), and a Gaussian blur of that small image. The
+/// fragment shader then reads the blurred base at each pixel and applies the gain before the cube.
 public final class MetalFrameRenderer {
     public enum Err: Error, CustomStringConvertible {
         case noDevice, shader(String), lut(String), alloc(String), gpu(String)
@@ -95,6 +102,34 @@ public final class MetalFrameRenderer {
     private var params: Params
     private let paramsLock = NSLock()
 
+    /// The local stage, swapped with the look. Nil runs the cube alone.
+    private var local: LocalTone?
+    private var localParams: LocalParams
+    private var localTable: MTLBuffer
+    private let dummyBase: MTLTexture
+    /// Built on the first frame that needs them.
+    private var baseRaw: MTLTexture?
+    private var baseBlur: MTLTexture?
+    private var blur: MPSImageGaussianBlur?
+    private let baseGeometry: BaseParams
+
+    /// Matches `LocalP` in the shader: a float3x3 (three padded columns) then twelve 32-bit words.
+    private struct LocalParams {
+        var toCamera: simd_float3x3
+        var neutralise: Float, clarity: Float, low: Float, high: Float
+        var baseScaleX: Float, baseScaleY: Float, edge: Float, clarityGain: Float
+        var count: UInt32, enabled: UInt32, pad0: UInt32 = 0, pad1: UInt32 = 0
+    }
+
+    /// Matches `BaseP`: the base image is `width`×`height` blocks of `block` source pixels, read every `step`.
+    private struct BaseParams {
+        var srcW: UInt32, srcH: UInt32, block: UInt32, step: UInt32, width: UInt32, height: UInt32
+    }
+
+    /// The base image's long side, in blocks, and the blur over it, in blocks (≈ 2% of the frame).
+    static let baseLongSide = 256
+    static let baseSigma: Float = 5
+
     /// Matches `Params` in the shader: eleven 32-bit words.
     private struct Params {
         var srcW: UInt32, srcH: UInt32, outW: UInt32, outH: UInt32
@@ -125,14 +160,39 @@ public final class MetalFrameRenderer {
 
     /// Replace the look between frames: the next `render` uses the new table, with no decoder restart.
     /// `analytic` is true only for the standard look's cube (it enables the highlight-recovery branch).
-    public func setLook(table: CubeFile, analytic: Bool) throws {
+    public func setLook(table: CubeFile, analytic: Bool, local: LocalTone? = nil) throws {
         let buffer = try Self.buffer(for: table, device: device)
+        let stage = try localState(local)
         paramsLock.lock()
         lut = buffer
         params.lutSize = UInt32(table.size)
         self.analytic = analytic
         params.recovery = analytic ? Float(requestedRecovery) : 0
+        (self.local, localParams, localTable) = stage
         paramsLock.unlock()
+    }
+
+    private func localState(_ new: LocalTone?) throws -> (LocalTone?, LocalParams, MTLBuffer) {
+        let l = (new?.isIdentity ?? true) ? nil : new
+        var p = LocalParams(toCamera: matrix_identity_float3x3, neutralise: 0, clarity: 0, low: LocalTone.low,
+                            high: LocalTone.high,
+                            baseScaleX: 1 / Float(Int(baseGeometry.block) * Int(baseGeometry.width)),
+                            baseScaleY: 1 / Float(Int(baseGeometry.block) * Int(baseGeometry.height)),
+                            edge: LocalTone.edgeStops, clarityGain: LocalTone.clarityGain, count: 2, enabled: 0)
+        guard let l else {
+            guard let b = device.makeBuffer(length: 16, options: .storageModeShared) else { throw Err.alloc("local table") }
+            return (nil, p, b)
+        }
+        p.toCamera = l.toCamera
+        p.neutralise = l.neutralise
+        p.clarity = l.clarity
+        p.low = l.low
+        p.high = l.high
+        p.count = UInt32(l.table.count)
+        p.enabled = 1
+        guard let b = device.makeBuffer(bytes: l.table, length: l.table.count * MemoryLayout<SIMD2<Float>>.stride,
+                                        options: .storageModeShared) else { throw Err.alloc("local table") }
+        return (l, p, b)
     }
 
     /// `rotation` is clockwise degrees, as the catalogue stores it; `outWidth`/`outHeight` are the rotated,
@@ -146,7 +206,8 @@ public final class MetalFrameRenderer {
 
     /// From a parsed table (normally `LookTableCache`'s, so a seek does not re-read the file).
     public init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
-                table: CubeFile, analytic: Bool, recovery: Double = 0, output: Output = .display8) throws {
+                table: CubeFile, analytic: Bool, recovery: Double = 0, output: Output = .display8,
+                local: LocalTone? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Err.noDevice }
         guard let queue = device.makeCommandQueue() else { throw Err.alloc("command queue") }
         let rot = ((rotation % 360) + 360) % 360
@@ -162,6 +223,20 @@ public final class MetalFrameRenderer {
         self.output = output
         pipeline = try Self.pipeline(for: device, output: output)
         lut = try Self.buffer(for: table, device: device)
+
+        let block = max(1, (max(sourceWidth, sourceHeight) + Self.baseLongSide - 1) / Self.baseLongSide)
+        baseGeometry = BaseParams(srcW: UInt32(sourceWidth), srcH: UInt32(sourceHeight), block: UInt32(block),
+                                  step: UInt32(max(1, block / 8)),
+                                  width: UInt32((sourceWidth + block - 1) / block),
+                                  height: UInt32((sourceHeight + block - 1) / block))
+        let one = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: 1, height: 1, mipmapped: false)
+        one.usage = .shaderRead
+        guard let dummy = device.makeTexture(descriptor: one) else { throw Err.alloc("base texture") }
+        dummyBase = dummy
+        localParams = LocalParams(toCamera: matrix_identity_float3x3, neutralise: 0, clarity: 0, low: 0, high: 1,
+                                  baseScaleX: 1, baseScaleY: 1, edge: 1, clarityGain: 0, count: 2, enabled: 0)
+        guard let empty = device.makeBuffer(length: 16, options: .storageModeShared) else { throw Err.alloc("local table") }
+        localTable = empty
 
         var cache: CVMetalTextureCache?
         guard CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device, nil, &cache) == kCVReturnSuccess,
@@ -190,6 +265,22 @@ public final class MetalFrameRenderer {
                         scaleX: Float(uprightW) / Float(outWidth), scaleY: Float(uprightH) / Float(outHeight),
                         recovery: 0, knee: 1, quantise8: output == .display8 ? 1 : 0)
         self.recovery = recovery
+        (self.local, localParams, localTable) = try localState(local)
+    }
+
+    /// The base image and its blur, made once per renderer.
+    private func baseTextures() throws -> (MTLTexture, MTLTexture, MPSImageGaussianBlur) {
+        if let baseRaw, let baseBlur, let blur { return (baseRaw, baseBlur, blur) }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: Int(baseGeometry.width),
+                                                         height: Int(baseGeometry.height), mipmapped: false)
+        d.usage = [.shaderRead, .shaderWrite]
+        d.storageMode = .private
+        guard let a = device.makeTexture(descriptor: d), let b = device.makeTexture(descriptor: d)
+        else { throw Err.alloc("base textures") }
+        let g = MPSImageGaussianBlur(device: device, sigma: Self.baseSigma)
+        g.edgeMode = .clamp
+        baseRaw = a; baseBlur = b; blur = g
+        return (a, b, g)
     }
 
     /// A buffer the pipe can be read into, with its three plane textures. Allocate a few and rotate.
@@ -238,14 +329,39 @@ public final class MetalFrameRenderer {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        guard let cb = queue.makeCommandBuffer(),
-              let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { throw Err.alloc("command buffer") }
+        guard let cb = queue.makeCommandBuffer() else { throw Err.alloc("command buffer") }
+        // Params and tables are read together, so a look swap never pairs one look's size with another's table.
+        paramsLock.lock()
+        var p = params; let table = lut
+        var lp = localParams; let ltab = localTable; let localOn = local != nil && p.recovery == 0
+        paramsLock.unlock()
+        var base = dummyBase
+        if localOn {
+            let (raw, blurred, gauss) = try baseTextures()
+            guard let ce = cb.makeComputeCommandEncoder() else { throw Err.alloc("compute encoder") }
+            let bp = try Self.basePipeline(for: device)
+            ce.setComputePipelineState(bp)
+            ce.setTextures(slot.planes, range: 0 ..< 3)
+            ce.setTexture(raw, index: 3)
+            var g = baseGeometry
+            ce.setBytes(&g, length: MemoryLayout<BaseParams>.stride, index: 0)
+            let tg = MTLSize(width: 16, height: 16, depth: 1)
+            ce.dispatchThreadgroups(MTLSize(width: (Int(g.width) + 15) / 16, height: (Int(g.height) + 15) / 16, depth: 1),
+                                    threadsPerThreadgroup: tg)
+            ce.endEncoding()
+            gauss.encode(commandBuffer: cb, sourceTexture: raw, destinationTexture: blurred)
+            base = blurred
+        } else {
+            lp.enabled = 0
+        }
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { throw Err.alloc("command buffer") }
         enc.setRenderPipelineState(pipeline)
         enc.setFragmentTextures(slot.planes, range: 0 ..< 3)
-        // Params and table are read together, so a look swap never pairs one look's size with another's table.
-        paramsLock.lock(); var p = params; let table = lut; paramsLock.unlock()
+        enc.setFragmentTexture(base, index: 3)
         enc.setFragmentBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
         enc.setFragmentBuffer(table, offset: 0, index: 1)
+        enc.setFragmentBytes(&lp, length: MemoryLayout<LocalParams>.stride, index: 2)
+        enc.setFragmentBuffer(ltab, offset: 0, index: 3)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cb.commit()
@@ -292,6 +408,29 @@ public final class MetalFrameRenderer {
 
     private static let lock = NSLock()
     private static var compiled: [String: MTLRenderPipelineState] = [:]
+    private static var libraries: [UInt64: MTLLibrary] = [:]
+    private static var computeCompiled: [UInt64: MTLComputePipelineState] = [:]
+
+    /// The shader library, compiled once per device. Callers hold `lock`.
+    private static func library(for device: MTLDevice) throws -> MTLLibrary {
+        if let l = libraries[device.registryID] { return l }
+        do {
+            let l = try device.makeLibrary(source: shaderSource, options: nil)
+            libraries[device.registryID] = l
+            return l
+        } catch { throw Err.shader("\(error)") }
+    }
+
+    private static func basePipeline(for device: MTLDevice) throws -> MTLComputePipelineState {
+        lock.lock(); defer { lock.unlock() }
+        if let p = computeCompiled[device.registryID] { return p }
+        guard let f = try library(for: device).makeFunction(name: "mcv_base") else { throw Err.shader("missing mcv_base") }
+        do {
+            let p = try device.makeComputePipelineState(function: f)
+            computeCompiled[device.registryID] = p
+            return p
+        } catch { throw Err.shader("\(error)") }
+    }
 
     private static func pixelFormat(_ output: Output) -> MTLPixelFormat {
         output == .half16 ? .rgba16Float : .bgra8Unorm
@@ -302,9 +441,7 @@ public final class MetalFrameRenderer {
         lock.lock(); defer { lock.unlock() }
         let key = "\(device.registryID)-\(output)"
         if let p = compiled[key] { return p }
-        let library: MTLLibrary
-        do { library = try device.makeLibrary(source: shaderSource, options: nil) }
-        catch { throw Err.shader("\(error)") }
+        let library = try Self.library(for: device)
         guard let vf = library.makeFunction(name: "mcv_fullscreen"),
               let ff = library.makeFunction(name: "mcv_yuv_look") else { throw Err.shader("missing function") }
         let desc = MTLRenderPipelineDescriptor()
@@ -329,6 +466,95 @@ public final class MetalFrameRenderer {
         float recovery, knee;
         uint quantise8;
     };
+
+    struct LocalP {
+        float3x3 toCam;
+        float neutral, clarity, lo, hi;
+        float baseSX, baseSY, edge, clarityGain;
+        uint n, enabled, pad0, pad1;
+    };
+
+    struct BaseP {
+        uint srcW, srcH, block, step, width, height;
+    };
+
+    constant float3 kLuma = float3(0.2627, 0.6780, 0.0593);
+    constant float kLog2Floor = -14.0;
+
+    // 12-bit codes -> R'G'B' as the decoder means it, with swscale's 255/256 output gain (see below).
+    static float3 decodeRGB(float3 code) {
+        float Y = (code.x - 256.0) / 3504.0;
+        float Cb = (code.y - 2048.0) / 3584.0;
+        float Cr = (code.z - 2048.0) / 3584.0;
+        return float3(Y + 1.4746 * Cr,
+                      Y - (0.0593 * 1.8814 / 0.6780) * Cb - (0.2627 * 1.4746 / 0.6780) * Cr,
+                      Y + 1.8814 * Cb) * (255.0 / 256.0);
+    }
+
+    static float3 appleToLinear(float3 v) {
+        const float r0 = -0.05641088, c = 47.28711236, beta = 0.00964052;
+        const float gamma = 0.08550479, delta = 0.69336945;
+        const float pT = c * (0.01 - r0) * (0.01 - r0);
+        return select(sqrt(max(v, 0.0) / c) + r0, exp2((v - delta) / gamma) - beta, v >= pT);
+    }
+
+    static float3 linearToApple(float3 x) {
+        const float r0 = -0.05641088, c = 47.28711236, beta = 0.00964052;
+        const float gamma = 0.08550479, delta = 0.69336945;
+        float3 low = select(float3(0.0), c * (x - r0) * (x - r0), x >= r0);
+        return select(low, gamma * log2(max(x + beta, 1e-9)) + delta, x >= 0.01);
+    }
+
+    // Log2 luminance averaged over one block of source pixels: the local stage's base, before the blur.
+    kernel void mcv_base(texture2d<float, access::read> yT [[texture(0)]],
+                         texture2d<float, access::read> cbT [[texture(1)]],
+                         texture2d<float, access::read> crT [[texture(2)]],
+                         texture2d<float, access::write> outT [[texture(3)]],
+                         constant BaseP& B [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+        if (gid.x >= B.width || gid.y >= B.height) return;
+        uint x0 = gid.x * B.block, y0 = gid.y * B.block;
+        uint x1 = min(x0 + B.block, B.srcW), y1 = min(y0 + B.block, B.srcH);
+        uint mid = B.step / 2;
+        uint xs = x0 + min(mid, x1 - x0 - 1), ys = y0 + min(mid, y1 - y0 - 1);
+        float acc = 0.0, n = 0.0;
+        for (uint y = ys; y < y1; y += B.step) {
+            for (uint x = xs; x < x1; x += B.step) {
+                uint2 c = uint2(x, y);
+                float3 code = float3(yT.read(c).r, cbT.read(c).r, crT.read(c).r) * 65535.0;
+                float3 lin = appleToLinear(clamp(decodeRGB(code), 0.0, 1.0));
+                acc += max(log2(max(dot(kLuma, lin), 1e-9)), kLog2Floor);
+                n += 1.0;
+            }
+        }
+        outT.write(float4(n > 0.0 ? acc / n : kLog2Floor), gid);
+    }
+
+    static float2 localAt(const device float2* t, constant LocalP& L, float l) {
+        float pos = clamp((l - L.lo) / (L.hi - L.lo), 0.0, 1.0) * float(L.n - 1);
+        uint i = min(uint(pos), L.n - 2);
+        return mix(t[i], t[i + 1], pos - float(i));
+    }
+
+    // LocalTone.apply, on the cube's input: neutralise clipped areas, then the neighbourhood's gain.
+    static float3 localTone(float3 v, constant LocalP& L, const device float2* t, float base) {
+        float3 lin = appleToLinear(v);
+        if (L.neutral > 0.0) {
+            float3 cam = L.toCam * lin;
+            float w = smoothstep(0.8, 1.0, max(cam.x, max(cam.y, cam.z))) * L.neutral;
+            lin += (dot(kLuma, lin) - lin) * w;
+        }
+        float p = max(log2(max(dot(kLuma, lin), 1e-9)), kLog2Floor);
+        float d = p - base;
+        float e = L.edge;
+        float at = mix(p, base, exp(-d * d / (2.0 * e * e)));
+        float stops = localAt(t, L, at).x;
+        if (L.clarity != 0.0) {
+            float detail = clamp(d, -2.5, 2.5) * exp(-d * d / (8.0 * e * e));
+            stops += L.clarity * L.clarityGain * detail * localAt(t, L, base).y;
+        }
+        return clamp(linearToApple(lin * exp2(stops)), 0.0, 1.0);
+    }
 
     vertex float4 mcv_fullscreen(uint vid [[vertex_id]]) {
         float2 p = float2((vid << 1) & 2, vid & 2);
@@ -393,8 +619,11 @@ public final class MetalFrameRenderer {
                                  texture2d<float, access::read> yT [[texture(0)]],
                                  texture2d<float, access::read> cbT [[texture(1)]],
                                  texture2d<float, access::read> crT [[texture(2)]],
+                                 texture2d<float> baseT [[texture(3)]],
                                  constant Params& P [[buffer(0)]],
-                                 const device float4* lut [[buffer(1)]]) {
+                                 const device float4* lut [[buffer(1)]],
+                                 constant LocalP& L [[buffer(2)]],
+                                 const device float2* ltab [[buffer(3)]]) {
         // This output pixel's footprint in the upright (rotated) source, in source pixels. Exact
         // integers at native size, so each output pixel reads exactly one source sample.
         float2 o = floor(pos.xy);
@@ -440,7 +669,13 @@ public final class MetalFrameRenderer {
         if (P.recovery > 0.0) {
             look = standardLook(max(rgb, 0.0), P.knee);    // unclipped: values past 1.0 reach the shoulder
         } else {
-            look = tetrahedral(lut, P.lutSize, clamp(rgb, 0.0, 1.0));   // rgb48 clips, then the cube
+            float3 v = clamp(rgb, 0.0, 1.0);                                // rgb48 clips, then the cube
+            if (L.enabled != 0) {
+                constexpr sampler s(filter::linear, address::clamp_to_edge);
+                float2 centre = float2(0.5 * (s0 + s1), 0.5 * (t0 + t1));
+                v = localTone(v, L, ltab, baseT.sample(s, centre * float2(L.baseSX, L.baseSY)).r);
+            }
+            look = tetrahedral(lut, P.lutSize, v);
         }
         if (P.quantise8 == 0) return float4(clamp(look, 0.0, 1.0), 1.0);   // an export: the encoder quantises
         float3 v16 = floor(clamp(look, 0.0, 1.0) * 65535.0);  // lut3d writes rgb48 by truncation

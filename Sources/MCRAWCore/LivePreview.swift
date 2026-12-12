@@ -164,7 +164,7 @@ public final class LiveFrameSource {
         look = new
         guard let metal, activeRenderer == .metal, let url = new.cubeURL(),
               let table = try? LookTableCache.table(for: url) else { return false }
-        do { try metal.setLook(table: table, analytic: new.analytic) } catch { return false }
+        do { try metal.setLook(table: table, analytic: new.analytic, local: new.local) } catch { return false }
         return true
     }
 
@@ -450,7 +450,7 @@ public final class LiveFrameSource {
         let renderer = try MetalFrameRenderer(sourceWidth: width, sourceHeight: height,
                                               outWidth: outW, outHeight: outH, rotation: rotation,
                                               table: table, analytic: look.analytic,
-                                              recovery: look.analytic ? highlightRecovery : 0)
+                                              recovery: look.analytic ? highlightRecovery : 0, local: look.local)
         let slots = try (0 ..< Self.metalSlots).map { _ in try renderer.makeSlot() }
 
         let link = Pipe()

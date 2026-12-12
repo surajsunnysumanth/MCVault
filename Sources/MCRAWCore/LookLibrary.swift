@@ -518,11 +518,15 @@ public struct ResolvedLook: Equatable, Sendable {
     public let name: String
     /// Set when a user look was asked for and Standard is playing instead, with the reason.
     public let notice: String?
+    /// A grade's regional stage, run on the GPU ahead of the cube (`LocalTone`). The ffmpeg chain cannot
+    /// run it; a grade played there shows the cube alone.
+    public let local: LocalTone?
 
-    public init(source: Source, name: String, notice: String? = nil) {
+    public init(source: Source, name: String, notice: String? = nil, local: LocalTone? = nil) {
         self.source = source
         self.name = name
         self.notice = notice
+        self.local = local
     }
 
     public static let standard = ResolvedLook(source: .standard, name: "Standard")

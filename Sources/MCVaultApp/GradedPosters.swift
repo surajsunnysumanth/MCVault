@@ -91,7 +91,7 @@ extension LibraryModel {
         Task { @MainActor in
             let ok = await Task.detached(priority: .utility) { () -> Bool in
                 let colour = CameraColour.load(url: URL(fileURLWithPath: job.clip.path))
-                let cube = GradeCube.build(grade: job.grade, colour: colour, look: lookCube, size: GradeCube.draftSize)
+                let (cube, local) = GradeRender.make(grade: job.grade, colour: colour, look: lookCube, size: GradeCube.draftSize)
                 let work = FileManager.default.temporaryDirectory
                     .appendingPathComponent("mcvault-gradedposter-\(UUID().uuidString).cube")
                 defer { try? FileManager.default.removeItem(at: work); LookTableCache.evict(work) }
@@ -103,7 +103,7 @@ extension LibraryModel {
                 let tmp = job.file.deletingLastPathComponent().appendingPathComponent(".\(job.file.lastPathComponent)")
                 guard case .written = PosterGenerator.render(request, to: tmp,
                                                              look: ResolvedLook(source: .user(id: "graded-poster", cube: work),
-                                                                                name: "Grade")) else { return false }
+                                                                                name: "Grade", local: local)) else { return false }
                 try? FileManager.default.removeItem(at: job.file)
                 return (try? FileManager.default.moveItem(at: tmp, to: job.file)) != nil
             }.value

@@ -155,7 +155,7 @@ struct ExpandedPlayerSheet: View {
         // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
         // player too (live on Metal, or a re-decode of the frame on screen), through the clip's grade.
         .onChange(of: model.activeLook) { _, new in
-            if media == .raw { live.look = develops ? model.develop.look(for: clip, fallback: new) : new }
+            if media == .raw { live.look = develops ? model.develop.look(for: clip, fallback: new, inDevelop: true) : new }
         }
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
         .onDisappear { close() }
@@ -197,7 +197,7 @@ struct ExpandedPlayerSheet: View {
     private func start() {
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation,
-                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook) : model.activeLook,
+                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook, inDevelop: true) : model.activeLook,
                   maxWidth: halfSize ? max(320, clip.width / 2) : 0)
     }
 
