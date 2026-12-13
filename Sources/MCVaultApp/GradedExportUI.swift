@@ -96,6 +96,8 @@ extension LibraryModel {
             case .success(let r):
                 notice = "Exported \(r.url.lastPathComponent) · \(job.preset.title), \(r.width)×\(r.height)"
                     + (r.hasAudio ? "" : " · no sound in the clip")
+                    + (ExportLocations.directory(for: .movie, clipPath: clip.path).fellBack
+                       ? " · export folder not available, saved next to the clip" : "")
                 noticeIsProblem = false
                 Self.log("export done: \(r.url.path) \(r.frames) frames in \(String(format: "%.1f", r.seconds)) s")
             case .failure(let e):
@@ -157,7 +159,8 @@ struct ExportOptionsView: View {
                 .labelsHidden()
                 .frame(width: 220)
             }
-            Text("Saved beside each clip as <name>_graded.mov, Rec.709. An existing file is never replaced.")
+            Text((ExportLocations.folder(for: .movie).map { "Saved to \($0.lastPathComponent)" } ?? "Saved beside each clip")
+                 + " as <name>_graded.mov, Rec.709. An existing file is never replaced. Change where in Settings (⌘,).")
                 .font(Theme.Typography.system(10.5)).foregroundStyle(Theme.Text.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {

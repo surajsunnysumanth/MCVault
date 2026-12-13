@@ -532,8 +532,6 @@ extension View {
     func apertureSheet() -> some View { modifier(ApertureSheetSurface()) }
 }
 
-/// `.mbtn`: a sheet's push button. `.plain` is graphite, `.defaultWhite` is the graphite accent's default
-/// (white), `.send` is the orange Send — the only orange in any sheet.
 /// A two- or three-way switch drawn like the sheet's own buttons: a graphite track, the chosen segment lit.
 /// Used where AppKit's segmented control reads ambiguously in the dark theme (which half is on?).
 struct ApertureSegmented<Value: Hashable>: View {
@@ -567,6 +565,8 @@ struct ApertureSegmented<Value: Hashable>: View {
     }
 }
 
+/// `.mbtn`: a sheet's push button. `.plain` is graphite, `.defaultWhite` is the graphite accent's default
+/// (white), `.send` is the orange Send — the only orange in any sheet.
 struct SheetButtonStyle: ButtonStyle {
     enum Kind { case plain, defaultWhite, send, destructive }
     var kind: Kind = .plain
