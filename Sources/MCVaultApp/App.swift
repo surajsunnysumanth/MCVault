@@ -138,7 +138,7 @@ struct MCVaultApp: App {
                 Divider()
                 Button("Proxy…") { model.showProxy = true }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
-                Button("Cache…") { model.showCache = true }
+                Button("Settings…") { model.showSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
                 Button("Looks…") { model.showLookLibrary = true }
                 Divider()
@@ -174,7 +174,7 @@ struct AppRoot: View {
     var body: some View {
         LibraryView(model: model)
             .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
-            .sheet(isPresented: $model.showCache) { CacheSheet(model: model) }
+            .sheet(isPresented: $model.showSettings) { SettingsSheet(model: model).apertureSheet() }
             .sheet(isPresented: $model.showProxy) { ProxySheet(model: model) }
     }
 }
@@ -771,7 +771,7 @@ final class LibraryModel: ObservableObject {
     /// A clip the browser should scroll into view (a culling keystroke moved the cursor). Cleared by the view
     /// that honours it, so it cannot re-scroll on an unrelated redraw.
     @Published var scrollRequest: Int64?
-    @Published var showCache = false
+    @Published var showSettings = false
     @Published var showProxy = false
     @Published var expandedPlayer: ExpandedPlayerRequest?
     @Published var dngNotice: DNGNotice?
@@ -2208,6 +2208,8 @@ final class LibraryModel: ObservableObject {
                     return (url, baked)
                 }.value
                 let graded = baked.map { " · graded: \($0.line)" } ?? ""
+                    + (ExportLocations.directory(for: .dng, clipPath: clip.path).fellBack
+                       ? " · export folder not available, saved next to the clip" : "")
                 notice = "DNG saved → \(url.lastPathComponent)\(graded)"
                 noticeIsProblem = false
                 dngNotice = DNGNotice(clipID: clip.id, message: baked == nil ? "DNG still saved" : "Graded DNG still saved",

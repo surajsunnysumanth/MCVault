@@ -33,7 +33,7 @@ struct CullingKeyMonitor: ViewModifier {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Nothing may be up that expects its own keyboard: sheets, the phone page, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
-              !model.showCache, !model.showProxy, !model.showLookLibrary, model.selectedPhone == nil,
+              !model.showSettings, !model.showProxy, !model.showLookLibrary, model.selectedPhone == nil,
               // A drive page has no grid under it; X, P and U would flag clips the person cannot see.
               model.pendingDrive == nil,
               model.moveProgress == nil, !model.offloadRunning else { return false }

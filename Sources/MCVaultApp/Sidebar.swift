@@ -248,23 +248,29 @@ struct KeyHint: View {
     }
 }
 
-/// `.side-foot`: what the catalogue is, and the Cache sheet (also ⌘, in the menu).
+/// `.side-foot`: Settings (also ⌘, in the menu).
 struct SidebarFooter: View {
-    let onCache: () -> Void
+    let onSettings: () -> Void
+    @State private var hover = false
 
     var body: some View {
         HStack(spacing: Theme.Space.s) {
-            MonoLabel(text: "Local catalogue", size: 10, tracking: 0.06)
-            Spacer(minLength: 0)
-            Button(action: onCache) {
-                Text("CACHE…")
-                    .font(Theme.Typography.mono(10))
-                    .tracking(Theme.Typography.tracking(0.06, size: 10))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .contentShape(Rectangle())
+            Button(action: onSettings) {
+                HStack(spacing: 7) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 11.5))
+                    Text("SETTINGS")
+                        .font(Theme.Typography.mono(10))
+                        .tracking(Theme.Typography.tracking(0.06, size: 10))
+                }
+                .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.secondary)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Measure, purge or move the poster and preview cache (⌘,)")
+            .onHover { hover = $0 }
+            .help("Export locations, the decoder and the cache (⌘,)")
+            Spacer(minLength: 0)
+            KeyHint(keys: "⌘,")
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -316,7 +322,7 @@ struct Sidebar: View {
                 .padding(.bottom, Theme.Space.m)
             }
             .scrollIndicators(.never)
-            SidebarFooter { model.showCache = true }
+            SidebarFooter { model.showSettings = true }
         }
         .background(SidebarBackground())
         .alert("Save view", isPresented: $savingView) {

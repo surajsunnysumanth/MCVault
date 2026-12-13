@@ -414,7 +414,7 @@ struct ExpandedPlayerSheet: View {
                         Button("Export…") { showExport = true }
                             .buttonStyle(SheetButtonStyle(kind: .plain))
                             .disabled(model.isOffline(clip))
-                            .help("A graded movie of this clip: Share, Edit or Archive, beside the clip")
+                            .help("A graded movie of this clip: Share, Edit or Archive, saved where Settings says")
                             .popover(isPresented: $showExport, arrowEdge: .top) {
                                 ExportOptionsView(count: 1, onExport: {
                                     showExport = false
@@ -427,8 +427,8 @@ struct ExpandedPlayerSheet: View {
                         }
                         .buttonStyle(SheetButtonStyle(kind: .plain))
                         .help(model.develop.grade.isDefault || model.develop.clipId != clip.id
-                              ? "Capture the frame on screen as a full-frame DNG next to the clip"
-                              : "Capture the frame on screen as a full-frame DNG next to the clip, carrying this grade")
+                              ? "Capture the frame on screen as a full-frame DNG, saved where Settings says"
+                              : "Capture the frame on screen as a full-frame DNG carrying this grade, saved where Settings says")
                     }
                 }
             }

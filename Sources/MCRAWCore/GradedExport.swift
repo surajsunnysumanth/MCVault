@@ -112,10 +112,11 @@ public enum GradedExport {
         }
     }
 
-    /// `<stem>_graded.mov` beside the clip, or `<stem>_graded 2.mov` and so on: never an existing file.
+    /// `<stem>_graded.mov` in the folder chosen in Settings (else beside the clip), or `<stem>_graded 2.mov`
+    /// and so on: never an existing file.
     public static func outputURL(forClip path: String) -> URL {
         let src = URL(fileURLWithPath: path)
-        let dir = src.deletingLastPathComponent()
+        let dir = ExportLocations.directory(for: .movie, clipPath: path).url
         let stem = src.deletingPathExtension().lastPathComponent + "_graded"
         var url = dir.appendingPathComponent(stem + ".mov")
         var n = 2

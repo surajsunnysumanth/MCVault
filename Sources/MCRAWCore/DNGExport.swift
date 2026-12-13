@@ -84,10 +84,11 @@ public enum DNGExport {
         return target
     }
 
-    /// Next to the clip by default, because that is where a photographer looks for it. Falls back to
-    /// ~/Pictures/MCVault DNG when the volume is read-only (dataless cloud folders refuse writes).
+    /// The folder chosen in Settings, else next to the clip, because that is where a photographer looks for
+    /// it. Falls back to ~/Pictures/MCVault DNG when the volume is read-only (dataless cloud folders refuse
+    /// writes).
     static func defaultDestination(clipPath: String, name: String) -> URL {
-        let folder = URL(fileURLWithPath: clipPath).deletingLastPathComponent()
+        let folder = ExportLocations.directory(for: .dng, clipPath: clipPath).url
         if FileManager.default.isWritableFile(atPath: folder.path) {
             return folder.appendingPathComponent(name + ".dng")
         }

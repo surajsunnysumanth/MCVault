@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, cache, send, mounted, expanded, looks, picker, export
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -237,8 +237,7 @@ enum AppSnapshot {
         case .proxy: AnyView(ProxySheet(model: model)
             .frame(width: 430)
             .background(Theme.Surface.card))
-        case .cache: AnyView(CacheSheet(model: model)
-            .background(Theme.Surface.card))
+        case .settings: AnyView(SettingsSheet(model: model).apertureSheet())
         case .send:
             AnyView(ResolveSendSheet(clips: model.selectedClips.isEmpty
                                         ? Array(model.clips.prefix(1)) : model.selectedClips,
@@ -266,7 +265,7 @@ enum AppSnapshot {
         var canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 430, height: 470)
-        case .cache: CGSize(width: 520, height: 560)
+        case .settings: CGSize(width: 600, height: 740)
         case .send: CGSize(width: 648, height: 720)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1297, height: 800)
@@ -436,7 +435,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .cache, .send, .mounted, .expanded, .looks, .picker, .export: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:
