@@ -20,6 +20,22 @@ struct ResolveSendTests {
         return c
     }
 
+    @Test func timelineRunsInShootingOrderNotSelectionOrder() throws {
+        func shot(_ name: String, at: Double?, mtime: Double = 0, id: Int64) -> Clip {
+            var c = movie(id: id)
+            c.path = "/x/\(name).mov"
+            c.shotAt = at
+            c.mtime = mtime
+            return c
+        }
+        // Selected newest first, as the browser lists them; one clip has only a file date.
+        let picked = [shot("C", at: 300, id: 3), shot("B2", at: 200, id: 5), shot("B10", at: 200, id: 4),
+                      shot("NoTime", at: nil, mtime: 250, id: 6), shot("A", at: 100, id: 1)]
+        let m = try ResolveSend.manifest(for: picked, project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: false, rotations: [:])
+        #expect(m.items.map(\.name) == ["A", "B2", "B10", "NoTime", "C"])
+    }
+
     @Test func movieTravelsAsItsOwnFile() throws {
         let clip = movie()
         let m = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,
@@ -151,7 +167,13 @@ struct ResolveSendTests {
         raw.height = 3060
         let still = dir.appendingPathComponent("20260314_091502.heic")
         FileManager.default.createFile(atPath: still.path, contents: Data([0]))
-        let clips = [raw, stockMovie(), stockStill(still.path, w: 8160, h: 6120)]
+        // Shot in this order, so the timeline keeps it.
+        raw.shotAt = 100
+        var stock = stockMovie()
+        stock.shotAt = 200
+        var photo = stockStill(still.path, w: 8160, h: 6120)
+        photo.shotAt = 300
+        let clips = [photo, raw, stock]
         let m = try ResolveSend.manifest(for: clips, project: "P", timeline: "T", bin: "B",
                                          useCurrentProject: false, rotations: [:],
                                          rawMountPoints: { [point] })

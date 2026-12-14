@@ -377,6 +377,7 @@ final class StockIndexTests: XCTestCase {
         still.kind = .still; still.origin = .stockCamera; still.id = 1
         var movie = still
         movie.kind = .movie; movie.path = "/D/Stock/20260314/b.mp4"; movie.numFrames = 30; movie.fps = 30; movie.id = 2
+        movie.shotAt = 100; still.shotAt = 200   // the timeline runs in shooting order
         let m = try ResolveSend.manifest(for: [movie, still], project: "P", timeline: "T", bin: nil,
                                          useCurrentProject: false, rotations: [:])
         XCTAssertEqual(m.items.map(\.route), [.movie, .still])

@@ -211,11 +211,24 @@ public enum ResolveSend {
                      rawMountPoints: MountRegistry.liveMountPoints)
     }
 
+    /// The clips in the order they were shot, earliest first, whatever order they were selected in, so the
+    /// timeline plays like the day did. Shooting time is the clip's capture time, or its file date when it
+    /// has none; clips shot at the same moment keep filename order.
+    public static func chronological(_ clips: [Clip]) -> [Clip] {
+        clips.sorted { a, b in
+            let ta = a.shotAt ?? a.mtime, tb = b.shotAt ?? b.mtime
+            if ta != tb { return ta < tb }
+            return (a.path as NSString).lastPathComponent
+                .localizedStandardCompare((b.path as NSString).lastPathComponent) == .orderedAscending
+        }
+    }
+
     /// The same, with the live RAW mount points supplied by the caller: the tests stand a folder of DNGs in
     /// for a FUSE mount, which they cannot make.
     static func manifest(for clips: [Clip], project: String, timeline: String,
                          bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
                          rawMountPoints: () -> [URL]) throws -> Manifest {
+        let clips = chronological(clips)
         var items: [Item] = []
         var width = 0, height = 0
         // A still's size only shapes a new project's timeline when nothing with motion is sent: a 50 MP
