@@ -250,6 +250,8 @@ struct KeyHint: View {
 
 /// `.side-foot`: Settings (also ⌘, in the menu).
 struct SidebarFooter: View {
+    /// The newer MCVault version, when there is one.
+    var update: String?
     let onSettings: () -> Void
     @State private var hover = false
 
@@ -270,7 +272,23 @@ struct SidebarFooter: View {
             .onHover { hover = $0 }
             .help("Export locations, the decoder and the cache (⌘,)")
             Spacer(minLength: 0)
-            KeyHint(keys: "⌘,")
+            if let update {
+                Button(action: onSettings) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Theme.Status.ok).frame(width: 6, height: 6)
+                        Text("UPDATE")
+                            .font(Theme.Typography.mono(10))
+                            .tracking(Theme.Typography.tracking(0.06, size: 10))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.Status.ok)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("MCVault \(update) is available. Download it from Settings (⌘,)")
+            } else {
+                KeyHint(keys: "⌘,")
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
@@ -322,7 +340,9 @@ struct Sidebar: View {
                 .padding(.bottom, Theme.Space.m)
             }
             .scrollIndicators(.never)
-            SidebarFooter { model.showSettings = true }
+            SidebarFooter(update: model.appUpdateAvailable ? model.appUpdate?.version : nil) {
+                model.showSettings = true
+            }
         }
         .background(SidebarBackground())
         .alert("Save view", isPresented: $savingView) {

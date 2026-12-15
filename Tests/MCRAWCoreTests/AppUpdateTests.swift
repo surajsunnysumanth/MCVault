@@ -32,4 +32,18 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(AppUpdate.isNewerAvailable(release, than: "0.2"), "a newer build must not be nagged")
         XCTAssertFalse(AppUpdate.isNewerAvailable(release, than: nil), "no version to compare means no claim")
     }
+
+    /// The app is left open for days: an answer goes stale, and a failed check is retried sooner.
+    func testChecksAgainWhileTheAppStaysOpen() {
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        func due(_ after: TimeInterval, ok: Bool) -> Bool {
+            AppUpdate.isCheckDue(lastAttempt: t, succeeded: ok, now: t.addingTimeInterval(after))
+        }
+        XCTAssertTrue(AppUpdate.isCheckDue(lastAttempt: nil, succeeded: false, now: t), "never asked")
+        XCTAssertFalse(due(3600, ok: true))
+        XCTAssertTrue(due(AppUpdate.checkInterval, ok: true))
+        XCTAssertFalse(due(60, ok: false))
+        XCTAssertTrue(due(AppUpdate.retryInterval, ok: false))
+        XCTAssertTrue(due(-3600, ok: true), "the clock was set back")
+    }
 }
