@@ -62,7 +62,7 @@ struct SettingsSheet: View {
         .frame(width: 600, height: 740)
         .onAppear {
             measure()
-            model.checkEngine()
+            model.checkForUpdates()
         }
     }
 
@@ -146,10 +146,13 @@ struct SettingsSheet: View {
                         Button("What's new") { NSWorkspace.shared.open(update.page) }
                             .buttonStyle(SheetButtonStyle(kind: .plain))
                     }
+                    Button("Check for updates") { model.checkForUpdates() }
+                        .buttonStyle(SheetButtonStyle(kind: .plain))
+                        .disabled(model.appUpdateChecking || model.engineBusy)
+                        .help("Checks MCVault and the decoder")
                 }
             } note: {
-                model.appUpdateAvailable ? "\(model.appVersion) · \(model.appUpdate?.version ?? "") available"
-                    : "\(model.appVersion) · \(model.appUpdateChecked ? "up to date" : "checking…")"
+                "\(model.appVersion) · \(model.appUpdateStatus)"
             }
 
             // The decoder engine: installed into the app's own data folder, with no administrator password, and
@@ -163,9 +166,6 @@ struct SettingsSheet: View {
                         .buttonStyle(SheetButtonStyle(kind: .plain))
                         .disabled(model.engineBusy)
                     }
-                    Button("Check for updates") { model.checkEngine() }
-                        .buttonStyle(SheetButtonStyle(kind: .plain))
-                        .disabled(model.engineBusy)
                     if model.engineInUse?.source == "managed" {
                         Button("Reveal") { NSWorkspace.shared.activateFileViewerSelecting([Engine.installRoot()]) }
                             .buttonStyle(SheetButtonStyle(kind: .plain))

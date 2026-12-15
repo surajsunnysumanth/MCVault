@@ -15,6 +15,7 @@ exports are saved.
 - **Settings** gathers export locations, proxies, the decoder and the cache. DNG stills and graded movies can be
   saved next to the clip or in a folder of your own.
 - **Send to Resolve** lays clips out in the order they were shot.
+- **Update checks** repeat while the app is open, show in the sidebar, and say so when they could not be made.
 - **Fixed:** moving a clip to a folder that already has an identical copy now completes instead of being skipped.
 
 ## 0.5.0 — 7 December 2026

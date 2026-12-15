@@ -35,6 +35,8 @@ viewer, and choose where your exports are saved.
 - **Choose where DNG stills and graded movies go**: next to the clip, or a folder of your own. If that folder's
   drive is not connected, the file is saved next to the clip and MCVault says so.
 - Export locations, proxies, the decoder and the cache are now in one Settings sheet (`⌘,`).
+- **MCVault notices new versions while it is open**, not only when it starts. The sidebar shows *Update*
+  beside Settings, and *Check for updates* covers both MCVault and the decoder.
 
 ## Also
 

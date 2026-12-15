@@ -30,6 +30,19 @@ public enum AppUpdate {
         return Engine.compare(release.version, current) > 0
     }
 
+    /// How long an answer from GitHub is good for while the app stays open, and how soon to ask again when
+    /// there was none.
+    public static let checkInterval: TimeInterval = 6 * 3600
+    public static let retryInterval: TimeInterval = 30 * 60
+
+    /// Pure: whether to ask again. People leave the app open for days, so once per launch is not enough.
+    public static func isCheckDue(lastAttempt: Date?, succeeded: Bool, now: Date = Date()) -> Bool {
+        guard let lastAttempt else { return true }
+        let age = now.timeIntervalSince(lastAttempt)
+        // A clock set back would otherwise put the next check arbitrarily far away.
+        return age < 0 || age >= (succeeded ? checkInterval : retryInterval)
+    }
+
     public static func latest(timeout: TimeInterval = 20) throws -> Release? {
         let json = Tool.run("/usr/bin/curl",
                             ["-sS", "-L", "--max-time", "\(Int(timeout))",

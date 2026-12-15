@@ -778,18 +778,26 @@ final class LibraryModel: ObservableObject {
 
     // MARK: - the app itself
 
-    /// The newest MCVault release, once asked. Nil means "not checked yet or no network" — the sheet says
-    /// which by its label rather than pretending.
+    /// The newest MCVault release GitHub has told us about. Kept when a later check fails.
     @Published private(set) var appUpdate: AppUpdate.Release?
-    @Published private(set) var appUpdateChecked = false
+    @Published private(set) var appUpdateChecking = false
+    /// Whether the last check got an answer; nil until one has finished.
+    @Published private(set) var appUpdateSucceeded: Bool?
+    private var appUpdateLastAttempt: Date?
+    private var appUpdateTimer: Timer?
+    private var appUpdateActivation: NSObjectProtocol?
+    /// What Settings says beside the version. Only a check that got an answer may say "up to date".
+    var appUpdateStatus: String {
+        if appUpdateAvailable, let update = appUpdate { return "\(update.version) available" }
+        if appUpdateChecking || appUpdateSucceeded == nil { return "checking…" }
+        return appUpdateSucceeded == true ? "up to date" : "couldn’t check for updates"
+    }
     var appVersion: String { AppUpdate.currentVersion() ?? "—" }
     var appUpdateAvailable: Bool {
         guard let update = appUpdate else { return false }
         return AppUpdate.isNewerAvailable(update, than: AppUpdate.currentVersion())
     }
 
-    /// Asked once per launch, quietly. A failure is not an error state: being offline is not a problem with
-    /// the app, so it leaves `appUpdate` nil and says nothing.
     /// First run, or a new drive: ask for a folder and catalogue it. This is the whole onboarding — the app
     /// has nothing to show without a library, and telling someone to find a menu bar item is not an answer.
     func catalogueFolder() {
@@ -862,17 +870,44 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    func checkAppUpdateIfNeeded() {
-        guard !appUpdateChecked else { return }
-        appUpdateChecked = true
+    /// Ask at launch, then keep asking while the app stays open: on a timer, and when the person comes back to
+    /// the app, since a timer does not run while the Mac sleeps.
+    func startAppUpdateChecks() {
+        guard appUpdateTimer == nil else { return }
+        appUpdateTimer = Timer.scheduledTimer(withTimeInterval: AppUpdate.retryInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.checkAppUpdateIfDue() }
+        }
+        appUpdateTimer?.tolerance = 60
+        appUpdateActivation = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.checkAppUpdateIfDue() }
+        }
+        checkAppUpdateIfDue()
+    }
+
+    private func checkAppUpdateIfDue() {
+        guard AppUpdate.isCheckDue(lastAttempt: appUpdateLastAttempt, succeeded: appUpdateSucceeded ?? false)
+        else { return }
         checkAppUpdate()
     }
 
+    /// Being offline is not a problem with the app, so a failure raises no alert; Settings says it.
     func checkAppUpdate() {
+        guard !appUpdateChecking else { return }
+        appUpdateChecking = true
+        appUpdateLastAttempt = Date()
         Task { @MainActor in
             let release = await Task.detached(priority: .utility) { try? AppUpdate.latest() }.value
-            appUpdate = release
+            if let release { appUpdate = release }
+            appUpdateSucceeded = release != nil
+            appUpdateChecking = false
         }
+    }
+
+    /// MCVault and its decoder together: what "Check for updates" means to the person pressing it.
+    func checkForUpdates() {
+        checkAppUpdate()
+        checkEngine()
     }
 
     // MARK: - the decoder engine
@@ -1747,7 +1782,7 @@ final class LibraryModel: ObservableObject {
         refreshProxies()
         refreshGraded()
         defer { refreshGradedPosters() }
-        checkAppUpdateIfNeeded()
+        startAppUpdateChecks()
         guard let catalog else { return }
         problems = []
         do {
