@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 — 15 December 2026
+
+Grade MotionCam RAW clips and export finished movies, review every clip in one large viewer, and choose where
+exports are saved.
+
+- **Develop**: white balance, exposure, tone, clarity and colour for RAW clips in the expanded viewer. The
+  recording is never changed; grades can be copied, pasted and reset, and graded clips are marked.
+- **Graded movie export** with sound, as HEVC 10-bit, ProRes 422 HQ or ProRes 4444. A Look that is on at export
+  is included.
+- **DNG stills carry the grade** as raw settings, leaving the sensor data untouched.
+- **Expanded viewer for every kind of clip**, with Review and Develop tabs, arrow-key stepping, 100% zoom and
+  Full or Half resolution for RAW.
+- **Settings** gathers export locations, proxies, the decoder and the cache. DNG stills and graded movies can be
+  saved next to the clip or in a folder of your own.
+- **Send to Resolve** lays clips out in the order they were shot.
+- **Fixed:** moving a clip to a folder that already has an identical copy now completes instead of being skipped.
+
 ## 0.5.0 — 7 December 2026
 
 A new Aperture interface, Apple Log looks for preview, and the phone's stock camera in the same gallery as

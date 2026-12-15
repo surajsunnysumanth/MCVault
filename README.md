@@ -56,9 +56,12 @@ file extension.
 - Play clips in the app with sound and a scrubber — the bar you drag to move through a recording. RAW clips
   play through the free decoder described below; DirectLog files play directly.
 - **Audition a look without committing to it.** Import `.cube` LUTs built for Apple Log into MCVault's Look
-  Library and switch between the standard look and your own preview. The look is preview only: posters,
-  thumbnails, proxies and Resolve handoffs keep the standard picture, so nothing is baked in. A look stays on
-  this Mac and is never bundled or sent anywhere.
+  Library and switch between the standard look and your own preview. Proxies and Resolve handoffs keep the
+  standard picture; a look is only written into a file when you export a graded movie with it on. Looks stay on
+  this Mac and are never bundled.
+- **Grade RAW clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
+  never changed. Copy a grade to other clips, export a finished movie (HEVC or ProRes) with sound, or save a DNG
+  still that carries the grade.
 
 **Judge and sort it**
 
@@ -114,7 +117,7 @@ signed locally but not notarised, which needs a paid Apple developer account. Op
 **right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*), and it will launch
 normally from then on.
 
-The decoder that RAW clips need is not something you have to find: **Settings → Decoder engine** installs
+The decoder that RAW clips need is not something you have to find: **Settings** (`⌘,`) installs
 it for you with no administrator password. DirectLog files play without it.
 
 <details>
@@ -141,6 +144,7 @@ cd MCVault
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
+- Develop and graded exports are for MotionCam RAW clips. A grade is not carried into proxies or Send to Resolve.
 - Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits
