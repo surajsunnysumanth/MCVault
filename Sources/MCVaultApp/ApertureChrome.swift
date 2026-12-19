@@ -330,11 +330,7 @@ struct ApertureButton: View {
     let action: () -> Void
     @State private var hover = false
 
-    /// `.btn{box-shadow:0 0 0 1px rgba(0,0,0,.6)}` in the dark appearance; a hairline in the light one.
-    private static let edge = Theme.dynamic(light: "#0c0d0e1f", dark: "#00000099")
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button {
             LibraryModel.log("click: \(title ?? glyph ?? "?") — \(help)")
             action()
@@ -357,13 +353,10 @@ struct ApertureButton: View {
             .padding(.horizontal, title == nil ? 0 : 10)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background(shape.fill(on || hover ? Theme.Surface.hover : Theme.Surface.field))
-            .overlay(shape.strokeBorder(on ? Theme.Control.tick : Self.edge, lineWidth: Theme.Layout.stroke))
-            .overlay(alignment: .top) {
-                Rectangle().fill(Color.white.opacity(0.05)).frame(height: 1).padding(.horizontal, 6).padding(.top, 1)
-            }
-            .opacity(dim ? 0.4 : 1)
-            .contentShape(shape)
+            .opacity(dim ? 0.35 : 1)
+            .background(KeyFace(finish: on ? .tile(HW.lamp) : .cap, radius: 6, enabled: !dim))
+            .padding(KeyFace.gap)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 && !dim }
@@ -494,42 +487,25 @@ struct SheetButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        let pressed = configuration.isPressed
-        let fill: Color = {
-            guard enabled else { return Theme.Surface.field }
-            switch kind {
-            case .plain: return pressed ? Theme.Surface.hover : Color(nsColor: Theme.color("#34363b"))
-            case .defaultWhite: return pressed ? Color(nsColor: Theme.color("#d9dbdf")) : Color(nsColor: Theme.color("#f3f4f6"))
-            case .send: return pressed ? HW.mainLow : HW.main
-            case .destructive: return pressed ? Color(nsColor: Theme.color("#c0263f")) : Theme.Status.error
-            }
-        }()
-        let ink: Color = {
-            guard enabled else { return Theme.Text.tertiary }
-            switch kind {
-            case .plain: return Theme.Text.primary
-            case .defaultWhite: return Color(nsColor: Theme.color("#0c0d0e"))
-            case .send: return HW.mainInk
-            case .destructive: return .white
-            }
-        }()
+        let down = enabled && configuration.isPressed
+        let finish: KeyFace.Finish = switch kind {
+        case .plain: .cap
+        case .defaultWhite: .tile(HW.lamp)
+        case .send: .lit(HW.main)
+        case .destructive: .lit(HW.reject)
+        }
         return configuration.label
             .font(Theme.Typography.system(13, weight: kind == .plain ? Theme.Typography.weightRegular
                                                                       : Theme.Typography.weightSemibold))
-            .foregroundStyle(ink)
+            .foregroundStyle(.white)
+            .opacity(enabled ? 1 : 0.35)
             .lineLimit(1)
             .padding(.horizontal, 16)
             .frame(minWidth: 92)
             .frame(height: 30)
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(Color.black.opacity(0.6), lineWidth: 0.5))
-            .overlay(alignment: .top) {
-                Rectangle().fill(Color.white.opacity(kind == .plain ? 0.08 : 0.25)).frame(height: 1)
-                    .padding(.horizontal, 6).padding(.top, 1)
-            }
-            .shadow(color: kind == .send && enabled ? Color.clear.opacity(0.7) : .clear, radius: 10, y: 8)
-            .contentShape(shape)
+            .background(KeyFace(finish: finish, radius: 6, down: down, enabled: enabled))
+            .padding(KeyFace.gap)
+            .contentShape(Rectangle())
     }
 }
 
