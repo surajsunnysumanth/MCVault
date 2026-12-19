@@ -11,11 +11,13 @@ import SwiftUI
 // badge, receipts or Offload. The page's ordinary Copy files them into the destination's day folders
 // (`<destination>/<yyyyMMdd>/<name>`), and what lands is catalogued straight after as STOCK rows.
 //
+// An iPhone's camera roll (`IPhoneRoll`) is the same source with another reader: Copy and Delete, no Offload.
+//
 // The phone's files go only through Offload, or Delete from Phone (`PhoneDeleteUI.swift`), both confirmed.
 
 extension LibraryModel {
     func isPhoneStockEnabled(_ serial: String?) -> Bool {
-        serial.map { phoneStockEnabled[$0] == true && !IPhone.isIPhone($0) } ?? false
+        serial.map { phoneStockEnabled[$0] == true } ?? false
     }
 
     /// The Options switch. On: the source chip comes on and the roll is read. Off: the listing, any stock rows
@@ -87,6 +89,29 @@ extension LibraryModel {
             if listing == nil { forgetStockRows() }
             else { phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false) }
             fillPhoneThumbs()
+            fillRollThumbs(for: serial)
+        }
+    }
+
+    /// An iPhone hands over small pictures of its photos and videos by itself, so the page fills in without copying
+    /// anything: newest first, one at a time, giving way to a transfer or another phone.
+    func fillRollThumbs(for serial: String) {
+        guard IPhone.isIPhone(serial), !AppSnapshot.active else { return }
+        let token = phoneStockToken
+        let missing = (phoneStockItems[serial] ?? []).reversed().filter {
+            AndroidOffload.cachedThumb(remote: $0.remotePath, size: $0.size, serial: serial) == nil
+        }
+        Task { @MainActor in
+            var made = 0, failed = 0
+            for item in missing {
+                while offloadRunning || phoneDeleting { try? await Task.sleep(for: .seconds(1)) }
+                // A newer listing starts its own pass; three misses in a row mean the phone is locked or gone.
+                guard token == phoneStockToken, selectedPhone == serial, failed < 3 else { break }
+                let ok = await Task.detached(priority: .utility) { (try? IPhoneRoll.fetchThumb(item, serial: serial)) != nil }.value
+                if ok { made += 1; failed = 0 } else { failed += 1 }
+                if ok, made < 12 || made % 12 == 0 { phoneThumbVersion += 1 }
+            }
+            if made > 0 { phoneThumbVersion += 1 }
         }
     }
 
@@ -101,7 +126,7 @@ extension LibraryModel {
 
     var phoneStockEnabledHere: Bool { isPhoneStockEnabled(selectedPhone) }
 
-    /// The page shows an iPhone: app folders only, and Copy only.
+    /// The page shows an iPhone: Copy only.
     var phoneIsIPhone: Bool { IPhone.isIPhone(selectedPhone) }
 
     /// Reached over Wi-Fi, not the cable.
@@ -176,7 +201,9 @@ extension LibraryModel {
         guard let device = offloadDevices.first(where: { $0.serial == serial }) else { return nil }
         func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let adb = device.model ?? device.serial
-        if let known = deviceOptions.first(where: { key($0) == key(adb) }) { return known }
+        // MotionCam and Blackmagic write "Apple iPhone XS" for what the phone page calls "iPhone XS".
+        if let known = deviceOptions.first(where: { key($0) == key(adb) || key($0) == "apple" + key(adb) }) { return known }
+        if IPhone.isIPhone(serial) { return "Apple " + adb }
         return Self.phoneName(device)
     }
 
@@ -218,6 +245,8 @@ extension LibraryModel {
         if let n = e[.otherApp] { parts.append("\(n) from other apps") }
         if let n = e[.motionCam] { parts.append("\(n) MotionCam") }
         if let n = e[.pending] { parts.append("\(n) still being written") }
+        if let n = e[.screenshot] { parts.append("\(n) screenshot\(n == 1 ? "" : "s")") }
+        if let n = e[.livePhotoMovie] { parts.append("the motion part of \(n) Live Photo\(n == 1 ? "" : "s")") }
         if let n = e[.trashed] { parts.append("\(n) in the phone’s trash") }
         let odd = (e[.notMedia] ?? 0) + (e[.noDimensions] ?? 0) + (e[.noDuration] ?? 0)
         if odd > 0 { parts.append("\(odd) with no picture size or length") }
@@ -227,12 +256,13 @@ extension LibraryModel {
     /// The Options switch's second line: what the source is doing now.
     var phoneStockStatus: String {
         guard let serial = selectedPhone, isPhoneStockEnabled(serial) else {
-            return "off · lists DCIM/Camera from MediaStore"
+            return phoneIsIPhone ? "off · lists the iPhone’s own photos and videos" : "off · lists DCIM/Camera from MediaStore"
         }
-        if phoneStockLoading { return "reading MediaStore…" }
+        if phoneStockLoading { return phoneIsIPhone ? "reading the camera roll…" : "reading MediaStore…" }
         if phoneStockError != nil { return "could not read the camera roll" }
         guard let listing = phoneStockListing[serial] else { return "on · not read yet" }
         let base = "\(listing.videos) video · \(listing.stills) still\(listing.stills == 1 ? "" : "s")"
+        if listing.someInCloud { return base + " · iCloud-only items not listed" }
         return listing.degraded ? base + " · owners unknown" : base
     }
 

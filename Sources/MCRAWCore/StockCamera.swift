@@ -1,7 +1,8 @@
 import Foundation
 
 /// The phone's own camera roll — what the stock camera app (Samsung Camera, Pixel Camera, …) wrote to
-/// `DCIM/Camera` — read from Android's MediaStore, and copied or offloaded.
+/// `DCIM/Camera` — read from Android's MediaStore, and copied or offloaded. An iPhone's camera roll is read by
+/// `IPhoneRoll` and shares everything here after the listing, except Offload.
 ///
 /// This is deliberately a separate source from the MotionCam roots (`AndroidOffload`):
 ///
@@ -72,6 +73,8 @@ public enum StockCamera {
     /// instead of leaving the person to wonder where their screenshots went.
     public enum Exclusion: String, Sendable, CaseIterable {
         case pending, trashed, notCameraFolder, motionCam, otherApp, notMedia, noDimensions, noDuration
+        /// An iPhone's only (`IPhoneRoll`).
+        case screenshot, livePhotoMovie
     }
 
     public struct Listing: Sendable, Equatable {
@@ -83,6 +86,8 @@ public enum StockCamera {
         public var degraded = false
         /// MediaStore columns this phone does not have, as found by asking.
         public var missingColumns: [String] = []
+        /// An iPhone with iCloud Photos: what it keeps only in iCloud is not on it to be listed.
+        public var someInCloud = false
         public init() {}
 
         public var videos: Int { items.filter { $0.kind == .video }.count }
@@ -142,6 +147,7 @@ public enum StockCamera {
         guard let package, !package.isEmpty else { return "Unknown app" }
         switch package {
         case "com.sec.android.app.camera": return "Samsung Camera"
+        case IPhoneRoll.owner: return "iPhone Camera"
         case "com.google.android.GoogleCamera": return "Pixel Camera"
         case "com.android.camera", "com.android.camera2", "com.mediatek.camera", "org.codeaurora.snapcam": return "Camera"
         case "com.oplus.camera", "com.oneplus.camera": return "OnePlus Camera"
@@ -467,7 +473,8 @@ public enum StockCamera {
     /// Both collections, video first. Off the main thread; each query gets `timeout` seconds.
     public static func list(serial: String?, packages: Set<String> = defaultCameraPackages,
                             timeout: TimeInterval = 90) throws -> Listing {
-        try list(packages: packages, timeout: timeout) { line in
+        if let serial, IPhone.isIPhone(serial) { return try IPhoneRoll.list(serial: serial) }
+        return try list(packages: packages, timeout: timeout) { line in
             try AndroidOffload.shell(line, serial: serial, timeout: timeout)
         }
     }
@@ -674,7 +681,7 @@ public enum StockCamera {
                 try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try? fm.removeItem(at: part)
                 fileStarted?(index, part)
-                try AndroidOffload.run(["pull", item.remotePath, part.path], serial: serial)
+                try AndroidOffload.pull(item.remotePath, to: part, size: item.size, serial: serial)
                 let got = AndroidOffload.localSize(part) ?? -1
                 guard got == item.size else {
                     try? fm.removeItem(at: part)

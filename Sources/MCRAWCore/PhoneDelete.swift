@@ -15,7 +15,15 @@ extension AndroidOffload {
     /// back, so each file must still be the size it was listed at, only files go (never a folder), and one counts
     /// as deleted only once the phone no longer has it. Answers in the order of `files`.
     public static func deleteFromPhone(_ files: [RemoteFile], serial: String) -> [PhoneDeletion] {
-        if IPhone.isIPhone(serial) { return IPhone.delete(files, serial: serial) }
+        if IPhone.isIPhone(serial) {
+            // Photos belong to the phone's photo library, recordings to their apps' folders.
+            let roll = files.filter { IPhoneRoll.holds($0.path) }
+            if roll.isEmpty { return IPhone.delete(files, serial: serial) }
+            var photos = IPhoneRoll.delete(roll, serial: serial).makeIterator()
+            let others = files.filter { !IPhoneRoll.holds($0.path) }
+            var recordings = (others.isEmpty ? [] : IPhone.delete(others, serial: serial)).makeIterator()
+            return files.map { (IPhoneRoll.holds($0.path) ? photos.next() : recordings.next()) ?? .kept("not listed") }
+        }
         return files.map { file in
             guard file.path.hasPrefix("/"), !file.path.split(separator: "/").contains("..") else {
                 return .kept("not a file on the phone")

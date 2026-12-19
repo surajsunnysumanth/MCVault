@@ -123,7 +123,8 @@ struct PhoneDeleteSheet: View {
                                     : "Your library has files with the same names and sizes.", Theme.Text.secondary)
                     }
                     line("This cannot be undone. Nothing is copied first, and the files do not go to any Trash."
-                         + (stock ? " A phone gallery that syncs to the cloud may remove them there too." : ""), Theme.Text.tertiary)
+                         + (stock ? " A phone gallery that syncs to the cloud may remove them there too." : "")
+                         + (stock && IPhone.isIPhone(pending.serial) ? " Deleting a Live Photo also deletes its motion part." : ""), Theme.Text.tertiary)
                 }
             }
             HStack(spacing: 10) {
