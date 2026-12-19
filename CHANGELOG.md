@@ -11,6 +11,9 @@
   Blackmagic Camera clips can be browsed, previewed and copied, filed by shooting day. The cable
   is used whenever it is plugged in. A copy cut short by a loose cable is tried again and never left half-finished. Needs the free
   `libimobiledevice` tools.
+- **An iPhone's own photos and videos**: turn on “Photos and videos (camera roll)” in the phone page's options to
+  browse, preview, copy or delete them beside your other clips. They are copied as shot and filed by capture day. Needs the
+  cable, with the iPhone unlocked. Screenshots and the motion part of Live Photos are left out.
 - **Offload for the phone's own camera roll**: stock videos and stills can now be offloaded like other clips. Each is
   deleted from the phone only after a fresh copy matches its size and MD5, and every batch writes a receipt.
 - **The phone page now works like the library**: the same filter strip, contact sheet with every picture at its true

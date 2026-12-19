@@ -93,7 +93,7 @@ file extension.
   before deleting and tells you which files are not in your library. There is no undo.
 - **Browse the phone the way you browse the library**: the same grid, list and filters. Show only videos or only
   photos, and tick which cameras are listed.
-- **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
+- **Bring the phone's own camera roll with it**, from Android or iPhone. Turn on the stock camera for a phone and its videos and stills
   join the same phone gallery, marked **STOCK**, and they are never mistaken for MotionCam recordings. Copy leaves the phone
   as it is. Offload asks first, then deletes each file from the phone once its copy matches in size and MD5.
 - Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
@@ -148,8 +148,8 @@ cd MCVault
 
 - It is not notarised by Apple, so the first launch needs right-click → Open.
 - It runs on macOS only, not Windows or Linux.
-- From an iPhone, MCVault copies MotionCam and Blackmagic Camera clips. It does not read the Photos library or
-  offer Offload, and it checks each copy by size, not MD5.
+- It does not offer Offload for an iPhone, and checks each copy from one by size, not MD5. An iPhone's own photos and
+  videos can only be read over the cable with the phone unlocked; anything kept only in iCloud is not listed.
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
   straight technical conversion, with no tone mapping; grade the clip in Develop to go further.

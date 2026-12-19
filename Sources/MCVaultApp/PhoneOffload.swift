@@ -657,11 +657,11 @@ private struct OptionsCard: View {
             Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
                 .padding(.vertical, PhoneMetrics.optSecond)
             thumbnailRow
-            if let serial = model.selectedPhone, !model.phoneIsIPhone {
+            if let serial = model.selectedPhone {
                 Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
                     .padding(.vertical, PhoneMetrics.optSecond)
                 let on = model.isPhoneStockEnabled(serial)
-                option(glyph: "camera", title: "Stock camera (DCIM/Camera)",
+                option(glyph: "camera", title: model.phoneIsIPhone ? "Photos and videos (camera roll)" : "Stock camera (DCIM/Camera)",
                        note: model.phoneStockStatus, on: on, locked: false) {
                     model.setPhoneStockEnabled(!on, for: serial)
                 }
@@ -724,11 +724,15 @@ private struct OptionsCard: View {
     }
 
     private func stockHelp(on: Bool, serial: String) -> String {
-        var text = "List what the phone’s own camera app saved in DCIM/Camera — by MediaStore owner and type, never "
+        var text = model.phoneIsIPhone
+            ? "List the iPhone’s own photos and videos in this gallery, tagged STOCK. Copy files them by capture day into the "
+                + "destination and catalogues them as STOCK. Needs the cable, with the iPhone unlocked."
+            : "List what the phone’s own camera app saved in DCIM/Camera — by MediaStore owner and type, never "
             + "MotionCam files — in this gallery, tagged STOCK. Copy files them by capture day into the destination "
             + "and catalogues them as STOCK. Offload does the same, then deletes each verified file from the phone."
         if on, let listing = model.phoneStockListing[serial] {
             if let left = LibraryModel.stockLeftOut(listing) { text += "\n" + left }
+            if listing.someInCloud { text += "\nThis iPhone uses iCloud Photos: anything it keeps only in iCloud is not listed." }
             if listing.degraded {
                 text += "\nThis phone does not say which app made each file (Android 9 or older): items are listed "
                     + "because they are in DCIM/Camera, marked “Unknown app”."

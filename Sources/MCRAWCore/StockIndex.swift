@@ -259,8 +259,8 @@ extension StockCamera {
         case .still:
             let facts = stillFacts(url: url)
             guard item != nil || facts != nil else { throw IndexError.unreadable(path) }
-            clip.width = item.map(\.width) ?? facts?.width ?? 0
-            clip.height = item.map(\.height) ?? facts?.height ?? 0
+            clip.width = item.flatMap { $0.width > 0 ? $0.width : nil } ?? facts?.width ?? 0
+            clip.height = item.flatMap { $0.height > 0 ? $0.height : nil } ?? facts?.height ?? 0
             clip.numFrames = 1
             clip.codec = stillType(mime: item?.mime, ext: ext)
             clip.shotAt = item?.captureDate?.timeIntervalSince1970 ?? facts?.captured?.timeIntervalSince1970

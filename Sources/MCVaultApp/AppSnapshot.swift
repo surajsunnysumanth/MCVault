@@ -931,6 +931,7 @@ enum AppSnapshot {
         model.phoneStockShown = true
         do {
             let listing = try StockCamera.list(serial: serial)
+            if IPhone.isIPhone(serial) { for item in listing.items { _ = try? IPhoneRoll.fetchThumb(item, serial: serial) } }
             model.applyPhoneStock(listing, error: nil, for: serial)
             print("snapshot: stock items=\(listing.items.count) videos=\(listing.videos) stills=\(listing.stills) "
                   + "excluded=\(listing.excluded.values.reduce(0, +)) rows=\(model.phoneVisibleClips.count)")

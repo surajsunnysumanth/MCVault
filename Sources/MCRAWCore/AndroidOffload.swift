@@ -349,7 +349,10 @@ public enum AndroidOffload {
 
     /// Copy one file off a phone of either kind.
     static func pull(_ path: String, to local: URL, size: Int64?, serial: String?, timeout: TimeInterval? = nil) throws {
-        if let serial, IPhone.isIPhone(serial) { try IPhone.pull(path, to: local, size: size, serial: serial) }
+        if let serial, IPhone.isIPhone(serial) {
+            if IPhoneRoll.holds(path) { try IPhoneRoll.pull(path, to: local, size: size, serial: serial) }
+            else { try IPhone.pull(path, to: local, size: size, serial: serial) }
+        }
         else { try run(["pull", path, local.path], serial: serial, timeout: timeout) }
     }
 

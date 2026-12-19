@@ -79,8 +79,6 @@ struct PhoneBrowserView: View {
             message("Nothing matches “\(model.search)”", detail: model.phoneFiltered ? "Some items are also hidden by the filters above." : nil) {
                 if model.phoneFiltered { showEverything }
             }
-        } else if model.phoneMedia == .photos, model.phoneIsIPhone {
-            message("No photos listed", detail: "MCVault reads the MotionCam and Blackmagic Camera folders on an iPhone, not its Photos library.") { showEverything }
         } else if model.phoneMedia == .photos, !model.phoneStockEnabledHere {
             message("No photos listed", detail: "Photos are in the phone’s own camera roll, which MCVault reads only when you turn it on.") {
                 if let serial = model.selectedPhone {
@@ -325,7 +323,7 @@ private struct PhoneStrip: View {
         if model.phoneStockEnabledHere {
             out.append(Source(id: PhoneGallery.stockSource, name: "Stock",
                               count: model.phoneStockListing[model.selectedPhone ?? ""] == nil ? nil : model.phoneStockItemsHere.count,
-                              detail: "the phone’s own camera roll, DCIM/Camera",
+                              detail: model.phoneIsIPhone ? "the iPhone’s own photos and videos" : "the phone’s own camera roll, DCIM/Camera",
                               loading: model.phoneStockLoading, failed: model.phoneStockError != nil))
         }
         return out
