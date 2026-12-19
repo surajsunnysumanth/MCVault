@@ -351,9 +351,9 @@ struct DriveIntro: View {
                  + "again; if it keeps failing, the card may need ejecting and reconnecting."
         }
         return scanned
-            ? "MCVault read every folder on the disk and found no MotionCam clips. If footage has been copied "
+            ? "MCVault read every folder on the disk and found no camera clips. If footage has been copied "
               + "onto it since, Refresh will read it again."
-            : "MCVault has not looked at this disk. Refresh reads it for MotionCam clips and adds what it "
+            : "MCVault has not looked at this disk. Refresh reads it for camera clips and adds what it "
               + "finds to the library."
     }
 

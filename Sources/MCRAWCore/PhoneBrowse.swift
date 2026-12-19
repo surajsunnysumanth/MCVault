@@ -36,7 +36,7 @@ extension AndroidOffload {
         /// DirectLog movie (`…_VIDEO_…_LogC3_ARRI-WG3.mov`). A `.mov` from another camera app in the same
         /// folder is not a recording, so the name has to be recognised, not just the extension. Never true
         /// for a stock item, whatever it is called.
-        public var isRecording: Bool { !isDirectory && stock == nil && AndroidOffload.isRecording(named: name) }
+        public var isRecording: Bool { !isDirectory && stock == nil && AndroidOffload.isRecording(named: name) && !AndroidOffload.isProxy(path) }
         public var isStock: Bool { stock != nil }
         /// A stock photograph: one picture, no duration, no frame rate.
         public var isStill: Bool { stock?.kind == .still }
@@ -44,11 +44,11 @@ extension AndroidOffload {
         public var remoteFile: RemoteFile { RemoteFile(path: path, size: size, mtime: mtime) }
     }
 
-    /// Whether a file name is something MotionCam recorded — the one rule the browser, the offload
+    /// Whether a file name is something MotionCam or the Blackmagic Camera app recorded — the one rule the browser, the offload
     /// listing and the copy step all share.
     public static func isRecording(named name: String) -> Bool {
         if name.lowercased().hasSuffix(".mcraw") { return true }
-        return DirectLog.recognise(filename: name) != nil
+        return DirectLog.recognise(filename: name) != nil || BlackmagicCamera.recognise(filename: name)
     }
 
     public struct Storage: Sendable, Equatable {

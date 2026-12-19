@@ -71,6 +71,7 @@ public enum DirectLog {
             "ACES AP1": "AP1",
             "MCRAW Log": "MCRAW",
             "Cineon": "Cineon",
+            "Samsung Log": "Samsung Log",
             "HLG": "HLG",
             "BT.709": "BT.709",
             "BT.2020": "BT.2020",
@@ -168,6 +169,8 @@ public enum DirectLog {
         /// Degrees clockwise that the display needs. A phone-held-portrait movie is stored landscape with
         /// a display matrix saying "rotate me"; without this the poster and the player both show it sideways.
         public var rotation: Int
+        /// The container's metadata, which the Blackmagic Camera app fills in and others mostly do not.
+        public var tags: [String: String] = [:]
     }
 
     public static func probe(url: URL) throws -> Facts {
@@ -187,7 +190,15 @@ public enum DirectLog {
         func n(_ v: Any?) -> Int? { (v as? NSNumber)?.intValue ?? (v as? String).flatMap { Int($0) } }
         let format = json["format"] as? [String: Any] ?? [:]
         let audio = streams.first { ($0["codec_type"] as? String) == "audio" }
-        let fps = rate(video["avg_frame_rate"] as? String) ?? rate(video["r_frame_rate"] as? String)
+        let tags = (format["tags"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+        var fps = rate(video["avg_frame_rate"] as? String) ?? rate(video["r_frame_rate"] as? String)
+        // The Blackmagic app ends a clip with one short frame, which pulls the average off the true rate
+        // (24.033 for a clip shot at 24). Its timecode track states the rate it shot at.
+        if BlackmagicCamera.isRecording(tags: tags), let average = fps,
+           let timecode = streams.first(where: { ($0["codec_tag_string"] as? String) == "tmcd" }),
+           let stated = rate(timecode["avg_frame_rate"] as? String), stated > 0, abs(stated - average) / stated < 0.02 {
+            fps = stated
+        }
         let duration = (format["duration"] as? NSString)?.doubleValue
             ?? (video["duration"] as? NSString)?.doubleValue
         // HEVC in QuickTime usually carries no frame count; duration × rate is the honest fallback, and a
@@ -206,7 +217,8 @@ public enum DirectLog {
             audioChannels: n(audio?["channels"]),
             taggedSpace: video["color_primaries"] as? String,
             taggedTransfer: video["color_transfer"] as? String,
-            rotation: displayRotation(video)
+            rotation: displayRotation(video),
+            tags: tags
         )
     }
 

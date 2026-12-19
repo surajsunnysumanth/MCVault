@@ -24,6 +24,7 @@ public enum AndroidOffload {
         "/sdcard/DCIM/MotionCam",
         "/sdcard/Documents/MotionCam",
         "/sdcard/MotionCam",
+        "/sdcard/DCIM/Blackmagic Camera",
     ]
 
     /// Where this phone actually keeps its recordings, or nil if none of the candidates has anything.
@@ -170,9 +171,14 @@ public enum AndroidOffload {
             guard let space = trimmed.firstIndex(of: " ") else { return nil }
             guard let size = Int64(trimmed[trimmed.startIndex ..< space]) else { return nil }
             let path = String(trimmed[trimmed.index(after: space)...])
-            guard AndroidOffload.isRecording(named: (path as NSString).lastPathComponent) else { return nil }
+            guard AndroidOffload.isRecording(named: (path as NSString).lastPathComponent), !isProxy(path) else { return nil }
             return RemoteFile(path: path, size: size)
         }
+    }
+
+    /// The Blackmagic app's small copies, in a `Proxy` folder under the original's name.
+    static func isProxy(_ path: String) -> Bool {
+        BlackmagicCamera.recognise(filename: (path as NSString).lastPathComponent) && !BlackmagicCamera.recognise(path: path)
     }
 
     /// Fallback for toolboxes without `find -printf`: `<size> <path>` produced by a shell loop.
@@ -185,7 +191,7 @@ public enum AndroidOffload {
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3, let size = Int64(parts[0]), let mtime = Int64(parts[1]),
                   !parts[2].isEmpty,
-                  AndroidOffload.isRecording(named: (String(parts[2]) as NSString).lastPathComponent) else { return nil }
+                  AndroidOffload.isRecording(named: (String(parts[2]) as NSString).lastPathComponent), !isProxy(String(parts[2])) else { return nil }
             return RemoteFile(path: String(parts[2]), size: size, mtime: mtime)
         }
     }
@@ -282,17 +288,17 @@ public enum AndroidOffload {
     public static func list(source: String = defaultSource, serial: String? = nil,
                             timeout: TimeInterval? = nil) throws -> [RemoteFile] {
         let q = shQuote(trimSlash(source))
-        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) -exec stat -c '%s %Y %n' {} +",
+        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' -o -name '*.mp4' \\) -exec stat -c '%s %Y %n' {} +",
                                 serial: serial, timeout: timeout) {
             let parsed = parseStat(out)
             if !parsed.isEmpty { return parsed }
         }
-        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) -printf '%s %p\\n'",
+        if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' -o -name '*.mp4' \\) -printf '%s %p\\n'",
                                 serial: serial, timeout: timeout) {
             let parsed = parseFind(out)
             if !parsed.isEmpty { return parsed }
         }
-        let script = "find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' \\) | while read -r f; do echo \"$(stat -c %s \"$f\") $f\"; done"
+        let script = "find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' -o -name '*.mp4' \\) | while read -r f; do echo \"$(stat -c %s \"$f\") $f\"; done"
         let parsed = parseSized(try shell(script, serial: serial, timeout: timeout))
         if parsed.isEmpty { throw Failure.nothingFound(trimSlash(source)) }
         return parsed
@@ -420,6 +426,8 @@ public enum AndroidOffload {
             let name = (relative as NSString).lastPathComponent
             if organiseByDate, let day = organiser.relativePath(forFileName: name) {
                 relative = (day as NSString).appendingPathComponent(name)
+            } else if organiseByDate, let day = file.mtime.flatMap({ BlackmagicCamera.day(forFileName: name, writtenAt: TimeInterval($0)) }) {
+                relative = (organiser.relativePath(forDay: day) as NSString).appendingPathComponent(name)
             }
             let target = destination.appendingPathComponent(relative)
             let key = MoveNaming.collisionKey(target)

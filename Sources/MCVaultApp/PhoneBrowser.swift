@@ -750,13 +750,16 @@ extension LibraryModel {
     /// colour columns, which carry whatever the container claimed.
     var colourLookName: String {
         func named(_ path: String, _ fallback: String?) -> String? {
-            DirectLog.recognise(filename: (path as NSString).lastPathComponent)?.transfer ?? fallback
+            let name = (path as NSString).lastPathComponent
+            return DirectLog.recognise(filename: name)?.transfer ?? fallback
+                // The name carries no colour: the file says, once a copy of it has been read.
+                ?? (BlackmagicCamera.recognise(filename: name) ? "As recorded" : nil)
         }
         var transfer: String?
         // A stock item carries no log to develop: it is shown as the phone recorded it.
         if phoneFocusEntry?.isStock == true || phonePreviewClip?.isStock == true { return "As recorded" }
         if let entry = phoneFocusEntry {
-            transfer = named(entry.path, nil)
+            transfer = named(entry.path, phonePreviewRemote == entry.path ? phonePreviewClip?.transfer : nil)
         } else if let clip = phonePreviewClip {
             transfer = named(clip.path, clip.transfer)
         } else if let clip = selectedClip {
@@ -766,6 +769,8 @@ extension LibraryModel {
         if showLog { return name }
         // A user look plays on MCRAW only; a DirectLog or phone clip in front keeps its CST.
         if case .user = activeLook.source, colourFrontIsRaw, let look = selectedUserLook { return look.shortName }
+        // A recording with no conversion plays as it is, switch or no switch.
+        if let transfer, DirectLogCST.profile(colorSpace: nil, transfer: transfer) == nil { return transfer }
         return "\(name) → Rec.709"
     }
 
@@ -1256,12 +1261,20 @@ extension LibraryModel {
         return phoneCurrentRoots.contains { AndroidOffload.isUnder(path, root: $0) }
     }
 
+    /// What the phone's recordings are called as a whole, by the apps whose folders are read.
+    nonisolated static func phoneHomeName(_ roots: [String]) -> String {
+        let blackmagic = roots.filter { ($0 as NSString).lastPathComponent == "Blackmagic Camera" }.count
+        if blackmagic == 0 { return "MotionCam" }
+        return blackmagic == roots.count ? "Blackmagic Camera" : "All cameras"
+    }
+    var phoneHomeName: String { Self.phoneHomeName(phoneCurrentRoots) }
+
     /// The browser's breadcrumb. One folder: its path from the phone's storage, as it always was. Several:
     /// `MotionCam` (all of them) › the folder's root (`Documents`) › the subfolders under it — so two roots
     /// that both hold a `Trip` folder are never confused, and the way back to the combined view is one click.
     var phoneBrowserCrumbs: [PhoneCrumb] {
         guard phoneHasManyRoots else { return phoneCrumbs(phoneFolder) }
-        var crumbs = [PhoneCrumb(name: "MotionCam", path: Self.phoneCombined)]
+        var crumbs = [PhoneCrumb(name: phoneHomeName, path: Self.phoneCombined)]
         guard let root = AndroidOffload.sourceRoot(for: phoneFolder, in: phoneCurrentRoots) else { return crumbs }
         crumbs.append(PhoneCrumb(name: AndroidOffload.sourceName(root), path: root))
         var acc = root
@@ -1321,7 +1334,7 @@ extension LibraryModel {
     }
 
     private func phoneTree(roots: [String], files: [AndroidOffload.RemoteFile]) -> [FolderNode] {
-        var top = FolderNode(path: Self.phoneCombined, name: "MotionCam", depth: 0)
+        var top = FolderNode(path: Self.phoneCombined, name: Self.phoneHomeName(roots), depth: 0)
         top.subtotal = files.filter { f in roots.contains { AndroidOffload.isUnder(f.path, root: $0) } }.count
         top.children = roots
         var nodes = [top]

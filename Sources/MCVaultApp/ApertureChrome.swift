@@ -680,7 +680,7 @@ enum ClipFormat {
     /// The list's FORMAT column and the bulk table.
     static func short(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "MCRAW"; case .directLog: "DLOG"; case .mlv: "MLV"
+        case .mcraw: "MCRAW"; case .directLog: "DLOG"; case .blackmagic: "BMD"; case .mlv: "MLV"
         case .stockMovie: "MOVIE"; case .still: "STILL"
         }
     }
@@ -688,19 +688,19 @@ enum ClipFormat {
     /// "DIRECTLOG" in a count ("2 DIRECTLOG", "3 STOCK VIDEO").
     static func plural(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "MCRAW"; case .directLog: "DIRECTLOG"; case .mlv: "MLV"
+        case .mcraw: "MCRAW"; case .directLog: "DIRECTLOG"; case .blackmagic: "BLACKMAGIC"; case .mlv: "MLV"
         case .stockMovie: "STOCK VIDEO"; case .still: "STILL"
         }
     }
     /// The Media facet's words for it.
     static func facet(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "RAW (mcraw)"; case .directLog: "DirectLog"; case .mlv: "MLV"
+        case .mcraw: "RAW (mcraw)"; case .directLog: "DirectLog"; case .blackmagic: "Blackmagic Camera"; case .mlv: "MLV"
         case .stockMovie: "Stock video"; case .still: "Stills"
         }
     }
     /// The order Aperture lists formats in: MotionCam's first (MLV, DirectLog, MCRAW), then the stock camera's.
-    static let order: [MediaFormat] = [.mlv, .directLog, .mcraw, .stockMovie, .still]
+    static let order: [MediaFormat] = [.mlv, .directLog, .mcraw, .blackmagic, .stockMovie, .still]
     /// How a clip travels to Resolve — the app's side of `ResolveSend.Item.Route`.
     enum SendRoute: CaseIterable {
         /// Raw (MCRAW, MLV): mounted, then imported as a DNG sequence.
@@ -713,7 +713,7 @@ enum ClipFormat {
     static func sendRoute(_ clip: Clip) -> SendRoute {
         switch clip.format {
         case .mcraw, .mlv: .dng
-        case .directLog, .stockMovie: .movie
+        case .directLog, .blackmagic, .stockMovie: .movie
         case .still: .still
         }
     }
@@ -722,7 +722,7 @@ enum ClipFormat {
     /// Every format has a route to Resolve. Spelled out so a new format has to decide.
     static func sendable(_ clip: Clip) -> Bool {
         switch clip.format {
-        case .mcraw, .mlv, .directLog, .stockMovie, .still: true
+        case .mcraw, .mlv, .directLog, .blackmagic, .stockMovie, .still: true
         }
     }
     /// How many of each route a set of clips holds.
@@ -766,7 +766,7 @@ enum ClipFormat {
     static func sendLabel(_ format: MediaFormat) -> String {
         switch format {
         case .mcraw, .mlv: "DNG SEQ"
-        case .directLog, .stockMovie: "MOVIE"
+        case .directLog, .blackmagic, .stockMovie: "MOVIE"
         case .still: "STILL"
         }
     }

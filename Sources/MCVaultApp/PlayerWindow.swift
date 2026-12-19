@@ -118,7 +118,7 @@ struct ExpandedPlayerSheet: View {
     private var media: Media {
         switch clip.format {
         case .still: return .still
-        case .directLog: return clip.logProfile == nil ? .movie : .live
+        case .directLog, .blackmagic: return clip.logProfile == nil ? .movie : .live
         case .stockMovie: return .movie
         case .mcraw, .mlv: return .live
         }
@@ -141,7 +141,9 @@ struct ExpandedPlayerSheet: View {
         switch clip.format {
         case .directLog: return "MCVault has no conversion for \(clip.transfer ?? "this recording's colour"); "
             + "Develop grades DirectLog in ARRI LogC3, Panasonic V-Log and Apple Log"
-        default: return "Colour tools are for MotionCam raw and DirectLog clips"
+        case .blackmagic: return "This clip is in \(clip.transfer ?? "an unnamed colour"); "
+            + "Develop grades Blackmagic Camera clips in Samsung Log and Apple Log"
+        default: return "Colour tools are for MotionCam raw, DirectLog and Blackmagic Camera log clips"
         }
     }
 

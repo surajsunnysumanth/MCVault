@@ -812,7 +812,7 @@ struct OSDStrip: View {
             // stills are choices of their own, never folded into DirectLog.
             Spec(name: "Media", key: "Format", any: "All",
                  value: m.filterFormat.map(ClipFormat.facet),
-                 options: [MediaFormat.mcraw, .directLog, .mlv, .stockMovie, .still].map { f in
+                 options: [MediaFormat.mcraw, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
                      (ClipFormat.facet(f), set { m.filterFormat = f })
                  },
                  clear: set { m.filterFormat = nil }, primary: true),

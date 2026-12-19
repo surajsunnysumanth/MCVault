@@ -589,6 +589,7 @@ enum InspectorFormat {
         switch clip.format {
         case .mlv: return "MLV" + (sampling(clip).map { " · " + $0.replacingOccurrences(of: " sampling", with: "") } ?? "")
         case .directLog: return "DLOG" + (clip.colourBadge.map { " · " + $0 } ?? "")
+        case .blackmagic: return "BMD" + (clip.colourBadge.map { " · " + $0 } ?? "")
         case .mcraw: return "MCRAW" + (clip.lensMM.map { String(format: " · %.0f MM", $0) } ?? "")
         case .stockMovie: return "STOCK CAMERA · MOVIE"
         case .still: return "STOCK CAMERA · STILL"
@@ -602,13 +603,14 @@ enum InspectorFormat {
         switch clip.format {
         case .mlv: parts = ["Magic Lantern RAW"]
         case .directLog: parts = ["DirectLog"] + [clip.colourBadge].compactMap { $0 }
+        case .blackmagic: parts = ["Blackmagic Camera"] + [clip.colourBadge].compactMap { $0 }
         case .mcraw: parts = ["MotionCam RAW"]
         case .stockMovie: parts = ["Stock camera movie", clip.stockOwnerLabel ?? "Unknown app"]
         case .still: parts = ["Stock camera still", clip.stockOwnerLabel ?? "Unknown app"]
         }
         if let device = clip.deviceModel { parts.append(device) }
         // DirectLog's codec belongs here; a stock item's type and codec already head its readouts.
-        if clip.format == .directLog, let codec = clip.codec { parts.append(codec) }
+        if clip.format == .directLog || clip.format == .blackmagic, let codec = clip.codec { parts.append(codec) }
         return parts.joined(separator: " · ")
     }
 
@@ -754,7 +756,7 @@ private struct ClipPanel: View {
             Readouts.Item(value: v ?? "—", label: label, tone: v == nil ? .mute : .normal)
         }
         switch clip.format {
-        case .directLog:
+        case .directLog, .blackmagic:
             // The badge is "space · transfer" in the short names, or one name when they agree.
             return [fps, item(clip.colourBadge?.components(separatedBy: " · ").last, "Transfer"),
                     item("\(clip.numFrames)", "Frames"), dur]
@@ -838,6 +840,7 @@ private struct ClipPanel: View {
             }
             if clip.kind == .movie { DataRow(key: "Codec", value: clip.codec?.uppercased() ?? "—") }
             DataRow(key: "Frames", value: "\(clip.numFrames) · \(InspectorFormat.timecode(frame: clip.numFrames, fps: fps))")
+            if clip.format == .blackmagic { DataRow(key: "ISO", value: clip.iso.map(String.init) ?? "—") }
             DataRow(key: "Shutter", value: InspectorFormat.shutter(clip, model: model))
             DataRow(key: "Lens", value: clip.lensMM.map(InspectorFormat.lens) ?? "—")
             DataRow(key: "Aperture", value: clip.aperture.map(InspectorFormat.aperture) ?? "—")
@@ -872,7 +875,11 @@ private struct ClipPanel: View {
                 .lineLimit(1)
                 .frame(height: 22)
             }
-            Attribution().padding(.top, 2)
+            if clip.format == .blackmagic {
+                DataRow(key: "Captured with", value: "Blackmagic Camera")
+            } else {
+                Attribution().padding(.top, 2)
+            }
         }
     }
 }
@@ -1269,6 +1276,7 @@ private struct ToolStrip: View {
         switch clip.format {
         case .mcraw, .mlv: return nil
         case .directLog: return "DirectLog has no raw frame to export — the development is baked in"
+        case .blackmagic: return "A Blackmagic Camera clip has no raw frames — it is an ordinary movie"
         case .stockMovie: return "A stock camera movie has no raw frames — it is an ordinary movie"
         case .still: return "A stock camera still is one photograph — there are no raw frames"
         }
@@ -1343,6 +1351,7 @@ private struct ToolStrip: View {
     private var proxy: some View {
         let movie = !clip.hasRawFrames
         let readyHelp = clip.isStock ? "A stock camera file is already edit-ready — there is no proxy to bake"
+                       : clip.format == .blackmagic ? "A Blackmagic Camera file is already edit-ready — there is no proxy to bake"
                                      : "A DirectLog file is already edit-ready — there is no proxy to bake"
         return ApertureButton(title: "Proxy", glyph: "film.stack", dim: !bulk.isBulk && movie,
                               help: bulk.isBulk ? "Build proxies for these \(bulk.count) clips (⇧⌘P)"
@@ -2158,7 +2167,7 @@ struct ResolveSendSheet: View {
             switch clip.format {
             case .mlv: return "DNG" + (InspectorFormat.resolveZoom(clip).map { " · " + $0.components(separatedBy: ",")[0].uppercased() } ?? "")
             case .mcraw: return "DNG"
-            case .directLog, .stockMovie: return "MOVIE" + (clip.codec.map { " · " + $0.uppercased() } ?? "")
+            case .directLog, .blackmagic, .stockMovie: return "MOVIE" + (clip.codec.map { " · " + $0.uppercased() } ?? "")
             case .still: return "STILL" + (clip.codec.map { " · " + $0.uppercased() } ?? "")
             }
         }()

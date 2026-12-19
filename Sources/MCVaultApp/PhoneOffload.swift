@@ -311,8 +311,8 @@ struct PhoneBrowserView: View {
             Button("Cancel", role: .cancel) {}
             Button("Browse") { if let s = model.selectedPhone { model.setPhoneRoot(sourceDraft, for: s) } }
         } message: {
-            Text("Browse and offload from this one folder only, instead of every MotionCam folder the phone has. "
-                 + "Remembered for this phone; “Use All MotionCam Folders” in ⋯ undoes it.")
+            Text("Browse and offload from this one folder only, instead of every camera folder the phone has. "
+                 + "Remembered for this phone; “Use All Camera Folders” in ⋯ undoes it.")
         }
     }
 
@@ -415,7 +415,7 @@ struct PhoneBrowserView: View {
             Divider()
             Button("Source Folder…") { sourceDraft = model.phoneCurrentRoot; editingSource = true }
             if model.phoneHasChosenRoot, let serial = model.selectedPhone {
-                Button("Use All MotionCam Folders") { model.useAllPhoneRoots(for: serial) }
+                Button("Use All Camera Folders") { model.useAllPhoneRoots(for: serial) }
             }
             Button("Show Receipts in Finder") { model.revealReceipts() }
         } label: {
@@ -457,7 +457,7 @@ struct PhoneBrowserView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!reachable || last)
-                .help(crumb.path == LibraryModel.phoneCombined ? "Every MotionCam folder on the phone, together"
+                .help(crumb.path == LibraryModel.phoneCombined ? "Every MotionCam and Blackmagic Camera folder on the phone, together"
                       : reachable ? "Open \(crumb.name)" : "Above the source folder; change it from ⋯ to browse here")
             }
             Spacer(minLength: Theme.Space.m)
@@ -487,7 +487,7 @@ struct PhoneBrowserView: View {
         return HStack(spacing: 2) {
             if model.phoneHasManyRoots {
                 chip("All", count: nil, on: model.phoneShowingCombined) { model.openPhoneFolder(LibraryModel.phoneCombined) }
-                    .help("Every MotionCam folder on the phone, together")
+                    .help("Every MotionCam and Blackmagic Camera folder on the phone, together")
                 ForEach(roots, id: \.self) { root in
                     let n = counts.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count
                     chip(AndroidOffload.sourceLabel(root), count: n, on: here == root && !model.phoneShowingCombined) {
@@ -496,8 +496,8 @@ struct PhoneBrowserView: View {
                     .help("Only \(root)")
                 }
             } else if let root = roots.first {
-                chip("MotionCam", count: counts.count, on: model.phoneAtHome) { model.openPhoneHome() }
-                    .help("The phone’s MotionCam folder (\(root))")
+                chip(model.phoneHomeName, count: counts.count, on: model.phoneAtHome) { model.openPhoneHome() }
+                    .help("The phone’s \(model.phoneHomeName) folder (\(root))")
             }
             if model.phoneStockEnabledHere {
                 Rectangle().fill(Theme.Surface.hairline).frame(width: Theme.Layout.stroke, height: 12)
@@ -535,7 +535,7 @@ struct PhoneBrowserView: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(on ? "Stock camera (DCIM/Camera) is listed with MotionCam — click to hide it"
+        .help(on ? "Stock camera (DCIM/Camera) is listed with the other cameras — click to hide it"
                  : "List the phone’s own camera roll (DCIM/Camera) here, tagged STOCK · copy only")
     }
 
@@ -985,7 +985,7 @@ private struct ModeCard: View {
     private func note(offload: Bool, stock: Int, mixed: Bool) -> String {
         if offload && stock > 0 {
             return "Stock camera items are copy only — the phone’s camera roll is never deleted from. "
-                + "Choose Copy\(mixed ? ", or leave them out to offload the MotionCam clips" : "")."
+                + "Choose Copy\(mixed ? ", or leave them out to offload the other clips" : "")."
         }
         if offload { return "A file is deleted from the phone only after its own pull verifies — size first, then MD5." }
         if stock > 0 {
@@ -1945,7 +1945,7 @@ private struct PhoneClipCard: View {
 
     private func format(local: Clip?, clip: Clip?) -> String {
         guard let c = local ?? clip else { return "not read yet — Play reads it" }
-        let kind = c.kind == .movie ? "DirectLog movie" : "MCRAW container"
+        let kind = c.format == .blackmagic ? "Blackmagic Camera movie" : c.kind == .movie ? "DirectLog movie" : "MCRAW container"
         guard let codec = c.codec else { return kind }
         return "\(Self.codecName(codec)) · \(kind)"
     }

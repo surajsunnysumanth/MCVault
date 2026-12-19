@@ -120,7 +120,7 @@ public final class MetalFrameRenderer {
     private struct InputParams {
         var toBT: simd_float3x3, fromBT: simd_float3x3
         var planar: UInt32, kind: UInt32
-        var cut: Float, a: Float, b: Float, c: Float, d: Float, e: Float, f: Float, pad: Float = 0
+        var cut: Float, a: Float, b: Float, c: Float, d: Float, e: Float, f: Float, toe: Float
 
         init(_ input: DirectLogCST.Profile?) {
             func f32(_ m: simd_double3x3) -> simd_float3x3 {
@@ -134,6 +134,7 @@ public final class MetalFrameRenderer {
             kind = k == nil ? 0 : 1
             cut = Float(k?.cut ?? 0); a = Float(k?.a ?? 0); b = Float(k?.b ?? 0); c = Float(k?.c ?? 1)
             d = Float(k?.d ?? 0); e = Float(k?.e ?? 1); f = Float(k?.f ?? 0)
+            toe = Float(k?.toe ?? 0)
         }
     }
 
@@ -510,7 +511,7 @@ public final class MetalFrameRenderer {
     struct InputP {
         float3x3 toBT, fromBT;
         uint planar, kind;
-        float cut, a, b, c, d, e, f, pad;
+        float cut, a, b, c, d, e, f, toe;
     };
 
     constant float3 kLuma = float3(0.2627, 0.6780, 0.0593);
@@ -548,14 +549,16 @@ public final class MetalFrameRenderer {
 
     static float3 toScene(float3 v, constant InputP& I) {
         if (I.kind == 0) return appleToLinear(v);
-        float knee = I.e * I.cut + I.f;
-        return I.toBT * select((v - I.f) / I.e, (exp10((v - I.d) / I.c) - I.b) / I.a, v >= knee);
+        float knee = I.toe != 0 ? I.e * log10(I.toe - I.cut) + I.f : I.e * I.cut + I.f;
+        float3 low = I.toe != 0 ? I.toe - exp10((v - I.f) / I.e) : (v - I.f) / I.e;
+        return I.toBT * select(low, (exp10((v - I.d) / I.c) - I.b) / I.a, v >= knee);
     }
 
     static float3 fromScene(float3 lin, constant InputP& I) {
         if (I.kind == 0) return linearToApple(lin);
         float3 x = I.fromBT * lin;
-        return select(I.e * x + I.f, I.c * log10(max(I.a * x + I.b, 1e-9)) + I.d, x > I.cut);
+        float3 low = I.toe != 0 ? I.e * log10(max(I.toe - x, 1e-9)) + I.f : I.e * x + I.f;
+        return select(low, I.c * log10(max(I.a * x + I.b, 1e-9)) + I.d, x > I.cut);
     }
 
     // Log2 luminance averaged over one block of source pixels: the local stage's base, before the blur.

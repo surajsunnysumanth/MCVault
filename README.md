@@ -1,6 +1,6 @@
 # MCVault
 
-A Mac app for cataloguing, reviewing and organising video shot with MotionCam.
+A Mac app for cataloguing, reviewing and organising video shot with MotionCam and the Blackmagic Camera app.
 
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
@@ -37,12 +37,16 @@ you get an ordinary movie file. It is saved as a flat-looking "log" image, which
 detail in bright skies and dark shadows than the phone's normal video. The files are smaller and play
 instantly, but the original sensor data is gone — you cannot re-develop the image afterwards.
 
+**Blackmagic Camera (`.mp4`, `.mov`)** is footage from Blackmagic Design's phone app. MCVault recognises it by the
+app's own file names and metadata, reads its ISO, shutter, lens and colour, and can grade clips recorded in
+Samsung Log or Apple Log.
+
 **Magic Lantern MLV (`.mlv`)** comes from Canon cameras running Magic Lantern, and holds the same kind of
 untouched sensor data as RAW video. MCVault catalogues these recordings too, gives them a date and a
 desqueezed poster, and can present them to Resolve as a DNG sequence for grading. MLV has no in-app player:
 it is prepared for Resolve rather than played here.
 
-All three sit side by side in the same library, with the phone's own camera video and stills beside them
+They all sit side by side in the same library, with the phone's own camera video and stills beside them
 when you bring those in, and every clip is labelled so you can tell which is which without remembering a
 file extension.
 
@@ -59,7 +63,7 @@ file extension.
   Library and switch between the standard look and your own preview. Proxies and Resolve handoffs keep the
   standard picture; a look is only written into a file when you export a graded movie with it on. Looks stay on
   this Mac and are never bundled.
-- **Grade RAW and DirectLog clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
+- **Grade RAW, DirectLog and Blackmagic Camera log clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
   never changed. Copy a grade to other clips, export a finished movie (HEVC or ProRes) with sound, or save a DNG
   still of a RAW clip that carries the grade.
 
@@ -69,7 +73,7 @@ file extension.
 - Cull from the keyboard: `X` rejects the clip under the cursor and moves to the next one, `P` or `⇧X`
   picks, `U` clears. With a Picks or Rejects filter on, the view updates underneath you as you go.
 - Search by file name, lens, device or folder, and filter by camera, lens, frame rate, resolution, tag,
-  rating, pick or reject, shooting day, media type (RAW, DirectLog, MLV, stock video or stills), and whether
+  rating, pick or reject, shooting day, media type (RAW, DirectLog, Blackmagic Camera, MLV, stock video or stills), and whether
   a proxy exists. Save any combination as a view to come back to.
 
 **Keep it organised**
@@ -82,7 +86,7 @@ file extension.
   or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
   ever removes the files you picked; anything the filter is hiding stays where it is.
 - Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
-  folders (DCIM and Documents) are read together, and the copy reports speed, bytes and time left.
+  folders (DCIM and Documents) and the Blackmagic Camera folder are read together, and the copy reports speed, bytes and time left.
 - **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
   join the same phone gallery, marked **STOCK**. They are Copy only, so the phone is left untouched, and they
   are never mistaken for MotionCam recordings.
@@ -145,7 +149,9 @@ cd MCVault
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
-- Develop and graded exports are for MotionCam RAW, and for DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log.
+- Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log, and
+  for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
+- Blackmagic Camera clips that have been renamed are not recognised.
   A grade is not carried into proxies or Send to Resolve.
 - Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 

@@ -32,7 +32,13 @@ public enum Scanner {
                     // DirectLog, whatever its name says; it is catalogued by `StockCamera.index`, not by a scan.
                     // Photos and phone .mp4s are never discovered at all, marker or not.
                     if DirectLog.recognise(filename: url.lastPathComponent) != nil,
-                       !StockCamera.isStockPath(url.path) { found.append(url) }
+                       !StockCamera.isStockPath(url.path) { found.append(url); continue }
+                    fallthrough
+                case "mp4":
+                    // The Blackmagic Camera app. Its cinema cameras and Resolve's renders share the naming, so
+                    // the few files named this way are asked what wrote them.
+                    if BlackmagicCamera.recognise(path: url.path), !StockCamera.isStockPath(url.path),
+                       BlackmagicCamera.isRecording(at: url) { found.append(url) }
                 default:
                     break
                 }
@@ -63,7 +69,11 @@ public enum Scanner {
         if StockCamera.isStockPath(url.path), StockCamera.mediaKind(forExtension: url.pathExtension) != nil {
             return try StockCamera.indexResult(url: url, item: nil, device: nil)
         }
-        if url.pathExtension.lowercased() == "mov" { return try DirectLog.indexOne(url: url) }
+        let ext = url.pathExtension.lowercased()
+        if ext == "mp4" || (ext == "mov" && DirectLog.recognise(filename: url.lastPathComponent) == nil) {
+            return try BlackmagicCamera.indexOne(url: url)
+        }
+        if ext == "mov" { return try DirectLog.indexOne(url: url) }
         if url.pathExtension.lowercased() == "mlv" { return try MLV.indexOne(url: url) }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
