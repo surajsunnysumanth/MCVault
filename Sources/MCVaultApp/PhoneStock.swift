@@ -105,21 +105,47 @@ extension LibraryModel {
     /// source has no folders of its own, so it is only listed here, never inside a subfolder.
     var phoneAtHome: Bool { phoneShowingCombined || phoneCurrentRoots.contains(phoneFolder) }
 
-    /// Stock items are rows of the current view: the phone has the source on, the STOCK chip is lit, and the
-    /// page is at a MotionCam home.
-    var phoneStockIncluded: Bool { phoneStockEnabledHere && phoneStockShown && phoneAtHome }
+    /// The page that lists the phone's sources together, where the source bar is and its ticks apply. Opening
+    /// one folder shows that folder and nothing else, and the breadcrumb leads back.
+    var phoneShowingSources: Bool { phoneShowingCombined || (!phoneHasManyRoots && phoneAtHome) }
 
-    /// The STOCK chip. From inside a subfolder it goes home with stock on; at home it turns stock on or off.
-    func togglePhoneStockSource() {
-        guard phoneStockEnabledHere else { return }
-        if !phoneAtHome {
-            phoneStockShown = true
-            openPhoneHome()
-        } else {
-            phoneStockShown.toggle()
-            forgetStockRows()
-        }
+    /// Stock items are rows of the current view: the phone has the source on, it is ticked, and the page is
+    /// the one that lists sources.
+    var phoneStockIncluded: Bool { phoneStockEnabledHere && phoneStockShown && phoneShowingSources }
+
+    /// One tick of the source bar: a phone folder, or `PhoneGallery.stockSource`.
+    func isPhoneSourceShown(_ source: String) -> Bool {
+        source == PhoneGallery.stockSource ? phoneStockShown : !phoneHiddenRoots.contains(source)
+    }
+
+    func togglePhoneSource(_ source: String) {
+        if source == PhoneGallery.stockSource { phoneStockShown.toggle() }
+        else if phoneHiddenRoots.remove(source) == nil { phoneHiddenRoots.insert(source) }
+        phoneSourcesChanged()
+    }
+
+    func showOnlyPhoneSource(_ source: String) {
+        phoneStockShown = source == PhoneGallery.stockSource
+        phoneHiddenRoots = Set(phoneCurrentRoots).subtracting([source])
+        phoneSourcesChanged()
+    }
+
+    func showAllPhoneSources() {
+        phoneStockShown = true
+        phoneHiddenRoots = []
+        phoneSourcesChanged()
+    }
+
+    var phoneSourcesHidden: Bool { !phoneHiddenRoots.isEmpty || (phoneStockEnabledHere && !phoneStockShown) }
+
+    /// A row that left the view is not selected, described or playing any more: nothing off screen is copied.
+    private func phoneSourcesChanged() {
+        let visible = Set(phoneVisibleClips.map(\.path))
+        phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
+        if let focus = phoneFocus, !visible.contains(focus) { phoneFocus = nil }
+        if let playing = phonePreviewPending?.path ?? phonePreviewRemote, !visible.contains(playing) { closePhonePreview() }
         ensurePhoneStock()
+        fillPhoneThumbs()
     }
 
     /// The device name a stock row carries: the catalogue's own spelling of this phone when one of its

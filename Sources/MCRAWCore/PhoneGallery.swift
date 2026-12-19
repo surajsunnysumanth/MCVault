@@ -19,11 +19,14 @@ public enum PhoneGallery {
 
     /// Folders first (by name), then the clips — MotionCam recordings from `listed`, and the stock items too
     /// when `includeStock` — sorted together, filtered by `query` on the name. Anything else a MotionCam
-    /// folder holds (a stray `.jpg`, another app's `.mov`) is not a row.
+    /// folder holds (a stray `.jpg`, another app's `.mov`) is not a row. Nothing under a folder in `hidden`
+    /// is a row either: the source bar has it switched off.
     public static func arrange(_ listed: [AndroidOffload.RemoteEntry], stock: [StockCamera.StockItem],
-                               includeStock: Bool, query: String = "", sort: Sort = .name,
+                               includeStock: Bool, hidden: Set<String> = [], query: String = "", sort: Sort = .name,
                                ascending: Bool = true) -> [AndroidOffload.RemoteEntry] {
         let q = query.lowercased()
+        let listed = hidden.isEmpty ? listed
+            : listed.filter { e in !hidden.contains { AndroidOffload.isUnder(e.path, root: $0) } }
         func matches(_ e: AndroidOffload.RemoteEntry) -> Bool { q.isEmpty || e.name.lowercased().contains(q) }
         let dirs = listed.filter { $0.isDirectory && matches($0) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

@@ -453,6 +453,11 @@ enum AppSnapshot {
                 argv.firstIndex(of: name).flatMap { $0 + 1 < argv.count ? argv[$0 + 1] : nil }
             }
             if flag("--stock") == "on" { applyStockGallery(model, serial: phone.serial) }
+            // `--hide Stock,MotionCam`: sources unticked in the bar, by the names it shows.
+            for name in (flag("--hide") ?? "").split(separator: ",").map(String.init) {
+                let roots = model.phoneCurrentRoots
+                model.togglePhoneSource(roots.first { AndroidOffload.sourceName($0, among: roots) == name } ?? PhoneGallery.stockSource)
+            }
             switch flag("--mode") {
             case "copy": model.transferMode = .copy
             case "offload": model.transferMode = .offload

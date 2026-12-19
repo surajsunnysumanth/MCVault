@@ -444,6 +444,7 @@ extension LibraryModel {
             phoneStockLoading = false
             phoneStockError = nil
             phoneStockShown = true
+            phoneHiddenRoots = []
         }
         selectedPhone = serial
         if changed, isPhoneStockEnabled(serial) { refreshPhoneStock(for: serial) }
@@ -643,12 +644,12 @@ extension LibraryModel {
     /// The `DCIM` / `DOCUMENTS` tag for a phone path, when the phone has more than one MotionCam folder.
     func phoneSourceLabel(for path: String) -> String? {
         guard phoneHasManyRoots, let root = AndroidOffload.sourceRoot(for: path, in: phoneCurrentRoots) else { return nil }
-        return AndroidOffload.sourceLabel(root)
+        return AndroidOffload.sourceName(root, among: phoneCurrentRoots).uppercased()
     }
 
     /// What the current folder is called in a sentence ("Reading …").
     var phoneFolderTitle: String {
-        phoneShowingCombined ? phoneCurrentRoots.map(AndroidOffload.sourceName).joined(separator: " + ") : phoneFolder
+        phoneShowingCombined ? phoneCurrentRoots.map { AndroidOffload.sourceName($0, among: phoneCurrentRoots) }.joined(separator: " + ") : phoneFolder
     }
 
     func reloadPhoneFolder() {
@@ -670,7 +671,7 @@ extension LibraryModel {
                 phoneEntries = []
                 phoneListingWarning = nil
                 phoneError = dirs.count == 1 ? error
-                    : dirs.map { "\(AndroidOffload.sourceLabel($0)): \(listing.failures[$0] ?? "")" }.joined(separator: "\n")
+                    : dirs.map { "\(AndroidOffload.sourceName($0, among: dirs)): \(listing.failures[$0] ?? "")" }.joined(separator: "\n")
                 return
             }
             phoneEntries = listing.entries
@@ -684,8 +685,8 @@ extension LibraryModel {
     }
 
     /// Folders first (by name), then clips in the app's current sort order, filtered by the toolbar's
-    /// filter field. MotionCam's recordings, and the stock source's items while its chip is lit at a
-    /// MotionCam home (`phoneStockIncluded`), sorted together.
+    /// filter field. The recordings of every folder ticked in the source bar, and the stock source's items
+    /// while it is ticked (`phoneStockIncluded`), sorted together.
     var phoneVisible: [AndroidOffload.RemoteEntry] {
         let sort: PhoneGallery.Sort = switch sortKey {
         case .shot: .shot
@@ -693,6 +694,7 @@ extension LibraryModel {
         default: .name
         }
         return PhoneGallery.arrange(phoneEntries, stock: phoneStockItemsHere, includeStock: phoneStockIncluded,
+                                    hidden: phoneShowingSources ? phoneHiddenRoots : [],
                                     query: search, sort: sort, ascending: sortAscending)
     }
 
@@ -1276,7 +1278,7 @@ extension LibraryModel {
         guard phoneHasManyRoots else { return phoneCrumbs(phoneFolder) }
         var crumbs = [PhoneCrumb(name: phoneHomeName, path: Self.phoneCombined)]
         guard let root = AndroidOffload.sourceRoot(for: phoneFolder, in: phoneCurrentRoots) else { return crumbs }
-        crumbs.append(PhoneCrumb(name: AndroidOffload.sourceName(root), path: root))
+        crumbs.append(PhoneCrumb(name: AndroidOffload.sourceName(root, among: phoneCurrentRoots), path: root))
         var acc = root
         for part in phoneFolder.dropFirst(root.count).split(separator: "/") {
             acc += "/" + part
@@ -1348,7 +1350,7 @@ extension LibraryModel {
                     dir = (dir as NSString).deletingLastPathComponent
                 }
             }
-            var node = FolderNode(path: root, name: AndroidOffload.sourceName(root), depth: 1)
+            var node = FolderNode(path: root, name: AndroidOffload.sourceName(root, among: roots), depth: 1)
             node.subtotal = mine.count
             node.children = counts.keys.filter { ($0 as NSString).deletingLastPathComponent == root }
             nodes.append(node)
@@ -2006,11 +2008,12 @@ struct TransferSummarySheet: View {
                 .font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(1.2)
                 .foregroundStyle(tint).padding(.top, 6)
             // A batch drawn from more than one phone folder says which each file came from — as its receipt does.
+            let roots = Set(summary.report.results.compactMap(\.sourceRoot)).subtracting([PhoneGallery.stockSource]).sorted()
             let spans = Set(summary.report.results.compactMap(\.sourceRoot)).count > 1
             ForEach(Array(items.enumerated()), id: \.offset) { _, f in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if spans, let root = f.sourceRoot {
-                        if root == PhoneGallery.stockSource { StockTag() } else { PhoneSourceTag(text: AndroidOffload.sourceLabel(root)) }
+                        if root == PhoneGallery.stockSource { StockTag() } else { PhoneSourceTag(text: AndroidOffload.sourceName(root, among: roots).uppercased()) }
                     }
                     Text(f.name).font(.system(size: 11, design: .monospaced)).lineLimit(1)
                     Text(f.note ?? model.bytes(f.size)).font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
