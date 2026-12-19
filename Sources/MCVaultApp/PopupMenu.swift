@@ -69,7 +69,7 @@ struct PopupFace: View {
         .fixedSize(horizontal: true, vertical: false)
         .screen()
         .padding(6)
-        .background(shape.fill(LinearGradient(colors: [Color(nsColor: Theme.color("#3d3f40")), Color(nsColor: Theme.color("#2b2d2e"))],
+        .background(shape.fill(LinearGradient(colors: [Color(nsColor: Theme.color("#2d2d2f")), Color(nsColor: Theme.color("#202022"))],
                                               startPoint: .top, endPoint: .bottom)))
         .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.07)],
                                                    startPoint: .top, endPoint: .center), lineWidth: 1))

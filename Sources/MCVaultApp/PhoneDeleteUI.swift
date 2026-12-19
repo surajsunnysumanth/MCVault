@@ -76,25 +76,15 @@ struct PhoneDeleteButton: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        let on = model.canDeleteFromPhone
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button { model.requestPhoneDelete(model.phoneSelectedEntries) } label: {
-            HStack(spacing: InspectorMetrics.fillGap) {
-                if model.phoneDeleting { Spinner(size: 10, line: 1.4) } else {
-                    Image(systemName: "trash").font(.system(size: 12, weight: .medium))
-                }
-                Text(model.phoneDeleting ? "Deleting…" : "Delete…").lineLimit(1).fixedSize()
+            HStack(spacing: 7) {
+                if model.phoneDeleting { Spinner(size: 12, line: 1.5) } else { HWIconView(icon: .trash, size: 17, plain: true) }
+                Text(model.phoneDeleting ? "Deleting…" : "Delete…").font(Theme.Typography.system(13)).lineLimit(1).fixedSize()
             }
-            .font(Theme.Typography.system(12.5, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(on ? Theme.Status.error : Theme.Text.tertiary)
             .padding(.horizontal, 12)
-            .frame(height: InspectorMetrics.fillHeight)
-            .background(shape.fill(Theme.Surface.field))
-            .overlay(shape.strokeBorder(on ? Theme.Status.error.opacity(0.5) : Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-            .contentShape(shape)
         }
-        .buttonStyle(.plain)
-        .disabled(!on)
+        .buttonStyle(HWKeyStyle(tone: .reject, height: 44))
+        .disabled(!model.canDeleteFromPhone)
         .hint("Delete the selected files from the phone without copying them (asks first) · ⌘⌫")
     }
 }

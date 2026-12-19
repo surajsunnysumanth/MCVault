@@ -172,7 +172,7 @@ struct PlacePart: View {
         let row = HStack(spacing: 8) {
             lamps
                 .padding(2)
-                .background(RoundedRectangle(cornerRadius: 2).fill(on ? HW.screen : .clear))
+                .background(RoundedRectangle(cornerRadius: 3).fill(Color.black))
             Text(title).font(Theme.Typography.system(12)).lineLimit(1)
             Spacer(minLength: 4)
             Text(value).font(Theme.Typography.mono(11)).lineLimit(1).fixedSize()
@@ -231,33 +231,6 @@ struct KeyHint: View {
     }
 }
 
-/// The foot: Settings, and a word when a newer version is out.
-struct SidebarFooter: View {
-    /// The newer MCVault version, when there is one.
-    var update: String?
-    let onSettings: () -> Void
-
-    var body: some View {
-        HStack(spacing: 10) {
-            HWKey(icon: .gear, name: "Settings", keys: "⌘,", cap: .round, action: onSettings)
-                .fixedSize()
-            if let update {
-                Button(action: onSettings) {
-                    HStack(spacing: 6) {
-                        Circle().fill(HW.pick).frame(width: 6, height: 6)
-                        Text("Update available").font(Theme.Typography.system(12)).lineLimit(1)
-                    }
-                    .foregroundStyle(HW.pick)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .hint("MCVault \(update) is available. Download it from Settings (⌘,)")
-            }
-            Spacer(minLength: 0)
-        }
-    }
-}
-
 struct Sidebar: View {
     @ObservedObject var model: LibraryModel
     @State private var savingView = false
@@ -291,12 +264,6 @@ struct Sidebar: View {
             }
             .scrollIndicators(.never)
             .linePin(LinePins.viewport)
-            SidebarFooter(update: model.appUpdateAvailable ? model.appUpdate?.version : nil) {
-                model.showSettings = true
-            }
-            .padding(.leading, Self.gutter)
-            .padding(.trailing, 10)
-            .padding(.bottom, 12)
         }
         .alert("Save view", isPresented: $savingView) {
             TextField("Collection name", text: $newViewName)
@@ -449,11 +416,11 @@ struct Sidebar: View {
             }
         } extra: {
             PlacePart(lamps: UsageDots(own: 1, colour: colour, columns: 5), title: "Only here",
-                      value: clipCount(use.ownCount), on: model.filterCopies == .only,
+                      value: "\(use.ownCount)", on: model.filterCopies == .only,
                       help: "Show the clips that are on no other drive") { model.toggleCopies(.only) }
             PlacePart(lamps: UsageDots(own: 0, shared: 1, colour: colour, partner: partner, columns: 5),
                       title: use.partners.count == 1 ? "Also on \(model.displayVolume(use.partners[0]))" : "Also elsewhere",
-                      value: clipCount(use.sharedCount), on: model.filterCopies == .also,
+                      value: "\(use.sharedCount)", on: model.filterCopies == .also,
                       help: use.partners.isEmpty ? "Show the clips another drive holds too"
                           : "Show the clips that are also on " + use.partners.map(model.displayVolume).joined(separator: ", ")) {
                 model.toggleCopies(.also)
@@ -507,10 +474,10 @@ struct Sidebar: View {
             }
         } extra: {
             if let shares {
-                PlacePart(lamps: UsageDots(own: 1, colour: colour, columns: 5), title: "New", value: clipCount(shares.new))
+                PlacePart(lamps: UsageDots(own: 1, colour: colour, columns: 5), title: "New", value: "\(shares.new)")
                 PlacePart(lamps: UsageDots(own: 0, shared: 1, colour: colour, partner: partner, columns: 5),
-                          title: shares.drive.map { "Already on \(model.displayVolume($0))" } ?? "In the library",
-                          value: clipCount(shares.known))
+                          title: shares.drive.map { "On \(model.displayVolume($0))" } ?? "In the library",
+                          value: "\(shares.known)")
             }
             if let space {
                 PlacePart(lamps: UsageDots(own: 0, colour: colour, columns: 5), title: "Free", value: model.roundBytes(space.free))

@@ -481,8 +481,8 @@ struct ApertureSegmented<Value: Hashable>: View {
     }
 }
 
-/// `.mbtn`: a sheet's push button. `.plain` is graphite, `.defaultWhite` is the graphite accent's default
-/// (white), `.send` is the orange Send — the only orange in any sheet.
+/// `.mbtn`: a sheet's push button. `.plain` and `.defaultWhite` are the same matte key, the
+/// default with a heavier legend: only a key that is on or under the pointer is lit. `.send` is the orange Send.
 struct SheetButtonStyle: ButtonStyle {
     enum Kind { case plain, defaultWhite, send, destructive }
     var kind: Kind = .plain
@@ -495,8 +495,7 @@ struct SheetButtonStyle: ButtonStyle {
     private func key(_ configuration: Configuration, lit: Bool) -> some View {
         let down = enabled && configuration.isPressed
         let finish: KeyFace.Finish = switch kind {
-        case .plain: .cap
-        case .defaultWhite: .tile(HW.lamp)
+        case .plain, .defaultWhite: .cap
         case .send: .lit(HW.main)
         case .destructive: .lit(HW.reject)
         }

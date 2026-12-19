@@ -210,7 +210,7 @@ struct DotPicture: View {
     }
 }
 
-/// What fills a drive. Its own colour: footage only there. Mixed with another drive's colour: on both.
+/// What fills a drive. Its own colour: footage only there. Beside another drive's colour: on both.
 /// Grey: other files. Dark: free, or red when little is left.
 struct UsageDots: View {
     let own: Double
@@ -221,25 +221,30 @@ struct UsageDots: View {
     var low = false
     /// Nil fills the width on offer.
     var columns: Int?
-    private static let pitch: CGFloat = 3.2
+    /// A black slot round a whole bar, so its colours read on a row that is lit itself.
+    private var slot: Bool { columns == nil }
+    private var inset: CGFloat { slot ? 3 : 0 }
+    private static let pitch: CGFloat = 3.6
 
     var body: some View {
         Canvas { context, size in
-            let n = columns ?? Int(size.width / Self.pitch)
+            let n = columns ?? Int((size.width - 2 * inset) / Self.pitch)
             let parts = DriveSpace.lamps([own, shared, other], columns: n, minimum: 2)
             let a = parts[0], b = a + parts[1], c = b + parts[2]
-            func lamps(_ xs: Range<Int>, _ keep: (Int) -> Bool = { _ in true }) -> [(Int, Int)] {
-                xs.flatMap { x in (0 ..< 3).filter { keep(x + $0) }.map { (x, $0) } }
-            }
+            if slot { context.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 4), with: .color(.black)) }
+            context.translateBy(x: inset, y: inset)
+            func lamps(_ xs: Range<Int>, _ rows: Range<Int> = 0 ..< 3) -> [(Int, Int)] { xs.flatMap { x in rows.map { (x, $0) } } }
             var board = DotBoard(pitch: Self.pitch)
             board.fill(low ? HW.lowFree : HW.lampTrack, radius: 0.3, lamps(c ..< max(c, n)))
             board.fill(HW.otherFiles, radius: 0.3, lamps(b ..< c))
             board.fill(colour, lamps(0 ..< a))
-            board.fill(colour, lamps(a ..< b) { $0 % 2 == 0 })
-            board.fill(partner, lamps(a ..< b) { $0 % 2 != 0 })
+            // On both: the two lines run side by side, as they do on the map, after a dark column.
+            let start = a > 0 && b - a > 1 ? a + 1 : a
+            board.fill(colour, lamps(start ..< b, 0 ..< 1))
+            board.fill(partner, lamps(start ..< b, 1 ..< 3))
             board.draw(in: &context)
         }
-        .frame(width: columns.map { CGFloat($0) * Self.pitch }, height: 3 * Self.pitch)
+        .frame(width: columns.map { CGFloat($0) * Self.pitch }, height: 3 * Self.pitch + 2 * inset)
         .accessibilityHidden(true)
     }
 }

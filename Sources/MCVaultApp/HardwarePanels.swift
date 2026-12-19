@@ -7,8 +7,8 @@ private struct HWPanel: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content
-            .background(shape.fill(LinearGradient(colors: [Color(nsColor: Theme.color("#3a3c3d")), Color(nsColor: Theme.color("#2d2f30")),
-                                                           Color(nsColor: Theme.color("#272929"))],
+            .background(shape.fill(LinearGradient(colors: [Color(nsColor: Theme.color("#2b2b2d")), Color(nsColor: Theme.color("#222224")),
+                                                           Color(nsColor: Theme.color("#1d1d1f"))],
                                                   startPoint: .top, endPoint: .bottom)))
             .clipShape(shape)
             .overlay(shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.32), location: 0),

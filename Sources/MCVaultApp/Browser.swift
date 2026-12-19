@@ -217,6 +217,7 @@ struct HeaderBar: View {
                 .layoutPriority(1)
             lookKey(words: fit == .full)
             refreshKey
+            settingsKey
         }
     }
 
@@ -272,6 +273,24 @@ struct HeaderBar: View {
         }
     }
 
+    /// Settings, with a green lamp on it when a newer version is out.
+    private var settingsKey: some View {
+        let update = model.appUpdateAvailable ? model.appUpdate?.version : nil
+        return HWKey(icon: .gear, name: "Settings", keys: "⌘,", help: update.map { "MCVault \($0) is available. Download it here" }, cap: .round) {
+            model.showSettings = true
+        }
+        .fixedSize()
+        .overlay(alignment: .topTrailing) {
+            if update != nil {
+                Circle().fill(HW.pick).frame(width: 9, height: 9)
+                    .overlay(Circle().strokeBorder(HW.lineRing, lineWidth: 1.5))
+                    .shadow(color: HW.pick.opacity(0.8), radius: 3)
+                    .allowsHitTesting(false)
+            }
+        }
+        .accessibilityValue(update.map { "Version \($0) is available" } ?? "")
+    }
+
     /// New folders and clips land on disk from offloads, Finder copies and card readers; this is the only way
     /// to make the app notice without restarting it. How far it has got is in the dock and on the tooltip.
     private var refreshKey: some View {
@@ -301,12 +320,6 @@ struct BodyRule: View {
         }
         .allowsHitTesting(false)
     }
-}
-
-/// The switch the phone page's options use.
-struct SwitchKnob: View {
-    let on: Bool
-    var body: some View { HWSwitch(on: on) }
 }
 
 /// A hairline ring with a white half turning on it.

@@ -47,14 +47,14 @@ enum Theme {
         /// Large shapes that used to carry the brand hue. Now white: Aperture has no brand colour.
         static let brand = dynamic(light: "#0c0d0e", dark: "#ecedeb")
         /// Filled controls (a push button, a switch that is on): graphite, with `onFill` ink.
-        static let fill = dynamic(light: "#2a2c30", dark: "#4c4f50")
-        static let pressed = dynamic(light: "#17181b", dark: "#2a2c2d")
+        static let fill = dynamic(light: "#2a2c30", dark: "#38383a")
+        static let pressed = dynamic(light: "#17181b", dark: "#1f1f21")
         /// What used to be accent-coloured text: selected labels, the sorted column, links. White.
         static let text = dynamic(light: "#0c0d0e", dark: "#ecedeb")
         /// A faint white wash: an active chip, a job pill.
         static let wash = dynamic(light: "#0c0d0e0f", dark: "#ffffff12")
         /// The selected nav item and pill: neutral grey (`--g3`). Orange is reserved for the clip.
-        static let selection = dynamic(light: "#e1e2e5", dark: "#3b3d3e")
+        static let selection = dynamic(light: "#e1e2e5", dark: "#2c2c2e")
         static let onFill = dynamic(light: "#ffffff", dark: "#ecedeb")
         /// Focus is white, never orange.
         static let focusHalo = dynamic(light: "#0c0d0e2e", dark: "#ffffff2e")
@@ -70,19 +70,19 @@ enum Theme {
         /// `--g0`: the window ground and the recessed wells.
         static let page = dynamic(light: "#f4f4f5", dark: "#0d0e0e")
         /// `--g2`: the inspector, and anything that used to be a card.
-        static let card = dynamic(light: "#ffffff", dark: "#262728")
+        static let card = dynamic(light: "#ffffff", dark: "#1c1c1e")
         /// `--g1`: sidebar and toolbar, flat graphite.
-        static let sidebar = dynamic(light: "#ececee", dark: "#262728")
+        static let sidebar = dynamic(light: "#ececee", dark: "#1c1c1e")
         /// `--g3`: fields, selected nav, elevated controls.
-        static let field = dynamic(light: "#e4e5e8", dark: "#3b3d3e")
+        static let field = dynamic(light: "#e4e5e8", dark: "#2c2c2e")
         /// `--g4`: hover and pressed.
-        static let hover = dynamic(light: "#d9dadf", dark: "#4c4f50")
+        static let hover = dynamic(light: "#d9dadf", dark: "#38383a")
         /// `--hair`.
         static let hairline = dynamic(light: "#d4d5da", dark: "#3a3d3e")
         /// What used to be a card's own edge. Aperture has no cards, so it sits just above the hairline.
         static let edge = dynamic(light: "#c9cbd0", dark: "#45484a")
         static let cardHighlight = dynamic(light: "#ffffff00", dark: "#ffffff0a")
-        static let heroWash = dynamic(light: "#f4f4f5", dark: "#262728")
+        static let heroWash = dynamic(light: "#f4f4f5", dark: "#1c1c1e")
         static let shadow = dynamic(light: "#0c0d0e1a", dark: "#00000059")
         /// The poster matte: black in both appearances.
         static let art = dynamic(light: "#000000", dark: "#000000")
@@ -97,7 +97,7 @@ enum Theme {
         /// `.lrow:hover`: one step up from the ground.
         static let rowHover = dynamic(light: "#ebebee", dark: "#1b1d1e")
         /// The sheet surface (`.msheet`).
-        static let sheet = dynamic(light: "#fbfbfc", dark: "#2a2c2d")
+        static let sheet = dynamic(light: "#fbfbfc", dark: "#1f1f21")
     }
 
     // MARK: - Text
@@ -140,8 +140,8 @@ enum Theme {
     /// Aperture has no lit field behind floating cards: the ground is flat `--g0`. The names stay so the
     /// views that paint "the field" keep compiling; they now paint graphite.
     enum Field {
-        static let fieldTop = dynamic(light: "#f4f4f5", dark: "#262728")
-        static let fieldBottom = dynamic(light: "#f4f4f5", dark: "#262728")
+        static let fieldTop = dynamic(light: "#f4f4f5", dark: "#1c1c1e")
+        static let fieldBottom = dynamic(light: "#f4f4f5", dark: "#1c1c1e")
         static let glow = dynamic(light: "#00000000", dark: "#00000000")
         static let glowWidth: CGFloat = 900
         static let glowHeight: CGFloat = 620
@@ -166,7 +166,7 @@ enum Theme {
     // MARK: - Module (marks)
 
     enum Module {
-        static let moduleStart = dynamic(light: "#2a2c30", dark: "#3b3d3e")
+        static let moduleStart = dynamic(light: "#2a2c30", dark: "#2c2c2e")
         static let moduleEnd = dynamic(light: "#0c0d0e", dark: "#0d0e0e")
         static let moduleGlyph = dynamic(light: "#f3f4f6", dark: "#f3f4f6")
         static let gradient = LinearGradient(colors: [moduleStart, moduleEnd],
