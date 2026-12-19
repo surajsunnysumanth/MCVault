@@ -6,7 +6,7 @@ import MCRAWCore
 /// frames are the preview's frames.
 enum ExportCommand {
     static let usage = """
-        export <clip.mcraw|clipId> [--preset share|edit|archive] [--size original|uhd|hd] [--frames N]
+        export <clip.mcraw|DirectLog .mov|clipId> [--preset share|edit|archive] [--size original|uhd|hd] [--frames N]
                [--stored] [grade flags as for `grade`] [--out file.mov] [--check N[,N…]]
 
           Writes <stem>_graded.mov beside the clip (or --out), through the grade at 65³.
@@ -29,27 +29,25 @@ enum ExportCommand {
         } else {
             known = try catalog.find(where: "path = '\(path.replacingOccurrences(of: "'", with: "''"))'", limit: 1).first
         }
-        guard path.lowercased().hasSuffix(".mcraw"), FileManager.default.fileExists(atPath: path) else {
-            throw GradeCommand.Failure("export reads MotionCam .mcraw clips: \(path)")
-        }
+        guard FileManager.default.fileExists(atPath: path) else { throw GradeCommand.Failure("missing: \(path)") }
+        let input = try GradeCommand.logInput(path: path, known: known)
         let geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int)
         if let k = known {
-            geo = (k.width, k.height, k.fps ?? 24, k.numFrames, try catalog.appliedRotation(for: k.id))
+            geo = (k.width, k.height, k.fps ?? 24, k.numFrames, catalog.playbackRotation(for: k))
         } else {
-            let p = try LiveFrameSource.probe(path: path)
-            geo = (p.width, p.height, p.fps, p.frames, 0)
+            geo = try GradeCommand.probe(path: path, input: input)
         }
 
         var grade = Grade()
         if args.contains("--stored") {
             guard let k = known else { throw GradeCommand.Failure("--stored needs a catalogued clip") }
-            grade = try catalog.grade(fingerprint: k.fingerprint) ?? Grade()
+            grade = try catalog.grade(fingerprint: k.gradeKey) ?? Grade()
         }
         try GradeCommand.applyFlags(args, to: &grade)
         grade = grade.clamped()
         grade.lookID = nil
-        let colour = CameraColour.load(url: URL(fileURLWithPath: path))
-        let (cube, local) = GradeRender.make(grade: grade, colour: colour, look: nil, size: GradeCube.finalSize)
+        let colour = input == nil ? CameraColour.load(url: URL(fileURLWithPath: path)) : nil
+        let (cube, local) = GradeRender.make(grade: grade, colour: colour, look: nil, size: GradeCube.finalSize, input: input)
 
         let preset = GradedExport.Preset(rawValue: arg("--preset") ?? "share") ?? .share
         let size = GradedExport.Size(rawValue: arg("--size") ?? "original") ?? .original
@@ -64,7 +62,7 @@ enum ExportCommand {
         var last = Date.distantPast
         let result = try GradedExport.run(
             .init(path: path, width: geo.w, height: geo.h, fps: geo.fps, frameCount: geo.frames, rotation: geo.rotation,
-                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit),
+                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit, input: input),
             progress: { n in
                 if Date().timeIntervalSince(last) > 2 { last = Date(); print("        \(n)/\(total)") }
             })
@@ -86,7 +84,7 @@ enum ExportCommand {
             for frame in list.split(separator: ",").compactMap({ Int($0) }) {
                 let movie = try frameOf(result.url, index: frame, fps: geo.fps)
                 let preview = try GradeCommand.render(path: path, geo: geo, frame: frame, look: look,
-                                                      maxWidth: size == .original ? 0 : maxWidth).image
+                                                      maxWidth: size == .original ? 0 : maxWidth, input: input).image
                 guard movie.width == preview.width, movie.height == preview.height else {
                     print("check:  frame \(frame): sizes differ, movie \(movie.width)x\(movie.height), preview \(preview.width)x\(preview.height)")
                     continue

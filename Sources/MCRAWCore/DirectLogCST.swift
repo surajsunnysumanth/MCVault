@@ -27,12 +27,14 @@ public enum DirectLogCST {
     public enum Profile: String, Sendable, CaseIterable {
         case arriLogC3
         case panasonicVLog
+        case appleLog
 
         /// The transfer's full name, as `DirectLog.Recording` spells it.
         public var transferName: String {
             switch self {
             case .arriLogC3: "ARRI Log C3"
             case .panasonicVLog: "Panasonic V-Log"
+            case .appleLog: "Apple Log"
             }
         }
 
@@ -41,6 +43,7 @@ public enum DirectLogCST {
             switch self {
             case .arriLogC3: "ARRI Wide Gamut 3"
             case .panasonicVLog: "Panasonic V-Gamut"
+            case .appleLog: "BT.2020"
             }
         }
 
@@ -51,6 +54,7 @@ public enum DirectLogCST {
             switch self {
             case .arriLogC3: .logC3
             case .panasonicVLog: .vLog
+            case .appleLog: .appleLog
             }
         }
 
@@ -58,6 +62,7 @@ public enum DirectLogCST {
             switch self {
             case .arriLogC3: .arriWideGamut3
             case .panasonicVLog: .vGamut
+            case .appleLog: .rec2020
             }
         }
     }
@@ -93,6 +98,11 @@ public enum DirectLogCST {
             case nil, "Panasonic V-Gamut"?: return .panasonicVLog
             default: return nil
             }
+        case "Apple Log":
+            switch colorSpace {
+            case nil, "BT.2020"?, "bt2020"?: return .appleLog
+            default: return nil
+            }
         default:
             return nil
         }
@@ -104,6 +114,7 @@ public enum DirectLogCST {
     public enum LogCurve: Sendable {
         case logC3
         case vLog
+        case appleLog
 
         /// ARRI Log C3 (SUP 3.x, EI 800), published constants.
         private static let c3: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)
@@ -126,6 +137,8 @@ public enum DirectLogCST {
                 let knee = k.c * log10(k.cut + k.b) + k.d
                 if v >= knee { return pow(10, (v - k.d) / k.c) - k.b }
                 return (v - k.f) / k.e
+            case .appleLog:
+                return AppleLog.toLinear(v)
             }
         }
 
@@ -140,6 +153,18 @@ public enum DirectLogCST {
                 let k = Self.vl
                 if x < k.cut { return k.e * x + k.f }
                 return k.c * log10(x + k.b) + k.d
+            case .appleLog:
+                return AppleLog.fromLinear(x)
+            }
+        }
+
+        /// The constants as the shader takes them: `x > cut ? c·log10(a·x + b) + d : e·x + f`. Nil for Apple
+        /// Log, whose toe is a square and which the shader already has.
+        var shaderConstants: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)? {
+            switch self {
+            case .logC3: return Self.c3
+            case .vLog: return (Self.vl.cut, 1, Self.vl.b, Self.vl.c, Self.vl.d, Self.vl.e, Self.vl.f)
+            case .appleLog: return nil
             }
         }
     }
@@ -168,17 +193,21 @@ public enum DirectLogCST {
         /// primaries; the "3" is the log/colour pipeline version, not a different gamut.
         public static let arriWideGamut3 = Primaries(red: (0.6840, 0.3130), green: (0.2210, 0.8480),
                                                      blue: (0.0861, -0.1020), white: d65)
+        /// BT.2020: where every grade happens.
+        public static let rec2020 = Primaries(red: (0.708, 0.292), green: (0.170, 0.797),
+                                              blue: (0.131, 0.046), white: d65)
         /// Panasonic V-Gamut (V-Log white paper, D65).
         public static let vGamut = Primaries(red: (0.730, 0.280), green: (0.165, 0.840),
                                              blue: (0.100, -0.030), white: d65)
     }
 
     public enum Gamut: Sendable {
-        case rec709, arriWideGamut3, vGamut
+        case rec709, rec2020, arriWideGamut3, vGamut
 
         var primaries: Primaries {
             switch self {
             case .rec709: .rec709
+            case .rec2020: .rec2020
             case .arriWideGamut3: .arriWideGamut3
             case .vGamut: .vGamut
             }
@@ -244,6 +273,8 @@ public enum DirectLogCST {
 
     /// Encoded R'G'B' (0...1, as stored) -> display-encoded Rec.709 (0...1, as the screen wants it).
     public static func develop(_ rgb: [Double], profile: Profile) -> [Double] {
+        // Apple Log has one conversion in this app, whichever file it comes from.
+        if profile == .appleLog { return StandardLook.apply(rgb) }
         let linear = rgb.map { max(0, profile.curve.toLinear($0)) }
         let m = matrix(from: profile.gamut, to: .rec709)
         return apply(m, linear).map(rec709OETF)

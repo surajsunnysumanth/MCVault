@@ -79,9 +79,11 @@ struct ExpandedPlayerRequest: Identifiable {
 ///
 /// Every kind of clip gets the same sheet: the picture, and beside it a column with two tabs. Review holds
 /// the inspector's own stars, labels, Pick / Reject, tags and note, so a cull can go clip by clip here with
-/// P / X / U advancing as they do in the library. Develop holds the grade, for MotionCam raw only for now.
+/// P / X / U advancing as they do in the library. Develop holds the grade, for
+/// MotionCam raw and for DirectLog in a log MCVault knows.
 ///
-/// A raw clip plays through the engine, a movie through the frame strip, a still as the photograph. The sheet owns its players and stops them on every exit path and on
+/// A clip Develop can grade plays through the GPU renderer (raw from the engine, DirectLog from ffmpeg), another
+/// movie through the frame strip, a still as the photograph. The sheet owns its players and stops them on every exit path and on
 /// every step: Close, Escape, ‹ ›, or the sheet being dismissed by the system.
 struct ExpandedPlayerSheet: View {
     let request: ExpandedPlayerRequest
@@ -111,12 +113,14 @@ struct ExpandedPlayerSheet: View {
     }
 
     enum Tab: String { case review, develop }
-    private enum Media { case raw, movie, still }
+    /// `live`: full-resolution frames through the GPU renderer, with a grade.
+    private enum Media { case live, movie, still }
     private var media: Media {
         switch clip.format {
         case .still: return .still
-        case .stockMovie, .directLog: return .movie
-        case .mcraw, .mlv: return .raw
+        case .directLog: return clip.logProfile == nil ? .movie : .live
+        case .stockMovie: return .movie
+        case .mcraw, .mlv: return .live
         }
     }
 
@@ -129,8 +133,17 @@ struct ExpandedPlayerSheet: View {
         return "\(clip.kind.rawValue.uppercased()) · \(size) · \(fps) · \(clip.numFrames.formatted()) FR"
     }
 
-    /// MotionCam raw clips can be developed; everything else is reviewed only.
-    private var develops: Bool { clip.kind == .mcraw }
+    /// MotionCam raw and DirectLog can be developed; everything else is reviewed only.
+    private var develops: Bool { clip.canDevelop }
+
+    /// Why Develop is dim for this clip.
+    private var noDevelopReason: String {
+        switch clip.format {
+        case .directLog: return "MCVault has no conversion for \(clip.transfer ?? "this recording's colour"); "
+            + "Develop grades DirectLog in ARRI LogC3, Panasonic V-Log and Apple Log"
+        default: return "Colour tools are for MotionCam raw and DirectLog clips"
+        }
+    }
 
     /// The tab on show: the last one chosen, as long as this clip has it.
     private var tab: Tab {
@@ -178,11 +191,11 @@ struct ExpandedPlayerSheet: View {
             open()
         }
         .onChange(of: muted) { _, new in live.isMuted = new; sound.isMuted = new }
-        .onChange(of: halfSize) { _, _ in if media == .raw { start() } }
+        .onChange(of: halfSize) { _, _ in if media == .live { start() } }
         // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
         // player too (live on Metal, or a re-decode of the frame on screen), through the clip's grade.
         .onChange(of: model.activeLook) { _, new in
-            if media == .raw { live.look = develops ? model.develop.look(for: clip, fallback: new, inDevelop: true) : new }
+            if media == .live { live.look = develops ? model.develop.look(for: clip, fallback: new, inDevelop: true) : new }
         }
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
         .onDisappear { close() }
@@ -219,7 +232,7 @@ struct ExpandedPlayerSheet: View {
                       help: "Rating, label, Pick / Reject, tags and a note")
             tabButton(.develop, title: "Develop", enabled: develops,
                       help: develops ? "White balance, tone and colour for this clip"
-                          : "Colour tools are for MotionCam raw clips; stills and movies get them later")
+                          : noDevelopReason)
             Spacer(minLength: 0)
             if tab == .develop {
                 let g = model.develop.grade
@@ -285,7 +298,7 @@ struct ExpandedPlayerSheet: View {
         guard let target else { return }
         close()
         clip = target
-        rotation = (try? model.catalog?.appliedRotation(for: target.id)) ?? 0
+        rotation = model.catalog?.playbackRotation(for: target) ?? 0
         zoom = nil
         focus = CGPoint(x: 0.5, y: 0.5)
         model.click(target)   // the library follows, and an inline preview of another clip stops
@@ -294,7 +307,7 @@ struct ExpandedPlayerSheet: View {
 
     private func open() {
         switch media {
-        case .raw:
+        case .live:
             if develops { model.develop.attachSheet(live, clip: clip) }
             if FileManager.default.fileExists(atPath: clip.path) { start() }
         case .movie:
@@ -316,7 +329,7 @@ struct ExpandedPlayerSheet: View {
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation,
                   look: develops ? model.develop.look(for: clip, fallback: model.activeLook, inDevelop: true) : model.activeLook,
-                  maxWidth: halfSize ? max(320, clip.width / 2) : 0)
+                  maxWidth: halfSize ? max(320, clip.width / 2) : 0, input: clip.logProfile)
     }
 
     /// The CST for a DirectLog recording, unless LOG is showing; a stock movie plays as recorded.
@@ -408,9 +421,9 @@ struct ExpandedPlayerSheet: View {
                 HStack(spacing: 8) {
                     statusLine
                     Spacer(minLength: 0)
-                    if media == .raw { resolutionPicker }
+                    if media == .live { resolutionPicker }
                     zoomButton
-                    if clip.kind == .mcraw {
+                    if develops {
                         Button("Export…") { showExport = true }
                             .buttonStyle(SheetButtonStyle(kind: .plain))
                             .disabled(model.isOffline(clip))
@@ -422,6 +435,8 @@ struct ExpandedPlayerSheet: View {
                                     model.exportGraded([clip.id])
                                 }, onCancel: { showExport = false })
                             }
+                    }
+                    if clip.kind == .mcraw {
                         Button("DNG still") {
                             model.exportDNG(clip, frame: live.currentFrame)
                         }
@@ -441,7 +456,7 @@ struct ExpandedPlayerSheet: View {
 
     @ViewBuilder private var viewer: some View {
         switch media {
-        case .raw:
+        case .live:
             ZStack {
                 if !FileManager.default.fileExists(atPath: clip.path) {
                     Poster(id: clip.id, version: model.posterVersion, fit: true, matte: .black)
@@ -483,7 +498,7 @@ struct ExpandedPlayerSheet: View {
     /// The picture's size in its own pixels, upright: what 100% is measured against.
     private var pixelSize: CGSize {
         switch media {
-        case .raw:
+        case .live:
             let turned = rotation % 180 != 0
             let w = turned ? clip.height : clip.width, h = turned ? clip.width : clip.height
             let k = halfSize ? 0.5 : 1.0
@@ -499,7 +514,7 @@ struct ExpandedPlayerSheet: View {
 
     @ViewBuilder private var transport: some View {
         switch media {
-        case .raw:
+        case .live:
             HStack(spacing: 10) {
                 playerButton(live.isPlaying ? "pause.fill" : "play.fill",
                              help: live.isPlaying ? "Pause (⌘Y)" : "Play (⌘Y)") {
@@ -552,7 +567,7 @@ struct ExpandedPlayerSheet: View {
 
     @ViewBuilder private var statusLine: some View {
         switch media {
-        case .raw:
+        case .live:
             lookButton
         case .movie:
             MonoLabel(text: "\(Int(pixelSize.width))×\(Int(pixelSize.height)) PREVIEW"

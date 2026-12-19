@@ -22,9 +22,12 @@ public enum PosterGenerator {
         /// Books and movies need different machinery: a container is decoded by the engine, a DirectLog movie
         /// by AVFoundation. The caller knows which from the catalogue row.
         public let kind: MediaKind
+        /// A DirectLog movie's log, for a graded poster.
+        public let input: DirectLogCST.Profile?
 
         public init(clipId: Int64, path: String, width: Int, height: Int, fps: Double,
-                    rotation: Int, frameCount: Int, kind: MediaKind) {
+                    rotation: Int, frameCount: Int, kind: MediaKind,
+                    input: DirectLogCST.Profile? = nil) {
             self.clipId = clipId
             self.path = path
             self.width = width
@@ -33,6 +36,7 @@ public enum PosterGenerator {
             self.rotation = rotation
             self.frameCount = frameCount
             self.kind = kind
+            self.input = input
         }
     }
 
@@ -50,7 +54,8 @@ public enum PosterGenerator {
     /// `look`: a raw clip's poster through this look (a graded poster's grade cube) instead of the still look.
     public static func render(_ r: Request, to url: URL, maxWidth: Int = 960, look: ResolvedLook? = nil) -> Outcome {
         guard FileManager.default.fileExists(atPath: r.path) else { return .failed("file missing") }
-        if r.kind == .movie { return renderMovie(r, to: url, maxWidth: maxWidth) }
+        let gradedMovie = r.kind == .movie && r.input != nil && look != nil
+        if r.kind == .movie, !gradedMovie { return renderMovie(r, to: url, maxWidth: maxWidth) }
         if r.kind == .still { return renderStill(path: r.path, to: url, maxWidth: maxWidth) }
         let frame = posterFrame(r)
         if r.kind == .mlv {
@@ -61,7 +66,7 @@ public enum PosterGenerator {
 
         let src = LiveFrameSource()
         // A grade's regional stage runs only on the GPU; everything else keeps the ffmpeg chain.
-        src.renderer = look?.local == nil ? .ffmpeg : .metal
+        src.renderer = look?.local == nil && !gradedMovie ? .ffmpeg : .metal
         let lock = NSLock()
         var captured: Data?
         var index = 0
@@ -88,7 +93,8 @@ public enum PosterGenerator {
             // poster frame, so the first frame delivered is the one wanted.
             try src.start(path: r.path, width: r.width, height: r.height, fps: r.fps,
                           rotationDegrees: r.rotation, maxWidth: maxWidth, frameCount: 0,
-                          log: look == nil, look: look, startFrame: frame)
+                          log: look == nil, look: look, startFrame: frame,
+                          input: gradedMovie ? r.input : nil)
         } catch {
             return .failed("decode: \(error)")
         }

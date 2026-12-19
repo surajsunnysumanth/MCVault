@@ -97,6 +97,9 @@ public enum DirectLog {
 
     /// Transfer functions. Checked before the spaces, because the longer names are the transfer's.
     static let transfers: [(token: [String], name: String)] = [
+        // Same curve as Apple Log in a wider gamut, so it must not be read as plain Apple Log.
+        (["apple log 2", "applelog2", "apple-log2", "apple-log-2"], "Apple Log 2"),
+        (["apple log", "applelog", "apple-log"], "Apple Log"),
         (["arri log c4", "logc4", "log c4"], "ARRI Log C4"),
         (["arri log c3", "logc3", "log c3"], "ARRI Log C3"),
         (["panasonic vlog", "v-log", "vlog"], "Panasonic V-Log"),
@@ -179,7 +182,9 @@ public enum DirectLog {
         guard let video = streams.first(where: { ($0["codec_type"] as? String) == "video" }) else {
             throw Err.noVideo(url.lastPathComponent)
         }
-        func n(_ v: Any?) -> Int? { (v as? NSNumber)?.intValue }
+        // ffprobe writes `nb_frames` and `sample_rate` as strings. Reading only numbers fell back to duration ×
+        // rate, which counts frames that are not there when the sound outlasts the picture.
+        func n(_ v: Any?) -> Int? { (v as? NSNumber)?.intValue ?? (v as? String).flatMap { Int($0) } }
         let format = json["format"] as? [String: Any] ?? [:]
         let audio = streams.first { ($0["codec_type"] as? String) == "audio" }
         let fps = rate(video["avg_frame_rate"] as? String) ?? rate(video["r_frame_rate"] as? String)

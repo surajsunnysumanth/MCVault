@@ -61,6 +61,8 @@ final class LivePlayerController: NSObject, ObservableObject {
     private var sourceFPS: Double = 24
     private var rotation: Int = 0
     private var frameCount: Int = 0
+    /// A DirectLog movie's log; nil for a raw container.
+    private var input: DirectLogCST.Profile?
 
     /// The look being played. Setting it re-renders with the new cube: on a playing Metal chain the table is
     /// swapped from the next frame, with no decoder restart; otherwise (ffmpeg, or paused) the controller
@@ -103,9 +105,11 @@ final class LivePlayerController: NSObject, ObservableObject {
     /// One colour argument, the resolved look (Standard, Log or a user look's derived cube): the same
     /// transform `mcindex lookcheck` measures for that look.
     func play(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
-              look: ResolvedLook, maxWidth: Int = LiveFrameSource.previewMaxWidth) {
+              look: ResolvedLook, maxWidth: Int = LiveFrameSource.previewMaxWidth,
+              input: DirectLogCST.Profile? = nil) {
         self.maxWidth = maxWidth
         stop()
+        self.input = input
         self.frameCount = frameCount
         self.path = path
         self.sourceWidth = width
@@ -129,6 +133,7 @@ final class LivePlayerController: NSObject, ObservableObject {
         let src = LiveFrameSource()
         src.renderer = renderer
         src.highlightRecovery = highlightRecovery
+        src.wantsMovieSound = ClipAudioCache.audio(for: path) == nil
         source = src
         error = nil   // a fresh run gets a fresh verdict; the previous one must not outlive it
         let generation = run.next()
@@ -193,7 +198,7 @@ final class LivePlayerController: NSObject, ObservableObject {
             let deliveredAny = (src?.framesDelivered ?? 0) > 0
             Task { @MainActor in
                 guard let self, self.run.current == generation else { return }
-                if wasMetal && deliveredAny {
+                if wasMetal && deliveredAny && self.input == nil {
                     // The GPU path failed mid-stream: carry on from the frame on screen through ffmpeg.
                     self.renderer = .ffmpeg
                     self.startFrame = self.currentFrame
@@ -237,7 +242,7 @@ final class LivePlayerController: NSObject, ObservableObject {
             try src.start(path: path, width: sourceWidth, height: sourceHeight,
                           fps: sourceFPS, rotationDegrees: rotation,
                           maxWidth: maxWidth, frameCount: frameCount,
-                          look: look, startFrame: startFrame)
+                          look: look, startFrame: startFrame, input: input)
             geometry = src.geometry
             activeRenderer = src.activeRenderer
             isPlaying = true

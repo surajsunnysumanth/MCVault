@@ -167,11 +167,19 @@ public struct GradePipeline: Sendable {
     let rolloff: Bool
     /// The neutralise strength the grade asks for, whichever stage applies it.
     let neutralRequested: Double
+    /// Where the raw base's shoulder reaches display white: the source encoding's own ceiling.
+    let shoulderWhite: Double
+    /// A DirectLog movie: no sensor values left to weigh clipping in, so it is told by its colour.
+    let neutraliseByColour: Bool
 
     /// `colour` is the clip's camera profile; nil (DirectLog, or a clip without a usable profile) uses a
     /// Bradford shift relative to a nominal 6500 K and leaves clipped highlights alone.
-    public init(grade: Grade, colour: CameraColour?, stage: Stage = .full) {
+    /// `input` is a DirectLog clip's own log; nil is the decoder's Apple Log.
+    public init(grade: Grade, colour: CameraColour?, stage: Stage = .full, input: DirectLogCST.Profile? = nil) {
         let g = grade.clamped()
+        neutraliseByColour = input != nil
+        shoulderWhite = input.map { (Self.screen($0.ceiling) - Self.shoulderKnee) / (1 - Self.shoulderKnee) }
+            ?? Self.shoulderWhite
         self.grade = g
         self.stage = stage
         toCamera = colour?.bt2020ToCamera
@@ -202,7 +210,7 @@ public struct GradePipeline: Sendable {
         // Highlights −100 brings display white down by about a stop and a half, Whites −100 by a little.
         // The raw base shows everything up to the ceiling, plateaus included, so it neutralises at rest.
         let pull = max(0, -g.exposure) + max(0, -g.highlights / 100) * 1.5 + max(0, -whites) * 0.5
-        neutralRequested = colour == nil ? 0 : g.neutraliseClipped * (rolloff ? 1 : min(1, pull / 0.5))
+        neutralRequested = colour == nil && input == nil ? 0 : g.neutraliseClipped * (rolloff ? 1 : min(1, pull / 0.5))
         neutralStrength = local ? 0 : neutralRequested
     }
 
@@ -217,9 +225,17 @@ public struct GradePipeline: Sendable {
 
     public func evaluate(_ log: SIMD3<Double>) -> SIMD3<Double> {
         if isIdentity { return log }
-        var lin = SIMD3(AppleLog.toLinear(log.x), AppleLog.toLinear(log.y), AppleLog.toLinear(log.z))
-        if neutralStrength > 0, let toCamera {
-            let w = Self.smoothstep(0.80, 1.0, (toCamera * lin).max()) * neutralStrength
+        let lin = evaluate(linear: SIMD3(AppleLog.toLinear(log.x), AppleLog.toLinear(log.y), AppleLog.toLinear(log.z)))
+        return SIMD3(AppleLog.fromLinear(lin.x), AppleLog.fromLinear(lin.y), AppleLog.fromLinear(lin.z))
+    }
+
+    /// The grade itself, scene-linear BT.2020 in and out, with no encoding and no ceiling on either side.
+    public func evaluate(linear source: SIMD3<Double>) -> SIMD3<Double> {
+        if isIdentity { return source }
+        var lin = source
+        if neutralStrength > 0 {
+            let w = (neutraliseByColour ? Self.clippedByColour(lin)
+                     : toCamera.map { Self.smoothstep(0.80, 1.0, ($0 * lin).max()) } ?? 0) * neutralStrength
             if w > 0 {
                 let y = simd_dot(Self.luma, lin)
                 lin += (SIMD3(repeating: y) - lin) * w
@@ -232,7 +248,7 @@ public struct GradePipeline: Sendable {
             let peak = lin.max()
             if peak > 1e-9 {
                 var x = tone(Self.screen(peak))
-                if rolloff { x = Self.shoulder(x) }
+                if rolloff { x = Self.shoulder(x, white: shoulderWhite) }
                 lin *= Self.linear(screen: x) / peak
                 if rolloff, x > Self.whiteMix {
                     // Path to white: what nears display white loses its colour, as film and raw developers
@@ -254,7 +270,7 @@ public struct GradePipeline: Sendable {
             }
             lin = SIMD3(repeating: y) + (lin - SIMD3(repeating: y)) * max(0, k)
         }
-        return SIMD3(AppleLog.fromLinear(lin.x), AppleLog.fromLinear(lin.y), AppleLog.fromLinear(lin.z))
+        return lin
     }
 
     /// Stops in, stops out. Shaping first, contrast last: contrast scales the slope of the whole curve, so it
@@ -293,12 +309,21 @@ public struct GradePipeline: Sendable {
     /// The raw base's shoulder, on screen lightness: unchanged up to `knee`, then a rational roll-off whose
     /// slope starts at 1 and which reaches display white exactly at Apple Log's ceiling (12× diffuse white,
     /// 6.1 stops over grey). The standard look's display white lands near 0.90; Whites puts it back.
-    static func shoulder(_ x: Double) -> Double {
+    static func shoulder(_ x: Double, white uw: Double = shoulderWhite) -> Double {
         guard x > shoulderKnee else { return x }
         let u = (x - shoulderKnee) / (1 - shoulderKnee)
-        let uw = shoulderWhite
         let h = min(1, u * (1 + u / (uw * uw)) / (1 + u))
         return shoulderKnee + (1 - shoulderKnee) * h
+    }
+
+    /// How much a pixel looks like a clipped area without any sensor data, 0…1. When every channel clips, the
+    /// white balance lifts red and blue over green, so it comes out brighter than diffuse white *and* magenta:
+    /// green the lowest channel by a margin. Skies, skin, foliage and warm or blue lamps never are both; a
+    /// magenta light above diffuse white is the one thing this can take for clipping, and the toggle is for it.
+    static func clippedByColour(_ lin: SIMD3<Double>) -> Double {
+        let peak = lin.max()
+        guard peak > 0.8 else { return 0 }
+        return smoothstep(0.8, 1.2, peak) * smoothstep(0.02, 0.15, (min(lin.x, lin.z) - lin.y) / peak)
     }
 
     static let shoulderKnee = 0.8
@@ -370,14 +395,15 @@ public enum GradeCube {
     public static let draftSize = ColourLUT.size
     public static let finalSize = CubeFile.largeSize
 
-    /// The one table the renderers apply for this grade: Apple Log in, Rec.709-A out.
+    /// The one table the renderers apply for this grade: Apple Log in (or `input`, a DirectLog clip's own
+    /// log), Rec.709-A out.
     ///
     /// `look` is the look's derived cube (`LookLibrary.preparedCube`, already re-encoded to Rec.709-A); nil
     /// plays the standard look. With a look, `grade.lookStrength` mixes it with the standard look. Nodes
     /// are clamped to 0…1, like every derived cube, so both renderers read identical values.
     public static func build(grade: Grade, colour: CameraColour?, look: CubeFile?, size: Int = draftSize,
-                             stage: GradePipeline.Stage = .full) -> CubeFile {
-        let pipeline = GradePipeline(grade: grade, colour: colour, stage: stage)
+                             stage: GradePipeline.Stage = .full, input: DirectLogCST.Profile? = nil) -> CubeFile {
+        let pipeline = GradePipeline(grade: grade, colour: colour, stage: stage, input: input)
         let strength = look == nil ? 0 : pipeline.grade.lookStrength
         let n = size
         let d = Double(n - 1)
@@ -387,8 +413,17 @@ public enum GradeCube {
             DispatchQueue.concurrentPerform(iterations: n) { b in
                 for gi in 0 ..< n {
                     for r in 0 ..< n {
-                        let graded = pipeline.evaluate(SIMD3(Double(r) / d, Double(gi) / d, Double(b) / d))
-                        var out = StandardLook.apply([graded.x, graded.y, graded.z])
+                        let node = SIMD3(Double(r) / d, Double(gi) / d, Double(b) / d)
+                        let graded: SIMD3<Double>   // Apple Log, as a look wants it
+                        var out: [Double]
+                        if let input {
+                            let lin = pipeline.evaluate(linear: input.sceneLinear(node))
+                            out = StandardLook.display(linear: [lin.x, lin.y, lin.z])
+                            graded = SIMD3(AppleLog.fromLinear(lin.x), AppleLog.fromLinear(lin.y), AppleLog.fromLinear(lin.z))
+                        } else {
+                            graded = pipeline.evaluate(node)
+                            out = StandardLook.apply([graded.x, graded.y, graded.z])
+                        }
                         if strength > 0, let look {
                             let l = look.sample(graded.x, graded.y, graded.z)
                             out = (0 ..< 3).map { out[$0] + (l[$0] - out[$0]) * strength }
