@@ -210,7 +210,7 @@ enum GradeCommand {
         let name = (path as NSString).lastPathComponent
         let clip = known ?? (try? Scanner.indexOne(url: URL(fileURLWithPath: path)))?.clip
         guard let p = clip.map(\.logProfile) ?? DirectLogCST.profile(filename: name, colorSpace: nil, transfer: nil) else {
-            throw Failure("\(name) is neither MotionCam raw nor a movie in ARRI LogC3, Panasonic V-Log, Apple Log or Samsung Log")
+            throw Failure("\(name) is neither MotionCam raw nor a movie in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 (with its gamut), Apple Log or Samsung Log")
         }
         return p
     }

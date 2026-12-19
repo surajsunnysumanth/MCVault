@@ -468,6 +468,23 @@ enum AppSnapshot {
         if let forget = ProcessInfo.processInfo.environment["SNAPSHOT_FORGET"], !forget.isEmpty {
             selfCheckForgetVolume(model, volume: forget)
         }
+        // `SNAPSHOT_AUTO=all|stop`: Auto on every clip in view, the grades it stored, then Undo. `stop` stops it in the first.
+        if let how = ProcessInfo.processInfo.environment["SNAPSHOT_AUTO"] {
+            func show(_ when: String) {
+                for c in model.allClips where c.canDevelop {
+                    let g = model.storedGrade(c)
+                    print("auto \(when) \(c.id): \(g.temperature.map { "\(Int($0)) K" } ?? "as shot") "
+                          + String(format: "exposure %+.2f contrast %+.0f", g.exposure, g.contrast))
+                }
+            }
+            show("before")
+            model.autoGrade(model.allClips.map(\.id))
+            if how == "stop" { settle(model, seconds: 0.2); model.stopAutoGrade() }
+            pump(until: { model.autoRun == nil }, timeout: 45)
+            show("after")
+            print("auto notice: \(model.notice ?? "none")")
+            if how != "keep" { model.undoPasteGrade(); show("undone") }
+        }
         // `SNAPSHOT_CULLKEYS=1`: run the culling pass the letters drive, and print where the cursor lands.
         if ProcessInfo.processInfo.environment["SNAPSHOT_CULLKEYS"] == "1" {
             selfCheckCullingKeys(model)

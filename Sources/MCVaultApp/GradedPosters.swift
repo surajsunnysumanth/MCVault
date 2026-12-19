@@ -78,8 +78,8 @@ extension LibraryModel {
     private func runGradedPosterQueue() {
         guard !gradedPosterRunning, !gradedPosterQueue.isEmpty else { return }
         if AppSnapshot.active && !AppSnapshot.renderGradedPosters { return }
-        // A graded export owns the decoder while it runs; posters wait for it.
-        guard exportRun == nil else {
+        // A graded export or Auto owns the decoder while it runs; posters wait for it.
+        guard exportRun == nil, autoRun == nil else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.runGradedPosterQueue() }
             return
         }

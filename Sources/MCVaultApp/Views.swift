@@ -200,8 +200,14 @@ struct ClipContextMenu: View {
         if model.develop.clipboard != nil {
             Button(ids.count > 1 ? "Paste Grade to \(ids.count) Clips" : "Paste Grade") { model.pasteGrade(to: ids) }
         }
+        if clip.canDevelop {
+            Button(ids.count > 1 ? "Auto White Balance and Exposure on \(ids.count) Clips" : "Auto White Balance and Exposure") {
+                model.autoGrade(ids)
+            }
+            .disabled(!model.canAutoGrade(ids))
+        }
         if model.canUndoPasteGrade {
-            Button("Undo Paste Grade") { model.undoPasteGrade() }
+            Button("Undo Grade Change") { model.undoPasteGrade() }
         }
         if clip.canDevelop {
             Button(ids.count > 1 ? "Export \(ids.count) Graded Movies…" : "Export Graded Movie…") {

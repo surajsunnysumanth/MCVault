@@ -29,7 +29,7 @@ extension LibraryModel {
 
     /// Pastes the copied grade onto `ids`. MotionCam raw and DirectLog clips only; others are counted and left alone.
     func pasteGrade(to ids: [Int64]) {
-        guard let source = develop.clipboard, let catalog else { return }
+        guard let source = develop.clipboard, let catalog, autoRun == nil else { return }
         develop.flushSave()
         let byId = Dictionary(allClips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let chosen = ids.compactMap { byId[$0] }
@@ -56,7 +56,7 @@ extension LibraryModel {
         Self.log("pasteGrade: \(raw.count) clips, skipped \(skipped), wb \(develop.pasteWhiteBalance)")
     }
 
-    var canUndoPasteGrade: Bool { !gradeUndo.isEmpty }
+    var canUndoPasteGrade: Bool { !gradeUndo.isEmpty && autoRun == nil }
 
     func undoPasteGrade() {
         guard let catalog, !gradeUndo.isEmpty else { return }

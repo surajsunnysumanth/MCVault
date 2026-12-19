@@ -114,6 +114,19 @@ final class AutoGradeTests: XCTestCase {
         XCTAssertEqual(try AutoGrade.exposure(of: f, grade: g, colour: nil, input: .arriLogC3), ev, "pressing Auto twice changes nothing")
     }
 
+    func testApplyingAutoKeepsTheOtherSliders() throws {
+        var g = Grade(); g.contrast = 25; g.saturation = -10; g.exposure = 2; g.base = .standard
+        let new = try AutoGrade.apply(to: g, frame: flat(0.18), colour: nil, input: .arriLogC3)
+        XCTAssertTrue(new.balanced)
+        XCTAssertEqual(new.grade.exposure, 0, accuracy: 0.051)
+        var rest = new.grade; rest.exposure = 2; rest.temperature = nil; rest.tint = nil
+        XCTAssertEqual(rest, g)
+        // Nothing grey: the balance stays, the exposure still moves.
+        let red = FrameSample(width: 40, height: 30, pixels: Array(repeating: SIMD3(0.06, 0.002, 0.001), count: 1200))
+        let only = try AutoGrade.apply(to: g, frame: red, colour: nil, input: .arriLogC3)
+        XCTAssertFalse(only.balanced); XCTAssertNil(only.grade.temperature)
+    }
+
     // MARK: reading frames
 
     func testTapTurnsWithThePictureAndFindsFramesByNumber() throws {
