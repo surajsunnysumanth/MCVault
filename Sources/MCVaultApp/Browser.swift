@@ -1531,9 +1531,10 @@ extension View {
 
 /// `⚑ PICK · ✕ REJECT · ★★★`: a clip's review state as the grid's index line and the ledger write it.
 enum ReviewState {
+    static func flag(_ flag: Int) -> String { flag == 1 ? "⚑ PICK" : flag == -1 ? "✕ REJECT" : "" }
+
     static func text(_ clip: Clip) -> String {
-        var parts: [String] = []
-        if clip.flag == 1 { parts.append("⚑ PICK") } else if clip.flag == -1 { parts.append("✕ REJECT") }
+        var parts = clip.flag == 0 ? [] : [flag(clip.flag)]
         if clip.rating > 0 { parts.append(String(repeating: "★", count: clip.rating)) }
         return parts.joined(separator: " · ")
     }

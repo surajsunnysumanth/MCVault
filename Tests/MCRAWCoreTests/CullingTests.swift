@@ -7,6 +7,8 @@ final class CullingTests: XCTestCase {
     func testAdvanceGoesToTheNextRow() {
         XCTAssertEqual(Culling.nextIndex(after: 0, count: 4), 1)
         XCTAssertEqual(Culling.nextIndex(after: 2, count: 4), 3)
+        XCTAssertEqual(Culling.nextIndex(after: 1, count: 4, stayed: false), 1, "the next clip moved up into its place")
+        XCTAssertEqual(Culling.nextIndex(after: 4, count: 4, stayed: false), 3)
     }
 
     func testAdvanceStopsAtTheLastRowInsteadOfWrapping() {

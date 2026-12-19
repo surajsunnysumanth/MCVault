@@ -91,6 +91,8 @@ file extension.
   with “Show this iPhone when on Wi-Fi” turned on in the Finder, over Wi-Fi. The cable is usually much faster. Install the free tools it needs once with `brew install libimobiledevice`, then unlock the phone and tap Trust.
 - **Delete bad takes straight from the phone** while reviewing them, without copying them first. MCVault asks
   before deleting and tells you which files are not in your library. There is no undo.
+- **Pick and reject before you copy.** Mark files on the phone with the same `P`, `X` and `U` keys, then copy only the picks or delete
+  the rejects. Copied clips keep their marks in the library.
 - **Browse the phone the way you browse the library**: the same grid, list and filters. Show only videos or only
   photos, and tick which cameras are listed.
 - **Bring the phone's own camera roll with it**, from Android or iPhone. Turn on the stock camera for a phone and its videos and stills

@@ -39,8 +39,10 @@ public enum Culling {
     /// Where the selection lands after acting on `index` in a list that now holds `count` rows.
     ///
     /// Clamped, never wrapped; nil when there is nothing left to stand on (the filter removed everything).
-    public static func nextIndex(after index: Int, count: Int) -> Int? {
+    /// `stayed` is false when the mark itself took the row out of the view (a Picks filter, and the clip was
+    /// rejected): the next clip has then moved up into its place, and going one further would skip it.
+    public static func nextIndex(after index: Int, count: Int, stayed: Bool = true) -> Int? {
         guard count > 0 else { return nil }
-        return min(max(index, 0) + 1, count - 1)
+        return min(max(index, 0) + (stayed ? 1 : 0), count - 1)
     }
 }

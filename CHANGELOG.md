@@ -12,6 +12,9 @@
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.
+- **Pick and reject on the phone**: while browsing a phone, P picks, X rejects and U clears, as in the library. Filter to either, or
+  select all picks to copy them or all rejects to delete them. Marks are remembered, and copied clips arrive with theirs.
+- **Fixed:** marking a clip out of a Picks or Rejects filter no longer skips the next clip.
 - **Delete from Phone**: drop bad takes while reviewing them on the phone page, without copying them first. Use the
   Delete button, the right-click menu or ⌘⌫. MCVault asks first and says which files are not in your library.
 - **iPhone support**: an iPhone on a cable or the same Wi-Fi network appears beside Android phones and opens the same page. MotionCam and
