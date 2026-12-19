@@ -302,6 +302,8 @@ enum AppSnapshot {
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
         // `SNAPSHOT_PHONEKEYS=1`: after the sheet is laid out, because the arrows walk the rows it drew.
         if ProcessInfo.processInfo.environment["SNAPSHOT_PHONEKEYS"] == "1" { selfCheckPhoneBrowse(model) }
+        // `SNAPSHOT_PHONECULL=1` marks, filters and selects on a stand-in phone, and leaves a pick and a reject behind.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_PHONECULL"] == "1" { selfCheckPhoneCull(model) }
         // `SNAPSHOT_PHONEDELETE=1` deletes the second item of a stand-in phone, for real; `=ask` stops at the question.
         if let how = ProcessInfo.processInfo.environment["SNAPSHOT_PHONEDELETE"] {
             selfCheckPhoneDelete(model, ask: how == "ask")
@@ -607,6 +609,37 @@ enum AppSnapshot {
         }
         model.clearSelection()
         check("Esc clears selection and focus", model.phoneSelection.isEmpty && model.phoneFocus == nil)
+    }
+
+    private static func selfCheckPhoneCull(_ model: LibraryModel) {
+        func check(_ what: String, _ ok: Bool) { print("phone-cull \(ok ? "ok  " : "FAIL") \(what)") }
+        settle(model, seconds: 1)
+        let all = model.phoneVisibleClips
+        guard all.count > 3 else { fail("phone-cull: needs four files") }
+        func flag(_ i: Int) -> Int { model.phoneFlags(all)[all[i].path] ?? 0 }
+        model.flagPhoneAndAdvance(.pick)
+        check("nothing selected, nothing marked", model.phoneFlags(all).isEmpty)
+        model.phoneClick(all[0])
+        model.flagPhoneAndAdvance(.pick); model.flagPhoneAndAdvance(.reject); model.flagPhoneAndAdvance(.reject)
+        check("P X X mark three and stand on the fourth", [flag(0), flag(1), flag(2)] == [1, -1, -1] && model.phoneFocus == all[3].path)
+        check("counted", model.phoneFlagTally == (1, 2))
+        check("kept for the next visit", PhoneMarks.load() == model.phoneMarks)
+        model.setPhoneFlagFilter(-1)
+        check("Rejects lists the two", model.phoneVisible.map(\.path) == [all[1].path, all[2].path] && model.phoneFiltered)
+        model.phoneClick(all[1])
+        model.flagPhoneAndAdvance(.pick)
+        check("picking inside Rejects lands on the one that moved up", model.phoneVisible.map(\.path) == [all[2].path] && model.phoneFocus == all[2].path)
+        model.flagPhoneAndAdvance(.clear)
+        check("an emptied filter selects nothing", model.phoneVisible.isEmpty && model.phoneSelectedEntries.isEmpty)
+        model.setPhoneFlag(-1, on: [all[3]])
+        model.selectPhoneFlagged(1)
+        check("Select picks shows and selects the picks", model.phoneFlagFilter == nil && model.phoneSelectedEntries.map(\.path) == [all[0].path, all[1].path])
+        model.selectPhoneFlagged(-1)
+        check("Select rejects", model.phoneSelectedEntries.map(\.path) == [all[3].path])
+        // As after a copy: the library re-reads its catalogue. Anything it holds has its flag there, not here.
+        let held = all.filter { model.localClipId(for: $0) != nil }
+        model.reload()
+        check("marks are unchanged by a re-read (\(held.count) in the library)", [flag(0), flag(1), flag(2), flag(3)] == [1, 1, 0, -1])
     }
 
     private static func selfCheckPhoneDelete(_ model: LibraryModel, ask: Bool) {

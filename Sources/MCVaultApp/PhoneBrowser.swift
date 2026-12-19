@@ -446,6 +446,7 @@ extension LibraryModel {
             phoneStockShown = true
             phoneHiddenRoots = []
             phoneMedia = .all
+            phoneFlagFilter = nil
         }
         selectedPhone = serial
         if changed, isPhoneStockEnabled(serial) { refreshPhoneStock(for: serial) }
@@ -688,21 +689,25 @@ extension LibraryModel {
     /// Folders first (by name), then clips in the app's current sort order, filtered by the toolbar's
     /// filter field. The recordings of every folder ticked in the source bar, and the stock source's items
     /// while it is ticked (`phoneStockIncluded`), sorted together.
-    var phoneVisible: [AndroidOffload.RemoteEntry] { phoneRows(media: phoneMedia) }
+    var phoneVisible: [AndroidOffload.RemoteEntry] { phoneRows(media: phoneMedia, flag: phoneFlagFilter) }
 
-    private func phoneRows(media: PhoneGallery.Media) -> [AndroidOffload.RemoteEntry] {
+    func phoneRows(media: PhoneGallery.Media, flag: Int?) -> [AndroidOffload.RemoteEntry] {
         let sort: PhoneGallery.Sort = switch sortKey {
         case .shot: .shot
         case .size: .size
         default: .name
         }
-        return PhoneGallery.arrange(phoneEntries, stock: phoneStockItemsHere, includeStock: phoneStockIncluded,
+        let rows = PhoneGallery.arrange(phoneEntries, stock: phoneStockItemsHere, includeStock: phoneStockIncluded,
                                     hidden: phoneShowingSources ? phoneHiddenRoots : [], media: media,
                                     query: search, sort: sort, ascending: sortAscending)
+        guard let flag else { return rows }
+        // A folder has no flag of its own, so it is not listed among picks.
+        let flags = phoneFlags(rows)
+        return rows.filter { flags[$0.path] == flag }
     }
 
     /// What each choice of the Type filter would list, with the sources and search as they are.
-    var phoneMediaTally: PhoneGallery.Tally { PhoneGallery.tally(phoneRows(media: .all)) }
+    var phoneMediaTally: PhoneGallery.Tally { PhoneGallery.tally(phoneRows(media: .all, flag: phoneFlagFilter)) }
 
     /// The list's sort as the phone page can honour it: by name, time or size; any other library column
     /// falls back to the name.

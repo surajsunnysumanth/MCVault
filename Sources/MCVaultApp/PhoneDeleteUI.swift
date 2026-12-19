@@ -45,6 +45,8 @@ extension LibraryModel {
             phoneDeleting = false
             let done = zip(pending.entries, answers).filter { $0.1.isOff }.map(\.0)
             let gone = Set(done.map(\.path))
+            for e in done { phoneMarks.set(0, e.path, size: e.size, serial: pending.serial) }
+            if !done.isEmpty { savePhoneMarks() }
             phoneClipFiles[pending.serial]?.removeAll { gone.contains($0.path) }
             phoneStockItems[pending.serial]?.removeAll { gone.contains($0.remotePath) }
             if selectedPhone == pending.serial, !gone.isEmpty {

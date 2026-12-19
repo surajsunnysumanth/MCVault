@@ -729,7 +729,7 @@ final class LibraryModel: ObservableObject {
         setFlag(action.flag, on: ids)
         if filterFlag != nil { applyFilters() }
         guard action.advances else { return }
-        guard let next = Culling.nextIndex(after: index, count: clips.count) else {
+        guard let next = Culling.nextIndex(after: index, count: clips.count, stayed: clips.contains { $0.id == anchor }) else {
             clearSelection()
             return
         }
@@ -1277,6 +1277,9 @@ final class LibraryModel: ObservableObject {
     /// The phone page's Type filter: everything, videos or photos. Back to everything on every visit, like the
     /// sources above.
     @Published var phoneMedia: PhoneGallery.Media = .all
+    /// The phone page's Flag filter: nil for any, 1 picks, -1 rejects. Off again on every visit.
+    @Published var phoneFlagFilter: Int?
+    @Published var phoneMarks = PhoneMarks.load()
     /// Bumped by every refresh and by leaving the phone: an answer for an older ticket is dropped.
     var phoneStockToken = 0
 
@@ -1825,6 +1828,7 @@ final class LibraryModel: ObservableObject {
             refreshSavedViews()
             localByNameSize = Dictionary(allClips.map { ("\(($0.path as NSString).lastPathComponent)|\($0.fileSize)", $0.id) },
                                          uniquingKeysWith: { a, _ in a })
+            handOverPhoneMarks()
             volumes = byVolume
                 .map { VolumeRow(name: $0.key, count: $0.value.0, bytes: $0.value.1) }
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

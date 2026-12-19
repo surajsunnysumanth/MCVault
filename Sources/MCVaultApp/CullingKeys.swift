@@ -62,15 +62,17 @@ struct CullingKeyMonitor: ViewModifier {
         return true
     }
 
-    /// On the phone page the arrows move the cursor as they do in the library; the culling letters mean nothing
-    /// there, since a file is only flagged once it is catalogued.
+    /// On the phone page the arrows and the culling letters work as they do in the library.
     private func handlePhone(_ event: NSEvent) -> Bool {
-        guard let direction = Self.direction(event.keyCode),
-              model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
+        guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
               !model.showSettings, !model.showProxy, !model.showLookLibrary,
               let key = NSApp.keyWindow, key === NSApp.mainWindow, key.sheetParent == nil, key.attachedSheet == nil,
               !(key.firstResponder is NSText) else { return false }
-        return model.movePhoneCursor(direction, extend: event.modifierFlags.contains(.shift))
+        let shift = event.modifierFlags.contains(.shift)
+        if let direction = Self.direction(event.keyCode) { return model.movePhoneCursor(direction, extend: shift) }
+        guard let letter = event.charactersIgnoringModifiers?.lowercased(), let action = Culling.action(for: letter) else { return false }
+        model.flagPhoneAndAdvance(action == .reject && shift ? .pick : action)
+        return true
     }
 
     /// ← → ↓ ↑ by key code, so a keyboard layout cannot remap them.

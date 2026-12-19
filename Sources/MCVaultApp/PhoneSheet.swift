@@ -263,11 +263,13 @@ private struct PhoneStrip: View {
         return HStack(spacing: 2) {
             if model.phoneShowingSources {
                 type
+                flag
                 sources(fit)
             } else {
                 path(fit)
                 OSDDivider().padding(.horizontal, 4)
                 type
+                flag
             }
             if model.phoneFiltered {
                 OSDButton(key: "Clear", help: "Show everything: videos and photos, from every camera") { model.clearPhoneFilters() }
@@ -305,6 +307,18 @@ private struct PhoneStrip: View {
                            then: [("Videos  \(tally.videos)", { model.setPhoneMedia(.videos) }),
                                   ("Photos  \(tally.photos)", { model.setPhoneMedia(.photos) })])
         } clear: { model.setPhoneMedia(.all) }
+    }
+
+    /// Picks or rejects, named and counted as the library's Flag filter names them.
+    private var flag: some View {
+        let on = model.phoneFlagFilter
+        return OSDButton(key: "Flag", value: on.map { $0 == 1 ? "Picks" : "Rejects" } ?? "Any", active: on != nil,
+                         help: "Show only picks or only rejects. P picks, X rejects, U clears") {
+            let tally = model.phoneFlagTally
+            PopupMenu.show(on == nil ? [] : [("Any flag", { model.setPhoneFlagFilter(nil) })],
+                           then: [("Picks  \(tally.picks)", { model.setPhoneFlagFilter(1) }),
+                                  ("Rejects  \(tally.rejects)", { model.setPhoneFlagFilter(-1) })])
+        } clear: { model.setPhoneFlagFilter(nil) }
     }
 
     private static func label(_ media: PhoneGallery.Media) -> String {
@@ -478,6 +492,7 @@ private struct PhoneGrid: View {
             let folders = visible.filter(\.isDirectory)
             let clips = visible.filter(\.isClip)
             let local = model.phoneLocalClips(clips)
+            let flags = model.phoneFlags(clips)
             let items = clips.enumerated().map { i, e in
                 let id = model.phoneId(e.path)
                 return Item(id: id, index: i, entry: e, aspect: Double(aspects.aspect(for: e, id: id, local: local[e.path])))
@@ -509,7 +524,8 @@ private struct PhoneGrid: View {
                             ForEach(rows) { sheetRow in
                                 HStack(spacing: GridMetrics.gutter) {
                                     ForEach(items[sheetRow.row.items]) { item in
-                                        PhoneFrame(entry: item.entry, index: item.index, local: local[item.entry.path], model: model,
+                                        PhoneFrame(entry: item.entry, index: item.index, local: local[item.entry.path],
+                                                   flag: flags[item.entry.path] ?? 0, model: model,
                                                    size: CGSize(width: CGFloat(item.aspect * sheetRow.row.height),
                                                                 height: CGFloat(sheetRow.row.height)),
                                                    selected: model.phoneSelection.contains(item.id),
@@ -604,6 +620,7 @@ private struct PhoneFrame: View {
     let entry: AndroidOffload.RemoteEntry
     let index: Int
     let local: Clip?
+    let flag: Int
     @ObservedObject var model: LibraryModel
     let size: CGSize
     let selected: Bool
@@ -616,7 +633,7 @@ private struct PhoneFrame: View {
         let state = model.phoneRowState(entry.path)
         let fetching = model.phonePreviewFetching == entry.name
         SheetFrame(index: index, size: size, selected: selected, anchor: anchor, dim: dim,
-                   format: ClipFormat.short(entry.mediaFormat),
+                   format: ClipFormat.short(entry.mediaFormat), state: ReviewState.flag(flag),
                    duration: entry.stock?.duration ?? local?.durationS,
                    title: entry.name, readout: PhoneRowText.readout(entry, local: local, model: model),
                    captioned: !pictured && size.width >= GridMetrics.narrow) {
@@ -712,6 +729,11 @@ private struct PhoneItemMenu: View {
         let what = chosen.count == 1 ? "" : " \(chosen.count) Items"
         Button(entry.isStill ? "View Photo" : "Preview Clip") { model.openPhonePreview(entry) }
         Divider()
+        Button("Pick\(what)") { model.setPhoneFlag(1, on: chosen) }
+        Button("Reject\(what)") { model.setPhoneFlag(-1, on: chosen) }
+        Button("Clear Flag") { model.setPhoneFlag(0, on: chosen) }
+            .disabled(model.phoneFlags(chosen).isEmpty)
+        Divider()
         Button("Copy\(what) to Destination") { model.requestPhoneBatch(chosen, mode: .copy) }
             .disabled(model.offloadRunning)
         Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
@@ -798,11 +820,12 @@ private struct PhoneLedger: View {
         let clips = visible.filter(\.isClip)
         let lines = lines(visible, clips: clips)
         let local = model.phoneLocalClips(clips)
+        let flags = model.phoneFlags(clips)
         GeometryReader { box in
             let width = max(box.size.width, Self.naturalWidth)
             let scrolls = width > box.size.width
             ScrollView(.horizontal) {
-                rows(lines, clips: clips, local: local, band: box.size.height - insets.top - insets.bottom)
+                rows(lines, clips: clips, local: local, flags: flags, band: box.size.height - insets.top - insets.bottom)
                     .frame(width: width, height: box.size.height)
             }
             .scrollDisabled(!scrolls)
@@ -811,7 +834,7 @@ private struct PhoneLedger: View {
         .background(Theme.Surface.page)
     }
 
-    private func rows(_ lines: [Line], clips: [AndroidOffload.RemoteEntry], local: [String: Clip], band: CGFloat) -> some View {
+    private func rows(_ lines: [Line], clips: [AndroidOffload.RemoteEntry], local: [String: Clip], flags: [String: Int], band: CGFloat) -> some View {
         let paged = pagerRows(lines)
         let single = model.phoneSelection.count
         return ScrollViewReader { proxy in
@@ -823,11 +846,11 @@ private struct PhoneLedger: View {
                         case .folder(let e): PhoneFolderRow(entry: e, model: model)
                         case .day(_, let day, let c): dayHead(day, c, local)
                         case .clip(let e, let i, let id):
-                            PhoneLedgerRow(entry: e, index: i, local: local[e.path], model: model,
+                            PhoneLedgerRow(entry: e, index: i, local: local[e.path], flag: flags[e.path] ?? 0, model: model,
                                            selected: model.phoneSelection.contains(id), selecting: single > 1)
                         }
                     }
-                    LedgerFooter(text: "⌘A selects all \(clips.count.formatted()) · Esc deselects · Double-click to preview",
+                    LedgerFooter(text: "⌘A selects all \(clips.count.formatted()) · P pick · X reject · U clear · Double-click to preview",
                                  sortKey: model.phoneSortKey, ascending: model.sortAscending)
                 }
                 .padding(.horizontal, BrowserMetrics.tableSide)
@@ -916,6 +939,7 @@ private struct PhoneLedgerRow: View {
     let entry: AndroidOffload.RemoteEntry
     let index: Int
     let local: Clip?
+    let flag: Int
     @ObservedObject var model: LibraryModel
     let selected: Bool
     /// Several rows are chosen, so every row shows its tick box.
@@ -1033,6 +1057,7 @@ private struct PhoneLedgerRow: View {
     /// Where it is from, then what is known of it: `STOCK · SAMSUNG CAMERA · NEW · ON DISK`.
     private var subline: Text? {
         var parts: [Text] = []
+        if flag != 0 { parts.append(Text(ReviewState.flag(flag)).foregroundStyle(Theme.Text.primary)) }
         if let item = entry.stock {
             parts.append(Text("STOCK").foregroundStyle(Theme.Text.secondary)
                          + Text(" · \(StockCamera.ownerLabel(item.ownerPackage).uppercased())").foregroundStyle(Theme.Text.tertiary))

@@ -173,17 +173,18 @@ extension LibraryModel {
     }
 
     /// Something is being left out of the page by its own filters (the search field has its own ×).
-    var phoneFiltered: Bool { phoneMedia != .all || (phoneShowingSources && phoneSourcesHidden) }
+    var phoneFiltered: Bool { phoneMedia != .all || phoneFlagFilter != nil || (phoneShowingSources && phoneSourcesHidden) }
 
     func clearPhoneFilters() {
         phoneMedia = .all
+        phoneFlagFilter = nil
         showAllPhoneSources()
     }
 
     var phoneSourcesHidden: Bool { !phoneHiddenRoots.isEmpty || (phoneStockEnabledHere && !phoneStockShown) }
 
     /// A row that left the view is not selected, described or playing any more: nothing off screen is copied.
-    private func phoneFiltersChanged() {
+    func phoneFiltersChanged() {
         let visible = Set(phoneVisibleClips.map(\.path))
         phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
         if let focus = phoneFocus, !visible.contains(focus) { phoneFocus = nil }

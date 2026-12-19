@@ -316,6 +316,7 @@ private struct ModeCard: View {
                 .lineSpacing(PhoneMetrics.noteLine - Theme.Typography.caption - 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, PhoneMetrics.noteTop)
+            PhoneMarksRow(model: model)
             HStack(spacing: PhoneMetrics.modeGap) {
                 FillButton(title: startLabel(count: chosen.count, stock: stock, bytes: bytes),
                            glyph: offload ? "trash" : "doc.on.doc",
