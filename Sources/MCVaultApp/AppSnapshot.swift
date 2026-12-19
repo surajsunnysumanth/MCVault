@@ -51,6 +51,7 @@ enum AppSnapshot {
     static var expandedZoom: Double?
     /// `--tab review|develop`: the expanded viewer's side tab.
     static var expandedTab: String?
+    static var armPicker = false
 
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
     /// over an offscreen window: the only other way to see that state is to ask a person to look.
@@ -139,6 +140,8 @@ enum AppSnapshot {
         }
         expandedZoom = value("--zoom").flatMap(Double.init)
         expandedTab = value("--tab")
+        // `--picking`: the grey picker armed, as a click on its button leaves it.
+        armPicker = CommandLine.arguments.contains("--picking")
         if let raw = value("--select-id"), let id = Int64(raw), let clip = model.clips.first(where: { $0.id == id }) {
             model.clearSelection()
             model.click(clip)
@@ -325,6 +328,27 @@ enum AppSnapshot {
         if let name = phoneFixture {
             applyPhoneFixture(model, name: name)
             settle(model, seconds: 0.6)
+        }
+        // `--click "x,y x,y"`: real presses on the offscreen window, in points from its top left, then what they did to
+        // the grade. Proves a click reaches its control, which calling the model cannot.
+        for spot in (value("--click") ?? "").split(separator: " ") {
+            let at = spot.split(separator: ",").compactMap { Double($0) }
+            guard at.count >= 2 else { fail("--click takes x,y or, for a double click, x,y,2") }
+            let presses = at.count > 2 ? Int(at[2]) : 1
+            for n in 0 ..< presses * 2 {
+                let type: NSEvent.EventType = n % 2 == 0 ? .leftMouseDown : .leftMouseUp
+                guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: at[0], y: canvas.height - at[1]), modifierFlags: [],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: n / 2 + 1, pressure: 1) else { continue }
+                let hit = host.hitTest(event.locationInWindow) ?? host
+                if n == 0 { print("click lands on \(Swift.type(of: hit)), window \(window.windowNumber)") }
+                if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
+                if presses == 1 { settle(model, seconds: 0.1) }
+            }
+            settle(model, seconds: 2)
+            let d = model.develop, g = d.grade
+            print("click \(spot): temperature \(g.temperature.map { "\(Int($0))" } ?? "as shot"), tint \(g.tint.map { String(format: "%.1f", $0) } ?? "as shot"), "
+                  + String(format: "exposure %+.2f, ", g.exposure) + "picking \(d.picking), problem \(d.problem?.text ?? "none")")
         }
         host.layoutSubtreeIfNeeded()
 

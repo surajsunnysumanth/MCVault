@@ -17,6 +17,11 @@ final class DevelopState: ObservableObject {
         didSet { if showBefore != oldValue { push() } }
     }
 
+    /// The grey picker is armed: the next click on the picture sets the white balance.
+    @Published private(set) var picking = false
+    /// Why the last Auto or pick changed nothing, shown under the control that was used.
+    @Published private(set) var problem: (tool: AutoTool, text: String)?
+
     /// The copied grade, and the clip it came from (for the panel's "copied from" line).
     @Published private(set) var clipboard: Grade?
     @Published private(set) var clipboardSource = ""
@@ -48,6 +53,8 @@ final class DevelopState: ObservableObject {
         fingerprint = clip.gradeKey
         input = clip.logProfile
         showBefore = false
+        picking = false
+        problem = nil
         grade = ((try? model?.catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
         colour = clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: clip.path)) : nil
     }
@@ -95,7 +102,72 @@ final class DevelopState: ObservableObject {
         pushThrottled()
     }
 
+    // MARK: auto
+
+    enum AutoTool { case white, exposure }
+
+    /// Arms or puts away the grey picker. The clip pauses first: nobody can aim at a moving grey.
+    func setPicking(_ on: Bool) {
+        guard picking != on else { return }
+        problem = nil
+        if on { sheetPlayer?.hold() }
+        picking = on
+    }
+
+    func pickGrey(at point: CGPoint) {
+        guard picking else { return }
+        judge(.white, exact: true) { frame, _, colour, input in
+            guard let p = frame.average(at: point.x, point.y) else { throw AutoGrade.Failure.nothingNeutral }
+            let w = try AutoGrade.white(grey: p, colour: colour, input: input)
+            return { $0.temperature = w.temperature; $0.tint = w.tint }
+        }
+    }
+
+    func autoWhite() {
+        setPicking(false)
+        judge(.white) { frame, _, colour, input in
+            let w = try AutoGrade.white(of: frame, colour: colour, input: input)
+            return { $0.temperature = w.temperature; $0.tint = w.tint }
+        }
+    }
+
+    func autoExposure() {
+        judge(.exposure) { frame, grade, colour, input in
+            let ev = try AutoGrade.exposure(of: frame, grade: grade, colour: colour, input: input)
+            return { $0.exposure = ev }
+        }
+    }
+
+    /// Reads the frame on screen off the main thread and applies what `work` makes of it. A failure leaves the
+    /// grade alone and says why; a picker stays armed for another try.
+    private func judge(_ tool: AutoTool, exact: Bool = false,
+                       _ work: @escaping @Sendable (FrameSample, Grade, CameraColour?, DirectLogCST.Profile?) throws -> (inout Grade) -> Void) {
+        problem = nil
+        guard let player = sheetPlayer, let id = clipId else { return }
+        let tap = player.tap, shown = exact ? player.currentFrame : nil
+        let (grade, colour, input) = (self.grade, self.colour, self.input)
+        Task { @MainActor [weak self] in
+            let answer = await Task.detached(priority: .userInitiated) { () -> Result<(inout Grade) -> Void, Error>? in
+                guard let frame = tap.sample(frame: shown) else { return nil }
+                return Result { try work(frame, grade, colour, input) }
+            }.value
+            guard let self, self.clipId == id else { return }
+            switch answer {
+            case .success(let change):
+                self.picking = false
+                // The sliders should show what changed, not the ungraded Before.
+                self.showBefore = false
+                self.update(change)
+            case .failure(let error):
+                self.problem = (tool, (error as? AutoGrade.Failure)?.description ?? "\(error)")
+            case nil:
+                self.problem = (tool, "This frame is still loading. Try again in a moment.")
+            }
+        }
+    }
+
     func reset() {
+        problem = nil
         update { $0 = Grade() }
     }
 
@@ -117,6 +189,7 @@ final class DevelopState: ObservableObject {
     func detachSheet(_ player: LivePlayerController) {
         guard sheetPlayer === player else { return }
         flushSave()
+        picking = false
         sheetPlayer = nil
         sheetClipId = nil
     }
@@ -241,7 +314,16 @@ struct DevelopPanel: View {
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    section("White balance")
+                    section("White balance") {
+                        smallButton("Pick grey", glyph: "eyedropper", on: develop.picking,
+                                    help: "Then click something white or grey in the picture, and the colour is set so that it has no tint") {
+                            develop.setPicking(!develop.picking)
+                        }
+                        smallButton("Auto", help: "Set temperature and tint from what looks grey in this frame. A starting point: adjust it from there") {
+                            develop.autoWhite()
+                        }
+                    }
+                    if let p = develop.problem, p.tool == .white { warning(p.text) }
                     row("Temperature", value: g.temperature ?? asShotK, range: 2000 ... 12000, step: 50,
                         text: { String(format: "%.0f K", $0) }, isDefault: g.temperature == nil,
                         reset: { develop.update { $0.temperature = nil } }) { v in develop.update { $0.temperature = v } }
@@ -255,7 +337,12 @@ struct DevelopPanel: View {
                          : String(format: "As shot %.0f K, tint %+.0f. A raw white balance: exact in a DNG export.",
                                   asShotK, asShotTint))
 
-                    section("Light")
+                    section("Light") {
+                        smallButton("Auto", help: "Set Exposure from how bright this frame is. A starting point: adjust it from there") {
+                            develop.autoExposure()
+                        }
+                    }
+                    if let p = develop.problem, p.tool == .exposure { warning(p.text) }
                     basePicker(g)
                     slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
                     slider("Contrast", \.contrast)
@@ -359,9 +446,41 @@ struct DevelopPanel: View {
               + "Standard: Apple Log to Rec.709 as Resolve shows it, clipping 2.5 stops over grey")
     }
 
-    private func section(_ title: String) -> some View {
-        MonoLabel(text: title, size: 9, tracking: 0.12, ink: Theme.Text.tertiary)
-            .padding(.top, 14)
+    private func section(_ title: String) -> some View { section(title) { EmptyView() } }
+
+    private func section<Tools: View>(_ title: String, @ViewBuilder tools: () -> Tools) -> some View {
+        HStack(spacing: 6) {
+            MonoLabel(text: title, size: 9, tracking: 0.12, ink: Theme.Text.tertiary)
+            Spacer(minLength: 0)
+            tools()
+        }
+        .padding(.top, 14)
+        .padding(.bottom, 4)
+    }
+
+    private func smallButton(_ title: String, glyph: String? = nil, on: Bool = false, help: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let glyph { Image(systemName: glyph).font(.system(size: 9.5)) }
+                Text(title).font(Theme.Typography.system(10.5))
+            }
+            .foregroundStyle(on ? Theme.Surface.sheet : Theme.Text.primary)
+            .padding(.horizontal, 8)
+            .frame(height: 20)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? Theme.Text.primary : Theme.Surface.field))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.Surface.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private func warning(_ text: String) -> some View {
+        Text(text)
+            .font(Theme.Typography.system(10.5))
+            .foregroundStyle(Theme.Status.warning)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 4)
     }
 

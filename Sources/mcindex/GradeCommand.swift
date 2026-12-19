@@ -15,11 +15,13 @@ enum GradeCommand {
               [--contrast C] [--highlights H] [--shadows S] [--whites W] [--blacks B]
               [--saturation S] [--vibrance V] [--clarity C] [--base raw|standard] [--neutralise 0..1]
               [--look file.cube [--look-output g24|709a|asis]] [--strength 0..1]
-              [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
+              [--auto wb|exposure|all] [--grey x,y] [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
 
           Renders frame N (default: the middle) graded, through the app's Metal playback chain.
           --compare   also writes <out>-compare.png: the standard look and the grade side by side
           --native    full sensor resolution instead of the preview pane's width
+          --auto      wb, exposure or all: what the Develop panel's Auto buttons set
+          --grey      x,y (0…1, from the top left): balance so that spot is grey
           --global    Highlights and Shadows as global curves, no Clarity (the pointwise reference)
           --stored    start from the grade saved for this recording in the catalogue
           --save      store the resulting grade for this recording (catalogue clips only)
@@ -73,6 +75,23 @@ enum GradeCommand {
             grade = try catalog.grade(fingerprint: k.gradeKey) ?? Grade()
         }
         try applyFlags(args, to: &grade)
+        if args.contains("--auto") || args.contains("--grey") {
+            let f = Int(arg("--frame") ?? "") ?? geo.frames / 2, tap = FrameTap()
+            _ = try render(path: path, geo: geo, frame: f, look: .standard,
+                           maxWidth: args.contains("--native") ? 0 : LiveFrameSource.previewMaxWidth, input: input, tap: tap)
+            guard let sample = tap.sample() else { throw Failure("no frame to read") }
+            let t = Date()
+            let parts = arg("--auto") ?? ""
+            var white: AutoGrade.White?
+            if let at = arg("--grey")?.split(separator: ",").compactMap({ Double($0) }) {
+                guard at.count == 2, let p = sample.average(at: at[0], at[1]) else { throw Failure("--grey needs x,y from 0 to 1") }
+                white = try AutoGrade.white(grey: p, colour: colour, input: input)
+            } else if ["wb", "all"].contains(parts) { white = try AutoGrade.white(of: sample, colour: colour, input: input) }
+            if let white { grade.temperature = white.temperature; grade.tint = white.tint }
+            if ["exposure", "all"].contains(parts) { grade.exposure = try AutoGrade.exposure(of: sample, grade: grade, colour: colour, input: input) }
+            print(String(format: "auto:   %.0f K, tint %+.1f, %+.2f EV, from %d×%d samples in %.0f ms", grade.temperature ?? colour?.asShot.temperature ?? 6500,
+                         grade.tint ?? colour?.asShot.tint ?? 0, grade.exposure, sample.width, sample.height, Date().timeIntervalSince(t) * 1000))
+        }
         let asked = grade
         grade = grade.clamped()
         if asked != grade { print("note:   values outside their ranges were clamped") }
@@ -222,9 +241,11 @@ enum GradeCommand {
 
     /// One frame through `LiveFrameSource` on the Metal path, seeking straight to it.
     static func render(path: String, geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int), frame: Int,
-                       look: ResolvedLook, maxWidth: Int, input: DirectLogCST.Profile? = nil) throws -> (image: LookCheck.Image, ran: LiveFrameSource.Renderer) {
+                       look: ResolvedLook, maxWidth: Int, input: DirectLogCST.Profile? = nil,
+                       tap: FrameTap? = nil) throws -> (image: LookCheck.Image, ran: LiveFrameSource.Renderer) {
         let src = LiveFrameSource()
         src.renderer = .metal
+        src.tap = tap
         let lock = NSLock()
         var captured: Data?
         var done = false
