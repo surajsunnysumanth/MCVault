@@ -87,6 +87,8 @@ file extension.
   ever removes the files you picked; anything the filter is hiding stays where it is.
 - Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
   folders (DCIM and Documents) and the Blackmagic Camera folder are read together, and the copy reports speed, bytes and time left.
+- **Browse the phone the way you browse the library**: the same grid, list and filters. Show only videos or only
+  photos, and tick which cameras are listed.
 - **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
   join the same phone gallery, marked **STOCK**, and they are never mistaken for MotionCam recordings. Copy leaves the phone
   as it is. Offload asks first, then deletes each file from the phone once its copy matches in size and MD5.

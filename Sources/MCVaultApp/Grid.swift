@@ -19,7 +19,7 @@ import SwiftUI
 // `MCRAWCore.JustifiedRows`, so the arrow keys (`CullingKeys.swift`) and the pager read the rows the grid
 // draws.
 
-/// The contact sheet's literals, and the 3:4 tile the phone's sheet still uses.
+/// The contact sheet's literals.
 enum GridMetrics {
     /// `.row{gap:3px;margin-bottom:3px}`
     static let gutter: CGFloat = 3
@@ -33,45 +33,6 @@ enum GridMetrics {
     static let marksInset: CGFloat = 5
     /// Below this width a frame keeps only its index numeral; the caption still slides up on hover.
     static let narrow: CGFloat = 120
-
-    // The phone's contact sheet: uniform 3:4 tiles (PhoneBrowser.swift).
-    static let aspect: CGFloat = 3.0 / 4.0
-    static let top: CGFloat = 16
-    static let side: CGFloat = 24
-    static let gap: CGFloat = 12
-    static let smallGap: CGFloat = 10
-    static let smallBelow: CGFloat = 150
-    static let radius: CGFloat = 2
-    static let smallRadius: CGFloat = 2
-    static let pad: CGFloat = 8
-    static let smallPad: CGFloat = 5
-    static let captionLead: CGFloat = 22
-    static let smallCaptionLead: CGFloat = 16
-    static let captionGap: CGFloat = 1
-    static let scrimStop: CGFloat = 0.45
-    static let pill: CGFloat = 16
-    static let smallPill: CGFloat = 14
-    static let pillPad: CGFloat = 6
-    static let smallPillPad: CGFloat = 4
-    static let check: CGFloat = 18
-    static let checkGlyph: CGFloat = 11
-    static let checkRing: CGFloat = 1.5
-    static let ringGap: CGFloat = 0
-    static let ring: CGFloat = 2
-    static let orientGlyph: CGFloat = 13
-    static let badgeGlyph: CGFloat = 10
-    static let badgeHeight: CGFloat = 18
-    static let badgePad: CGFloat = 6
-    static let badgeGap: CGFloat = 5
-    static let bottom: CGFloat = 16
-
-    /// Columns for the phone sheet's tile size: the count whose width lands nearest the slider's value,
-    /// then the tiles stretch to fill the row exactly.
-    static func columns(width: CGFloat, target: CGFloat, gap: CGFloat) -> (count: Int, tile: CGFloat) {
-        guard width > 0 else { return (1, target) }
-        let n = max(1, Int(((width + gap) / (target + gap)).rounded()))
-        return (n, (width - gap * CGFloat(n - 1)) / CGFloat(n))
-    }
 }
 
 // MARK: - True aspect
@@ -277,31 +238,43 @@ struct ClipGrid: View {
 /// How hard the frames outside the selection drop back.
 enum FrameDim { case none, single, multi }
 
-/// `.frame`: one clip at its true aspect. The index and format top-left, the duration and any state tags
-/// top-right, the caption under the pointer or on the anchor; the orange inset frame when selected and the
-/// crop marks on the anchor.
-struct ClipFrame: View {
-    let clip: Clip
+/// `.frame`: one picture at its true aspect, in the library's sheet and the phone's alike. The index and
+/// format top-left, the duration and any state tags top-right, the caption under the pointer or on the anchor;
+/// the orange inset frame when selected and the crop marks on the anchor.
+struct SheetFrame<Picture: View, Tags: View>: View {
     let index: Int
-    @ObservedObject var model: LibraryModel
     let size: CGSize
     let selected: Bool
     let anchor: Bool
     let dim: FrameDim
+    let format: String
+    /// The review state after the format ("PICK · ★★★"); empty for none.
+    var state = ""
+    var duration: Double?
+    /// The file's name and the line under it.
+    let title: String
+    let readout: String
+    var readoutInk: Color = Color.white.opacity(0.7)
+    /// The caption stays up: a frame with no picture has nothing else to know it by.
+    var captioned = false
+    /// The picture cannot be used right now (its disk is away): it drops back.
+    var shaded = false
+    @ViewBuilder var picture: Picture
+    /// The state tags; told whether the frame is too narrow for words.
+    @ViewBuilder var tags: (Bool) -> Tags
     @State private var hover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let offline = model.isOffline(clip)
         let narrow = size.width < GridMetrics.narrow
-        let showCaption = hover || anchor
+        let showCaption = hover || anchor || captioned
         let shape = RoundedRectangle(cornerRadius: 2, style: .continuous)
         ZStack {
-            // The poster sits in an overlay on a base of the frame's own size, so a poster whose aspect is
-            // not yet known (it fills, and so overflows) can never resize the frame or push its labels out.
+            // The picture sits in an overlay on a base of the frame's own size, so one whose aspect is not
+            // yet known (it fills, and so overflows) can never resize the frame or push its labels out.
             Theme.Surface.art
                 .overlay {
-                    Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art)
+                    picture
                         .scaleEffect(hover && !reduceMotion ? 1.015 : 1)
                         .animation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.5), value: hover)
                 }
@@ -310,13 +283,13 @@ struct ClipFrame: View {
             if !selected && !hover && dim != .none {
                 Color.black.opacity(dim == .single ? 0.2 : 0.58)
             }
-            if offline { Color.black.opacity(0.35) }
+            if shaded { Color.black.opacity(0.35) }
             // `.cap`: a dark gradient from the foot with the name and the readout.
-            caption(offline: offline)
+            caption
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .opacity(showCaption ? 1 : 0)
                 .offset(y: showCaption ? 0 : 24)
-            topRow(narrow: narrow, offline: offline)
+            topRow(narrow: narrow)
                 .frame(maxHeight: .infinity, alignment: .top)
             if anchor {
                 CropMarks(length: 16, weight: 1.5)
@@ -336,30 +309,22 @@ struct ClipFrame: View {
         .animation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.16), value: anchor)
         .contentShape(shape)
         .onHover { hover = $0 }
-        .highPriorityGesture(TapGesture(count: 2).onEnded { model.preview(clip) })
-        .onTapGesture { model.click(clip,
-                                    command: NSEvent.modifierFlags.contains(.command),
-                                    shift: NSEvent.modifierFlags.contains(.shift)) }
-        .modifier(ClipDragSource(clip: clip))
-        .contextMenu { ClipContextMenu(clip: clip, model: model) }
-        .help("\((clip.path as NSString).lastPathComponent)\n\(readout)")
+        .help("\(title)\n\(readout)")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel((clip.path as NSString).lastPathComponent)
+        .accessibilityLabel(title)
         .accessibilityValue(readout)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
 
     /// `.idx` and `.dur`, then the state tags under the duration.
-    private func topRow(narrow: Bool, offline: Bool) -> some View {
-        let state = ReviewState.text(clip)
-        let orangeNumeral = selected && dim == .single
-        return HStack(alignment: .top, spacing: 0) {
+    private func topRow(narrow: Bool) -> some View {
+        HStack(alignment: .top, spacing: 0) {
             HStack(spacing: 8) {
                 Text(String(format: "%02d", index + 1))
                     .fontWeight(.medium)
-                    .foregroundStyle(orangeNumeral ? Theme.Signal.text : Color.white)
+                    .foregroundStyle(selected && dim == .single ? Theme.Signal.text : Color.white)
                 if !narrow {
-                    Text(ClipFormat.tile(clip))
+                    Text(format)
                         .foregroundStyle(Color.white.opacity(0.78))
                     if !state.isEmpty {
                         Text(state).foregroundStyle(Color.white)
@@ -373,18 +338,69 @@ struct ClipFrame: View {
             .layoutPriority(1)
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 4) {
-                if !narrow, let d = clip.durationS {
-                    Text(String(format: "%.1f s", d))
+                if !narrow, let duration {
+                    Text(String(format: "%.1f s", duration))
                         .font(Theme.Typography.mono(10.5))
                         .foregroundStyle(Color.white)
                         .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
                 }
-                tags(offline: offline, narrow: narrow)
+                tags(narrow)
             }
             .fixedSize()
         }
         .padding(.top, 9)
         .padding(.horizontal, GridMetrics.labelInset)
+    }
+
+    /// `.cap`: the full name and `24.02 FPS · 3648×2736 · 147 FR · 69 MM`.
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(Theme.Typography.mono(12))
+                .foregroundStyle(Color.white)
+            Text(readout.uppercased())
+                .font(Theme.Typography.mono(10.5))
+                .tracking(Theme.Typography.tracking(0.02, size: 10.5))
+                .foregroundStyle(readoutInk)
+        }
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.top, 28)
+        .padding(.bottom, 10)
+        .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
+        .allowsHitTesting(false)
+    }
+}
+
+/// One library clip on the sheet.
+struct ClipFrame: View {
+    let clip: Clip
+    let index: Int
+    @ObservedObject var model: LibraryModel
+    let size: CGSize
+    let selected: Bool
+    let anchor: Bool
+    let dim: FrameDim
+
+    var body: some View {
+        let offline = model.isOffline(clip)
+        SheetFrame(index: index, size: size, selected: selected, anchor: anchor, dim: dim,
+                   format: ClipFormat.tile(clip), state: ReviewState.text(clip), duration: clip.durationS,
+                   title: (clip.path as NSString).lastPathComponent,
+                   readout: offline ? "\(clip.volume) · not connected" : readout,
+                   readoutInk: offline ? Theme.Status.badgeInk : Color.white.opacity(0.7), shaded: offline) {
+            Poster(id: clip.id, version: model.posterVersion, matte: Theme.Surface.art)
+        } tags: { narrow in
+            tags(offline: offline, narrow: narrow)
+        }
+        .highPriorityGesture(TapGesture(count: 2).onEnded { model.preview(clip) })
+        .onTapGesture { model.click(clip,
+                                    command: NSEvent.modifierFlags.contains(.command),
+                                    shift: NSEvent.modifierFlags.contains(.shift)) }
+        .modifier(ClipDragSource(clip: clip))
+        .contextMenu { ClipContextMenu(clip: clip, model: model) }
     }
 
     /// `.frame .tag`: what state the clip is in, on black. Green LED for a mount, amber for trouble.
@@ -398,27 +414,6 @@ struct ClipFrame: View {
         }
         if model.proxiedIDs.contains(clip.id), !narrow { FrameTag(text: "PROXY", led: nil) }
         if model.isGraded(clip), !narrow { FrameTag(text: "GRADED", led: nil).help("Has a Develop grade") }
-    }
-
-    /// `.cap`: the full name and `24.02 FPS · 3648×2736 · 147 FR · 69 MM`.
-    private func caption(offline: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text((clip.path as NSString).lastPathComponent)
-                .font(Theme.Typography.mono(12))
-                .foregroundStyle(Color.white)
-            Text(offline ? "\(clip.volume.uppercased()) · NOT CONNECTED" : readout.uppercased())
-                .font(Theme.Typography.mono(10.5))
-                .tracking(Theme.Typography.tracking(0.02, size: 10.5))
-                .foregroundStyle(offline ? Theme.Status.badgeInk : Color.white.opacity(0.7))
-        }
-        .lineLimit(1)
-        .truncationMode(.middle)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 12)
-        .padding(.top, 28)
-        .padding(.bottom, 10)
-        .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
-        .allowsHitTesting(false)
     }
 
     /// fps · resolution · frames · what makes this format this format (the lens, the colour, the squeeze, or
@@ -467,102 +462,6 @@ struct FrameTag: View {
     }
 }
 
-/// The name shortening the phone's small tiles use.
-enum ClipTile {
-    /// `261121_152221_VIDEO_117mm.mcraw` → `261121_152221`; any other name loses only its extension.
-    static func shortName(_ name: String) -> String {
-        let stem = (name as NSString).deletingPathExtension
-        let parts = stem.split(separator: "_", omittingEmptySubsequences: false)
-        if parts.count >= 2, parts[0].count == 6, parts[1].count == 6,
-           parts[0].allSatisfy(\.isNumber), parts[1].allSatisfy(\.isNumber) {
-            return "\(parts[0])_\(parts[1])"
-        }
-        return stem
-    }
-}
-
-// MARK: - Tile chrome (the phone's contact sheet)
-
-/// The phone sheet's tile: uniform 3:4 on black, the poster letterboxed, the top row and the caption on
-/// the art. Aperture's frame vocabulary: a 2 pt radius, and the orange inset frame when selected.
-struct ArtTile<Art: View, Lead: View, Trail: View>: View {
-    let small: Bool
-    let selected: Bool
-    /// The poster is wider than tall, so the bars around it are dark already.
-    let landscape: Bool
-    let title: String
-    var detail: String?
-    var detailInk: Color = Theme.Surface.artMeta
-    @ViewBuilder var art: Art
-    @ViewBuilder var lead: Lead
-    @ViewBuilder var trail: Trail
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: GridMetrics.radius, style: .continuous)
-        let pad = small ? GridMetrics.smallPad : GridMetrics.pad
-        Theme.Surface.art
-            .aspectRatio(GridMetrics.aspect, contentMode: .fit)
-            .overlay { art }
-            .overlay { chrome(pad: pad) }
-            .clipShape(shape)
-            .overlay {
-                if selected { shape.strokeBorder(Theme.Signal.fill, lineWidth: GridMetrics.ring) }
-            }
-    }
-
-    private func chrome(pad: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                HStack(spacing: GridMetrics.smallPad) { lead }
-                Spacer(minLength: 0)
-                HStack(spacing: GridMetrics.smallPad) {
-                    trail
-                    if selected { TileCheck() }
-                }
-                .fixedSize()
-                .layoutPriority(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(pad)
-            Spacer(minLength: 0)
-            VStack(alignment: .leading, spacing: GridMetrics.captionGap) {
-                Text(title)
-                    .font(Theme.Typography.mono(small ? Theme.Typography.micro : 12))
-                    .foregroundStyle(Theme.Surface.artInk)
-                if let detail {
-                    Text(detail.uppercased())
-                        .font(Theme.Typography.mono(small ? 9 : 10))
-                        .foregroundStyle(detailInk)
-                }
-            }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .allowsTightening(true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, pad)
-            .padding(.bottom, pad)
-            .padding(.top, small ? GridMetrics.smallCaptionLead : GridMetrics.captionLead)
-            .background(LinearGradient(colors: [.clear, .black.opacity(0.78)], startPoint: .top, endPoint: .bottom))
-        }
-    }
-}
-
-/// A mono readout on the art.
-struct ArtPill: View {
-    let text: String
-    var small = false
-
-    var body: some View {
-        Text(text)
-            .font(Theme.Typography.mono(small ? 9.5 : 10.5))
-            .foregroundStyle(Theme.Surface.artInk)
-            .lineLimit(1)
-            .fixedSize()
-            .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
-            .frame(height: small ? GridMetrics.smallPill : GridMetrics.pill)
-    }
-}
-
 /// A clip whose disk is not connected: an amber LED tag.
 struct OfflineBadge: View {
     /// nil draws the LED alone, where the word does not fit.
@@ -589,27 +488,5 @@ struct MountBadge: View {
 
     var body: some View {
         FrameTag(text: text?.uppercased(), led: text == nil ? .ok : nil)
-    }
-}
-
-/// The phone sheet's selection check: a white disc with a dark tick (white is the graphite accent).
-private struct TileCheck: View {
-    var body: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(Color.black)
-            .frame(width: GridMetrics.check, height: GridMetrics.check)
-            .background(Circle().fill(Color.white))
-    }
-}
-
-/// A landscape clip, letterboxed in the phone's 3:4 tile.
-struct OrientationGlyph: View {
-    var body: some View {
-        Image(systemName: "rectangle")
-            .font(BrowserMetrics.symbol(GridMetrics.orientGlyph))
-            .foregroundStyle(Theme.Surface.artMeta)
-            .frame(height: GridMetrics.pill)
-            .help("Landscape, letterboxed")
     }
 }

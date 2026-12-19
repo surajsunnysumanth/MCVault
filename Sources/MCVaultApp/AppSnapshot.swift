@@ -297,6 +297,8 @@ enum AppSnapshot {
         // Let onAppear, the poster loads and any adb round-trip land before the picture is taken.
         // A playing hero needs a little longer: the decoder has to fail (or deliver a frame) first.
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
+        // `SNAPSHOT_PHONEKEYS=1`: after the sheet is laid out, because the arrows walk the rows it drew.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_PHONEKEYS"] == "1" { selfCheckPhoneBrowse(model) }
         // The real mount table has landed by now; put the documented demo rows back for the picture.
         if argv.contains("--mount-demo") {
             applyMountDemo(model)
@@ -458,6 +460,13 @@ enum AppSnapshot {
                 let roots = model.phoneCurrentRoots
                 model.togglePhoneSource(roots.first { AndroidOffload.sourceName($0, among: roots) == name } ?? PhoneGallery.stockSource)
             }
+            // `--into Trip`: open that folder of the phone.
+            if let name = flag("--into"), let folder = model.phoneVisible.first(where: { $0.isDirectory && $0.name.contains(name) }) {
+                model.openPhoneFolder(folder.path)
+                pump(until: { !model.phoneLoading }, timeout: 60)
+            }
+            // `--type videos|photos`: the Type filter.
+            if let type = flag("--type").flatMap(PhoneGallery.Media.init) { model.setPhoneMedia(type) }
             switch flag("--mode") {
             case "copy": model.transferMode = .copy
             case "offload": model.transferMode = .offload
@@ -513,6 +522,38 @@ enum AppSnapshot {
                 settle(model, seconds: 1)
             }
         }
+    }
+
+    /// The phone page's filter and arrows: what a filter hides leaves the selection, so it cannot be copied or
+    /// offloaded, and the cursor walks the rows as they are drawn.
+    private static func selfCheckPhoneBrowse(_ model: LibraryModel) {
+        func check(_ what: String, _ ok: Bool) { print("phone-browse \(ok ? "ok  " : "FAIL") \(what)") }
+        settle(model, seconds: 1)
+        let all = model.phoneVisibleClips
+        model.selectAllClips()
+        check("⌘A selects all \(all.count)", model.phoneSelectedEntries.count == all.count)
+        model.setPhoneMedia(.photos)
+        check("photos only (\(model.phoneVisible.count))", model.phoneVisible.allSatisfy(\.isStill))
+        check("hidden videos left the selection", model.phoneSelection.count == all.filter(\.isStill).count)
+        model.setPhoneMedia(.videos)
+        check("switching type leaves no photo selected", model.phoneSelection.isEmpty && !model.phoneVisible.contains(where: \.isStill))
+        model.clearPhoneFilters()
+        check("Clear lists everything again", model.phoneVisibleClips.count == all.count && !model.phoneFiltered)
+        settle(model, seconds: 1)
+        let forward: JustifiedRows.Direction = model.mode == .grid ? .right : .down
+        _ = model.movePhoneCursor(forward, extend: false)
+        check("first arrow lands on the first item", model.phoneFocus == model.phoneVisibleClips.first?.path)
+        _ = model.movePhoneCursor(forward, extend: false)
+        check("next arrow moves one on", model.phoneFocus == model.phoneVisibleClips.dropFirst().first?.path && model.phoneSelection.count == 1)
+        _ = model.movePhoneCursor(forward, extend: true)
+        check("⇧ extends", model.phoneSelection.count == 2)
+        if model.mode == .grid {
+            let before = model.phoneFocus
+            _ = model.movePhoneCursor(.down, extend: false)
+            check("↓ changes row in the sheet", model.phoneFocus != before)
+        }
+        model.clearSelection()
+        check("Esc clears selection and focus", model.phoneSelection.isEmpty && model.phoneFocus == nil)
     }
 
     /// Delete → check → restore → check, printing what the catalogue and the disk say at each step.

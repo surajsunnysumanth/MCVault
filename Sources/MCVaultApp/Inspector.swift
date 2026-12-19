@@ -259,13 +259,12 @@ struct InspectorBulk {
 // MARK: - Shared pieces (also the phone column's)
 
 extension View {
-    /// A group in the phone column: Aperture's flat panel.
-    func inspectorCard() -> some View {
+    /// A block of the phone column, set like the library inspector's: flat on the panel, at its side margins.
+    func inspectorBlock() -> some View {
         self
-            .padding(.vertical, InspectorMetrics.padV + Theme.Layout.stroke)
-            .padding(.horizontal, InspectorMetrics.padH + Theme.Layout.stroke)
+            .padding(.horizontal, InspectorMetrics.side)
+            .padding(.top, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .themeCard()
     }
 }
 
@@ -887,9 +886,11 @@ private struct ClipPanel: View {
 // MARK: Viewfinder
 
 /// `.vf`: the picture inside the viewfinder's brackets, cross and safe area, with the OSD in its corners.
-private struct Viewfinder<Picture: View>: View {
+struct Viewfinder<Picture: View>: View {
     let corners: (tl: String, tr: String, bl: String, br: String)
     var dimmed = false
+    /// The safe area and centre cross: for a frame that stands still, not one that is playing.
+    var guides = true
     @ViewBuilder var picture: Picture
 
     var body: some View {
@@ -898,18 +899,18 @@ private struct Viewfinder<Picture: View>: View {
             picture
             if dimmed { Theme.Surface.artScrim }
             // `.safe`: a dashed safe area at 8% / 6%.
-            GeometryReader { g in
+            if guides { GeometryReader { g in
                 Rectangle()
                     .strokeBorder(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .frame(width: g.size.width * 0.88, height: g.size.height * 0.84)
                     .position(x: g.size.width / 2, y: g.size.height / 2)
-            }
+            } }
             CropMarks(length: 18, weight: 1.5).fill(Color.white.opacity(0.85)).padding(12)
             // `.cross`
-            ZStack {
+            if guides { ZStack {
                 Rectangle().fill(Color.white.opacity(0.6)).frame(width: 14, height: 1)
                 Rectangle().fill(Color.white.opacity(0.6)).frame(width: 1, height: 14)
-            }
+            } }
             corner(corners.tl).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(.leading, 20).padding(.top, 18)
             corner(corners.tr).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)

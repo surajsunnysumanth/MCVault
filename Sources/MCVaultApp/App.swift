@@ -1261,6 +1261,9 @@ final class LibraryModel: ObservableObject {
     /// The phone folders the source bar has switched off. Starts empty on every visit, so footage is never
     /// missing because of something unticked days ago.
     @Published var phoneHiddenRoots: Set<String> = []
+    /// The phone page's Type filter: everything, videos or photos. Back to everything on every visit, like the
+    /// sources above.
+    @Published var phoneMedia: PhoneGallery.Media = .all
     /// Bumped by every refresh and by leaving the phone: an answer for an older ticket is dropped.
     var phoneStockToken = 0
 
@@ -1652,7 +1655,7 @@ final class LibraryModel: ObservableObject {
         else { selectionState.selectAll(clips.map(\.id)) }
     }
     func clearSelection() {
-        if selectedPhone != nil { phoneSelection.clear() } else { selectionState.clear() }
+        if selectedPhone != nil { phoneSelection.clear(); phoneFocus = nil } else { selectionState.clear() }
     }
 
     /// Folders that directly contain clips under the current volume.

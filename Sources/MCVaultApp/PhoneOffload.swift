@@ -4,39 +4,18 @@ import SwiftUI
 
 // MARK: - The phone screen
 //
-// Drawn from `design/mockup.html` screen 5 (`.crumb`, `.pth`, `.ptr`, `.cb`, `.st`, `.modes`, `.mode`,
-// `.ftree`, `.rules`, `.optrow`, `.pbar`, `.stopb`, `.linkb`) in `Theme` tokens. The browser card is the
-// phone's folder as a table with a "This batch" column; the inspector's column becomes the batch: Mode,
-// Destination, the two switches, and the batch in flight with its receipt. Where the CSS writes a literal
-// rather than a token, the literal is in `PhoneMetrics`.
+// The column beside the phone's sheet (PhoneSheet.swift), set like the library's inspector: the viewfinder and
+// what the phone says about the item in front, then where the batch lands, the switches and the batch itself,
+// with Copy or Offload and its button pinned at the foot where the library keeps Send. Literals from
+// `design/mockup.html` screen 5 are in `PhoneMetrics`.
 //
 // Nothing here decides anything: Copy and Offload, the space check, the confirmation sheet, verification
 // and the receipt are the model's (PhoneBrowser.swift) and `AndroidOffload`'s, as before.
 
 /// The mockup's phone-screen literals.
 enum PhoneMetrics {
-    /// `.pth,.ptr{grid-template-columns:34px 318px 86px 78px 78px 70px 96px 1fr}`. Name takes what is
-    /// left (328 pt at 1600) and This batch is fixed, so the pills keep their place as the card resizes.
-    static let check: CGFloat = 34
-    static let shot: CGFloat = 86
-    static let lens: CGFloat = 78
-    static let duration: CGFloat = 78
-    static let fps: CGFloat = 70
-    static let size: CGFloat = 96
-    static let batch: CGFloat = 190
-    /// `.pth{height:28px}`; rows are `--phoneRow`.
-    static let head: CGFloat = 28
-    /// `.pth` Name `padding-left:28px`: the glyph and its gap.
-    static let nameLead: CGFloat = 28
-    /// `.ptr .nm{gap:7px}`, `.nm .i{13px}`; This batch `padding-left:16px`
-    static let nameGap: CGFloat = 7
-    static let nameGlyph: CGFloat = 13
-    static let batchLead: CGFloat = 16
-    /// `.cb{15px;border-radius:4px;inset 1.5px}`, `.cb .i{11px}`
-    static let box: CGFloat = 15
+    /// The corner of the DESTRUCTIVE tag
     static let boxRadius: CGFloat = 4
-    static let boxRing: CGFloat = 1.5
-    static let boxGlyph: CGFloat = 11
     /// `.st{line-height:18px;padding:0 8px;gap:5px}`, `.st .i{11px}`, the spinner inside 10 / 1.5
     static let pill: CGFloat = 18
     static let pillPad: CGFloat = 8
@@ -83,9 +62,8 @@ enum PhoneMetrics {
     static let badgeRadius: CGFloat = 5
     static let badgePad: CGFloat = 5
     static let badgeLine: CGFloat = 15
-    /// The switches card: `padding-top:10px;padding-bottom:10px`, `.optrow{height:30px;gap:9px}`,
+    /// The switches: `.optrow{height:30px;gap:9px}`,
     /// `.i{15px}`, `small{line-height:13px}`, second row `margin-top:6px`
-    static let optPadV: CGFloat = 10
     static let optRow: CGFloat = 30
     static let optGap: CGFloat = 9
     static let optGlyph: CGFloat = 15
@@ -286,633 +264,34 @@ struct ProgressTrack: View {
     }
 }
 
-// MARK: - Browser card
-
-struct PhoneBrowserView: View {
-    @ObservedObject var model: LibraryModel
-    @State private var editingSource = false
-    @State private var sourceDraft = ""
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            crumbRow
-            content
-        }
-        .sheet(item: Binding(
-            get: { model.pendingTransfer?.origin == .browser ? model.pendingTransfer : nil },
-            set: { model.pendingTransfer = $0 })) { OffloadConfirmSheet(pending: $0, model: model) }
-        .sheet(item: Binding(
-            get: { model.transferSummary?.origin == .browser ? model.transferSummary : nil },
-            set: { model.transferSummary = $0 })) { TransferSummarySheet(summary: $0, model: model) }
-        .sheet(item: $model.phoneThumbRequest) { PhoneThumbConfirmSheet(request: $0, model: model).apertureSheet() }
-        .alert("Source folder", isPresented: $editingSource) {
-            TextField(AndroidOffload.defaultSource, text: $sourceDraft)
-            Button("Cancel", role: .cancel) {}
-            Button("Browse") { if let s = model.selectedPhone { model.setPhoneRoot(sourceDraft, for: s) } }
-        } message: {
-            Text("Browse and offload from this one folder only, instead of every camera folder the phone has. "
-                 + "Remembered for this phone; “Use All Camera Folders” in ⋯ undoes it.")
-        }
-    }
-
-    // MARK: header
-
-    /// `.bhead`: where the phone is attached, its name, what this folder holds, then Select all and Deselect.
-    private var header: some View {
-        let device = model.selectedDevice
-        let transport = (model.selectedPhone ?? "").contains(":") ? "Network" : "USB"
-        // The library header's layout (`HeaderRows`): one row while it fits, the buttons below when not.
-        return HeaderRows(spacing: Theme.Space.l, rowGap: Theme.Space.s, titleFloor: BrowserMetrics.titleFloor) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Direct attached · \(transport) · serial \(model.selectedPhone ?? "—")")
-                    .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.trackingEyebrow, size: Theme.Typography.caption))
-                    .textCase(.uppercase)
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .lineLimit(1)
-                    .frame(height: BrowserMetrics.eyebrowLine)
-                Text(device.map(LibraryModel.phoneName) ?? "Phone")
-                    .font(Theme.Typography.system(Theme.Typography.title, weight: BrowserMetrics.titleWeight))
-                    .tracking(Theme.Typography.tracking(Theme.Typography.trackingDisplay, size: Theme.Typography.title))
-                    .foregroundStyle(Theme.Text.primary)
-                    .lineLimit(1)
-                    .frame(height: BrowserMetrics.titleLine)
-            }
-
-            meta
-                .font(Theme.Typography.system(Theme.Typography.body))
-                .foregroundStyle(Theme.Text.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.bottom, BrowserMetrics.metaDrop)
-
-            HStack(spacing: Theme.Space.s) {
-                if model.phoneLoading { Spinner() }
-                GhostButton(title: "Select all", glyph: "checkmark", help: "Select every clip in this folder (⌘A)") {
-                    model.selectAllClips()
-                }
-                GhostButton(title: "Deselect", glyph: "xmark", help: "Clear the selection (Esc)") {
-                    model.clearSelection()
-                }
-                GhostButton(title: model.phoneThumbJob?.running == true ? "Fetching…" : "Thumbnails",
-                            glyph: "photo.stack",
-                            help: "Pull missing clips and make their thumbnails") {
-                    model.requestPhoneThumbnails()
-                }
-                .disabled(model.phoneThumbnailCandidates.isEmpty || model.offloadRunning)
-                moreMenu
-            }
-            .padding(.bottom, BrowserMetrics.pagerDrop)
-        }
-        .padding(.horizontal, BrowserMetrics.headSide)
-        .padding(.top, BrowserMetrics.headTop)
-    }
-
-    /// `.bmeta`: how many clips this folder holds and their size, and what is new since the last receipt.
-    /// MotionCam's figures are MotionCam's alone; the stock source, when it is in view, is its own clause.
-    private var meta: Text {
-        let clips = model.phoneVisibleRecordings
-        let tally = PhoneGallery.tally(model.phoneVisibleClips)
-        var t = Text("\(clips.count)").fontWeight(.semibold).foregroundStyle(Theme.Text.primary)
-            + Text(" clip\(clips.count == 1 ? "" : "s") · \(model.bytes(tally.motionCamBytes))")
-        if model.phoneShowingCombined {
-            // Where they are, so a second folder is never a secret: "7 in DCIM · 22 in Documents".
-            let roots = model.phoneCurrentRoots
-            let parts = roots.filter(model.isPhoneSourceShown).map { root -> String in
-                let n = clips.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count
-                return "\(n) in \(AndroidOffload.sourceName(root, among: roots))"
-            }
-            if !parts.isEmpty { t = t + Text(" · " + parts.joined(separator: " · ")) }
-        } else {
-            t = t + Text(" in this folder")
-        }
-        if model.phoneStockIncluded, tally.stock > 0 {
-            t = t + Text(" · ") + Text("\(tally.stock)").fontWeight(.semibold).foregroundStyle(Theme.Text.primary)
-                + Text(" stock (\(tally.stockVideos) video · \(tally.stockStills) still\(tally.stockStills == 1 ? "" : "s"))")
-        }
-        if model.phoneStockEnabledHere, let error = model.phoneStockError {
-            t = t + Text(" · ") + Text("Stock camera: \(error)").foregroundStyle(Theme.Status.warning)
-        }
-        if let warning = model.phoneListingWarning {
-            t = t + Text(" · ") + Text(warning).foregroundStyle(Theme.Status.warning)
-        }
-        if let serial = model.selectedPhone, let fresh = model.phoneNew[serial], fresh.count > 0 {
-            t = t + Text(" · ") + Text(model.newSinceText(fresh)).foregroundStyle(Theme.Accent.text)
-        }
-        return t
-    }
-
-    /// `.ib` ⋯: the folder tools the old header carried.
-    private var moreMenu: some View {
-        Menu {
-            Button("Re-read This Folder") { model.reloadPhoneFolder() }
-            if model.phoneStockEnabledHere, let serial = model.selectedPhone {
-                Button("Re-read the Camera Roll") { model.refreshPhoneStock(for: serial) }
-                    .disabled(model.phoneStockLoading)
-            }
-            Button("Up One Folder") { model.phoneUp() }.disabled(!model.phoneCanGoUp)
-            Divider()
-            Button("Source Folder…") { sourceDraft = model.phoneCurrentRoot; editingSource = true }
-            if model.phoneHasChosenRoot, let serial = model.selectedPhone {
-                Button("Use All Camera Folders") { model.useAllPhoneRoots(for: serial) }
-            }
-            Button("Show Receipts in Finder") { model.revealReceipts() }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(BrowserMetrics.symbol(BrowserMetrics.glyph, weight: .semibold))
-                .foregroundStyle(Theme.Text.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(width: BrowserMetrics.smallButton, height: BrowserMetrics.smallButton)
-        .fieldWell(radius: Theme.Radius.control)
-        .fixedSize()
-        .help("Re-read the folder, go up, or change the phone's source folder")
-    }
-
-    // MARK: crumb
-
-    /// `.filters` as `.crumb`s: the folder's path from the phone's storage, and the selection's size.
-    private var crumbRow: some View {
-        let crumbs = model.phoneBrowserCrumbs
-        let chosen = model.phoneSelectedEntries
-        return HStack(spacing: Theme.Space.xs) {
-            Image(systemName: "smartphone")
-                .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph))
-                .foregroundStyle(Theme.Text.tertiary)
-            ForEach(Array(crumbs.enumerated()), id: \.element) { i, crumb in
-                if i > 0 {
-                    Image(systemName: "chevron.right")
-                        .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph))
-                        .foregroundStyle(Theme.Text.tertiary)
-                }
-                let last = i == crumbs.count - 1
-                let reachable = model.phoneReachable(crumb.path)
-                Button { model.openPhoneFolder(crumb.path) } label: {
-                    Text(crumb.name)
-                        .fontWeight(last ? .semibold : .regular)
-                        .foregroundStyle(last ? Theme.Text.primary : Theme.Text.secondary)
-                        .lineLimit(1)
-                }
-                .buttonStyle(.plain)
-                .disabled(!reachable || last)
-                .help(crumb.path == LibraryModel.phoneCombined ? "Every MotionCam and Blackmagic Camera folder on the phone, together"
-                      : reachable ? "Open \(crumb.name)" : "Above the source folder; change it from ⋯ to browse here")
-            }
-            Spacer(minLength: Theme.Space.m)
-            if model.phoneShowingSources, model.phoneHasManyRoots || model.phoneStockEnabledHere { sourceBar }
-            (Text("\(chosen.count) of \(model.phoneVisibleClips.count) selected")
-                .fontWeight(.semibold).foregroundStyle(Theme.Accent.text)
-             + Text(chosen.isEmpty ? "" : " · \(model.bytes(chosen.reduce(0) { $0 + $1.size }))"))
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .font(Theme.Typography.system(Theme.Typography.callout))
-        .foregroundStyle(Theme.Text.secondary)
-        .frame(height: BrowserMetrics.filtersHeight)
-        .padding(.horizontal, BrowserMetrics.headSide)
-        .padding(.top, BrowserMetrics.filtersTop)
-    }
-
-    /// `Show ☑ MotionCam 7 ☑ Blackmagic 12 ☐ Stock 263`: one checkbox per source, each on its own. A ticked
-    /// source is listed, an unticked one is not, and "Show all" appears only while something is hidden.
-    private var sourceBar: some View {
-        let roots = model.phoneCurrentRoots
-        let files = model.selectedPhone.map { model.phoneClipFiles[$0] ?? [] } ?? []
-        return HStack(spacing: 10) {
-            if model.phoneSourcesHidden {
-                Button("Show all") { model.showAllPhoneSources() }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Theme.Text.primary)
-                    .underline()
-                    .help("Tick every source again")
-            } else {
-                Text("Show").foregroundStyle(Theme.Text.tertiary)
-            }
-            ForEach(roots, id: \.self) { root in
-                sourceCheck(root, name: model.phoneHasManyRoots ? AndroidOffload.sourceName(root, among: roots) : model.phoneHomeName,
-                            count: files.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count,
-                            detail: root)
-            }
-            if model.phoneStockEnabledHere {
-                sourceCheck(PhoneGallery.stockSource, name: "Stock",
-                            count: model.phoneStockListing[model.selectedPhone ?? ""] == nil ? nil : model.phoneStockItemsHere.count,
-                            detail: "the phone’s own camera roll, DCIM/Camera",
-                            loading: model.phoneStockLoading, failed: model.phoneStockError != nil)
-            }
-        }
-        .font(Theme.Typography.system(Theme.Typography.caption))
-        .lineLimit(1)
-        .fixedSize()
-        .padding(.trailing, Theme.Space.s)
-    }
-
-    /// A spinner stands in for the count while the source is read; a warning glyph when it could not be (the
-    /// reason is in the header).
-    private func sourceCheck(_ source: String, name: String, count: Int?, detail: String,
-                             loading: Bool = false, failed: Bool = false) -> some View {
-        let on = model.isPhoneSourceShown(source)
-        return Button {
-            if NSEvent.modifierFlags.contains(.option) { model.showOnlyPhoneSource(source) } else { model.togglePhoneSource(source) }
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: on ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 12))
-                    .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
-                Text(name).foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
-                if loading {
-                    Spinner(size: 8, line: 1.2)
-                } else if failed {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.Status.warning)
-                } else if let count {
-                    Text("\(count)").monospacedDigit().foregroundStyle(on ? Theme.Text.secondary : Theme.Text.tertiary)
-                }
-            }
-            .frame(height: 20)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Show Only \(name)") { model.showOnlyPhoneSource(source) }
-            Button("Show All") { model.showAllPhoneSources() }.disabled(!model.phoneSourcesHidden)
-        }
-        .accessibilityLabel("Show \(name)")
-        .accessibilityValue(on ? "on" : "off")
-        .help("\(on ? "Shown" : "Hidden"): \(detail). Click to \(on ? "hide" : "show") it, ⌥-click to show only this")
-    }
-
-    // MARK: content
-
-    @ViewBuilder
-    private var content: some View {
-        if let error = model.phoneError {
-            VStack(spacing: Theme.Space.m) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 24, weight: .light))
-                    .foregroundStyle(Theme.Status.warning)
-                Text("Cannot read the phone")
-                    .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
-                    .foregroundStyle(Theme.Text.primary)
-                Text(error)
-                    .font(Theme.Typography.mono(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 460)
-                GhostButton(title: "Try Again", glyph: "arrow.clockwise") {
-                    model.discoverPhones(force: true)
-                    model.reloadPhoneFolder()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.phoneLoading && model.phoneEntries.isEmpty {
-            VStack(spacing: Theme.Space.s) {
-                Spinner()
-                Text("Reading \(model.phoneFolderTitle)…")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.phoneVisible.isEmpty, model.search.isEmpty, model.phoneShowingSources, model.phoneSourcesHidden {
-            VStack(spacing: Theme.Space.m) {
-                Text("Nothing in the sources you’re showing")
-                    .font(Theme.Typography.system(Theme.Typography.body))
-                    .foregroundStyle(Theme.Text.tertiary)
-                GhostButton(title: "Show All Sources", glyph: "eye") { model.showAllPhoneSources() }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.phoneVisible.isEmpty {
-            Text(model.search.isEmpty ? "No clips or folders here" : "Nothing matches “\(model.search)”")
-                .font(Theme.Typography.system(Theme.Typography.body))
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.mode == .grid {
-            PhoneGrid(model: model).padding(.top, BrowserMetrics.tableTop - GridMetrics.top)
-        } else {
-            PhoneOffloadTable(model: model)
-        }
-    }
-}
-
-// MARK: - Table
-
-struct PhoneOffloadTable: View {
-    @ObservedObject var model: LibraryModel
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(model.phoneVisible, id: \.path) { entry in
-                        if entry.isDirectory { folderRow(entry) } else { clipRow(entry) }
-                    }
-                }
-            }
-            .scrollIndicators(.never)
-        }
-        .padding(.horizontal, BrowserMetrics.tableSide)
-        .padding(.top, BrowserMetrics.tableTop)
-    }
-
-    // MARK: header
-
-    private var header: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: PhoneMetrics.check)
-            column("Name", sort: .file, width: nil, lead: PhoneMetrics.nameLead)
-            column("Shot", sort: .shot, width: PhoneMetrics.shot)
-            column("Lens", width: PhoneMetrics.lens)
-            column("Duration", width: PhoneMetrics.duration, trailing: true)
-            column("fps", width: PhoneMetrics.fps, trailing: true)
-            column("Size", sort: .size, width: PhoneMetrics.size, trailing: true)
-            column("This batch", width: PhoneMetrics.batch, lead: PhoneMetrics.batchLead)
-        }
-        .frame(height: PhoneMetrics.head)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
-    }
-
-    @ViewBuilder
-    private func column(_ title: String, sort: SortKey? = nil, width: CGFloat?, trailing: Bool = false,
-                        lead: CGFloat = BrowserMetrics.cellPad) -> some View {
-        let on = sort != nil && model.sortKey == sort
-        let label = HStack(spacing: BrowserMetrics.headGap) {
-            Text(title.uppercased())
-            if on {
-                Image(systemName: model.sortAscending ? "arrow.up" : "arrow.down")
-                    .font(BrowserMetrics.symbol(BrowserMetrics.sortGlyph, weight: .semibold))
-            }
-        }
-        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-        .tracking(Theme.Typography.tracking(Theme.Typography.columnTracking, size: Theme.Typography.micro))
-        .foregroundStyle(on ? Theme.Accent.text : Theme.Text.tertiary)
-        .lineLimit(1)
-        .padding(.leading, lead)
-        .padding(.trailing, BrowserMetrics.cellPad)
-        .frame(width: width, alignment: trailing ? .trailing : .leading)
-        .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        if let sort {
-            Button { model.toggleSort(sort) } label: { label }
-                .buttonStyle(.plain)
-                .help("Sort by \(title.lowercased())")
-        } else {
-            label
-        }
-    }
-
-    // MARK: rows
-
-    private func folderRow(_ e: AndroidOffload.RemoteEntry) -> some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: PhoneMetrics.check)
-            Group {
-                if model.phoneShowingCombined, let source = model.phoneSourceLabel(for: e.path) {
-                    // The tag only while the name keeps room beside it; a narrow table drops it, never the name.
-                    ViewThatFits(in: .horizontal) {
-                        folderName(e, source: source)
-                        folderName(e, source: nil)
-                    }
-                } else {
-                    folderName(e, source: nil)
-                }
-            }
-            .padding(.horizontal, BrowserMetrics.cellPad)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            cell(LibraryModel.dateFmt.string(from: e.date), PhoneMetrics.shot + PhoneMetrics.lens)
-            Color.clear.frame(width: PhoneMetrics.duration + PhoneMetrics.fps + PhoneMetrics.size)
-            HStack(spacing: PhoneMetrics.linkGap) {
-                Text("Open")
-                Image(systemName: "chevron.right").font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph))
-            }
-            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(Theme.Accent.text)
-            .padding(.leading, PhoneMetrics.batchLead)
-            .frame(width: PhoneMetrics.batch, alignment: .leading)
-        }
-        .font(Theme.Typography.system(Theme.Typography.callout))
-        .frame(height: Theme.Layout.phoneRow)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
-        .contentShape(Rectangle())
-        .onTapGesture { model.openPhoneFolder(e.path) }
-        .help("Open \(e.name)")
-    }
-
-    private func clipRow(_ e: AndroidOffload.RemoteEntry) -> some View {
-        let chosen = model.phoneSelection.contains(model.phoneId(e.path))
-        let isNew = model.selectedPhone.flatMap { model.phoneNew[$0] }?.paths.contains(e.path) == true
-        let local = model.localClip(for: e)
-        let state = model.transferBatch.flatMap { $0.serial == model.selectedPhone ? $0.state(of: e.path) : nil }
-        let done: Bool = {
-            if case .copied = state { return true }
-            if case .skipped = state { return true }
-            return false
-        }()
-        return HStack(spacing: 0) {
-            Button { model.phoneClick(e, command: true) } label: {
-                checkbox(chosen).frame(width: PhoneMetrics.check, height: Theme.Layout.phoneRow).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(chosen ? "Leave out of the batch" : "Add to the batch")
-
-            Group {
-                if model.phoneShowingCombined, let source = model.phoneSourceLabel(for: e.path) {
-                    ViewThatFits(in: .horizontal) {
-                        clipName(e, done: done, isNew: isNew, local: local, source: source)
-                        clipName(e, done: done, isNew: isNew, local: local, source: nil)
-                    }
-                } else {
-                    clipName(e, done: done, isNew: isNew, local: local, source: nil)
-                }
-            }
-            .padding(.horizontal, BrowserMetrics.cellPad)
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let item = e.stock {
-                // MediaStore's facts: the capture time, a video's length. No lens, and no frame rate or frame
-                // count that MediaStore does not give — a still has neither, and a dash says so.
-                cell(item.captureDate.map { InspectorFormat.time.string(from: $0) } ?? "—", PhoneMetrics.shot)
-                cell("—", PhoneMetrics.lens)
-                cell(item.duration.map { String(format: "%.1f s", $0) } ?? "—", PhoneMetrics.duration, trailing: true)
-                cell("—", PhoneMetrics.fps, trailing: true)
-            } else {
-                cell(LibraryModel.phoneShotTime(e.name) ?? InspectorFormat.time.string(from: e.date), PhoneMetrics.shot)
-                cell(LibraryModel.phoneLens(e.name) ?? "—", PhoneMetrics.lens)
-                cell(local?.durationS.map { String(format: "%.1f s", $0) } ?? "—", PhoneMetrics.duration, trailing: true)
-                cell(local?.fps.map { String(format: "%.2f", $0) } ?? "—", PhoneMetrics.fps, trailing: true)
-            }
-            cell(InspectorFormat.megabytes(e.size), PhoneMetrics.size, trailing: true)
-            batchCell(state, chosen: chosen, stock: e.isStock)
-                .padding(.leading, PhoneMetrics.batchLead)
-                .frame(width: PhoneMetrics.batch, alignment: .leading)
-        }
-        .font(Theme.Typography.system(Theme.Typography.callout))
-        .frame(height: Theme.Layout.phoneRow)
-        .background(chosen ? Theme.Accent.selection : .clear)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
-        .contentShape(Rectangle())
-        .onTapGesture { model.phoneClick(e, command: NSEvent.modifierFlags.contains(.command),
-                                         shift: NSEvent.modifierFlags.contains(.shift)) }
-
-        // A clip on the phone cannot be played in place, so a double-click fetches a temporary copy and
-        // plays that. It reads as a preview because it is one: nothing is filed and nothing is deleted.
-        .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewPhone(e) })
-        .help(e.stock.map { "\(StockCamera.ownerLabel($0.ownerPackage)) · \($0.pictureText) · \($0.mime) — double-click to preview" }
-              ?? "Double-click to preview this clip")
-    }
-
-    /// The folder's name, with its source tag when `source` is given. With a tag the name asks for room of
-    /// its own, so `ViewThatFits` drops the tag before the name is squeezed out.
-    private func folderName(_ e: AndroidOffload.RemoteEntry, source: String?) -> some View {
-        HStack(spacing: PhoneMetrics.nameGap) {
-            Image(systemName: "folder")
-                .font(BrowserMetrics.symbol(PhoneMetrics.nameGlyph))
-                .foregroundStyle(Theme.Accent.text)
-            if let source {
-                Text(e.name).foregroundStyle(Theme.Text.primary).lineLimit(1).truncationMode(.middle)
-                    .frame(minWidth: 0, idealWidth: 80, maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                PhoneSourceTag(text: source)
-            } else {
-                Text(e.name).foregroundStyle(Theme.Text.primary).lineLimit(1).truncationMode(.middle)
-            }
-        }
-    }
-
-    /// The clip's name cell: glyph, name, tags, Preview. With `source`, the name asks for 120 pt of its own.
-    private func clipName(_ e: AndroidOffload.RemoteEntry, done: Bool, isNew: Bool, local: Clip?,
-                          source: String?) -> some View {
-        HStack(spacing: PhoneMetrics.nameGap) {
-                Image(systemName: e.isStill ? "photo" : "film")
-                    .font(BrowserMetrics.symbol(PhoneMetrics.nameGlyph))
-                    .foregroundStyle(Theme.Accent.text)
-                if source != nil {
-                    Text(e.name)
-                        .foregroundStyle(done ? Theme.Text.secondary : Theme.Text.primary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .frame(minWidth: 0, idealWidth: 120, maxWidth: .infinity, alignment: .leading)
-                        .layoutPriority(1)
-                } else {
-                    Text(e.name)
-                        .foregroundStyle(done ? Theme.Text.secondary : Theme.Text.primary)
-                        .lineLimit(1).truncationMode(.middle)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                }
-                if let source { PhoneSourceTag(text: source) }
-                if let item = e.stock { StockSourceTag(item: item) }
-                if isNew { tag("New", ink: Theme.Accent.text, wash: Theme.Accent.wash).help("New since the last receipt") }
-                if local != nil { tag("On disk", ink: Theme.Status.ok, wash: Theme.Status.okWash).help("Already in the library") }
-                // The only way to look at a phone clip before committing it. It has to be visible: a
-                // double-click nobody is told about is not an option, it is a secret.
-                Button { model.previewPhone(e) } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: model.phonePreviewFetching == e.name ? "hourglass" : "play.rectangle")
-                        Text(model.phonePreviewFetching == e.name ? "Fetching" : "Preview")
-                    }
-                    .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightMedium))
-                    .foregroundStyle(Theme.Accent.text)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.Accent.wash))
-                    .fixedSize()
-                }
-                .buttonStyle(.plain)
-                .help("Preview this clip — it fetches a temporary copy; the phone keeps the original")
-        }
-    }
-
-    private func cell(_ text: String, _ width: CGFloat, trailing: Bool = false) -> some View {
-        Text(text)
-            .monospacedDigit()
-            .foregroundStyle(Theme.Text.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, BrowserMetrics.cellPad)
-            .frame(width: width, alignment: trailing ? .trailing : .leading)
-    }
-
-    /// `.cb` / `.cb.on`
-    private func checkbox(_ on: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: PhoneMetrics.boxRadius, style: .continuous)
-        return ZStack {
-            if on {
-                shape.fill(Theme.Accent.fill)
-                Image(systemName: "checkmark")
-                    .font(BrowserMetrics.symbol(PhoneMetrics.boxGlyph, weight: .bold))
-                    .foregroundStyle(Theme.Accent.onFill)
-            } else {
-                shape.strokeBorder(Theme.Control.controlEdge, lineWidth: PhoneMetrics.boxRing)
-            }
-        }
-        .frame(width: PhoneMetrics.box, height: PhoneMetrics.box)
-    }
-
-    private func tag(_ text: String, ink: Color, wash: Color) -> some View {
-        Text(text)
-            .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(ink)
-            .padding(.horizontal, Theme.Space.xs)
-            .frame(height: GridMetrics.smallPill)
-            .background(Capsule().fill(wash))
-            .fixedSize()
-    }
-
-    /// "This batch": what the transfer reported for the row, or before a batch, what Start would do to it.
-    @ViewBuilder
-    private func batchCell(_ state: TransferBatch.RowState?, chosen: Bool, stock: Bool) -> some View {
-        let offload = (model.transferBatch?.mode ?? model.transferMode) == .offload
-        switch state {
-        case .copied(let removed)?:
-            // A stock Copy is checked against MediaStore's size alone; only its Offload has an MD5 pass.
-            let verified = model.transferBatch?.verified == true && (!stock || offload)
-            BatchPill(text: removed ? "Verified · removed" : (verified ? "Verified · copied" : "Copied · size checked"),
-                      tone: .ok, glyph: "checkmark")
-        case .skipped?:
-            BatchPill(text: "Already on disk", tone: .queued)
-        case .failed(let note)?:
-            BatchPill(text: offload ? "Failed · kept on phone" : "Failed", tone: .error, glyph: "exclamationmark.triangle")
-                .help(note ?? "failed")
-        case .pulling(let fraction)?:
-            BatchPill(text: fraction.map { "Pulling · \(Int(($0 * 100).rounded(.down)))%" } ?? "Pulling",
-                      tone: .live, spinning: true)
-        case .queued?:
-            BatchPill(text: "Queued", tone: .queued)
-        case .notAttempted?:
-            BatchPill(text: "Not attempted · stopped", tone: .queued)
-        case nil:
-            if chosen && !model.offloadRunning {
-                BatchPill(text: model.transferMode == .offload ? "Will offload" : "Will copy", tone: .queued)
-            } else {
-                // Copy leaves every file on the phone, so only Offload has anything to say about the rest.
-                BatchPill(text: model.transferMode == .offload || model.offloadRunning ? "Stays on phone" : "—",
-                          tone: .none)
-            }
-        }
-    }
-}
-
 // MARK: - The column: Mode, Destination, switches, the batch
 
 struct PhoneOffloadColumn: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        ScrollView(.vertical) {
-            VStack(spacing: InspectorMetrics.gap) {
-                // The clip first, the batch under it: the same order as the library's inspector, because
-                // it is the same question — what is this, and what am I about to do with it.
-                PhonePreviewCard(model: model)
-                PhoneClipCard(model: model)
-                ModeCard(model: model)
-                DestinationCard(model: model)
-                OptionsCard(model: model)
-                BatchCard(model: model)
+        VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    // The clip first, the batch under it: the same order as the library's inspector, because
+                    // it is the same question — what is this, and what am I about to do with it.
+                    PhonePreviewCard(model: model)
+                    PhoneClipCard(model: model)
+                    // A batch in flight, or just done, is the news; before one, its receipts can wait.
+                    if hasBatch { BatchCard(model: model) }
+                    DestinationCard(model: model)
+                    OptionsCard(model: model)
+                    if !hasBatch { BatchCard(model: model) }
+                }
+                .padding(.bottom, 18)
             }
+            .scrollIndicators(.never)
+            // Pinned, where the library keeps Send: the choice and the button that carries it out.
+            ModeCard(model: model)
         }
-        .scrollIndicators(.never)
     }
+
+    private var hasBatch: Bool { model.transferBatch.map { $0.serial == model.selectedPhone } ?? false }
 }
 
 /// Mode: Copy or Offload, per batch, and the button that starts it. Offload goes through the
@@ -954,7 +333,11 @@ private struct ModeCard: View {
                     .padding(.top, Theme.Space.xs)
             }
         }
-        .inspectorCard()
+        .padding(.horizontal, InspectorMetrics.side)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
+        .background(Theme.Surface.card)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
     }
 
     private func startLabel(count: Int, stock: Int, bytes: Int64) -> String {
@@ -1077,7 +460,7 @@ private struct DestinationCard: View {
                 .padding(.top, PhoneMetrics.treeTop)
             rules.padding(.top, PhoneMetrics.rulesTop)
         }
-        .inspectorCard()
+        .inspectorBlock()
     }
 
     /// `.badge` in the accent: the rule's name.
@@ -1277,10 +660,7 @@ private struct OptionsCard: View {
                 .help(stockHelp(on: on, serial: serial))
             }
         }
-        .padding(.vertical, PhoneMetrics.optPadV + Theme.Layout.stroke)
-        .padding(.horizontal, InspectorMetrics.padH + Theme.Layout.stroke)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .themeCard()
+        .inspectorBlock()
     }
 
     /// "Fetch thumbnails": pulls each selected/visible clip once, decodes one frame and writes the tile
@@ -1413,7 +793,7 @@ private struct BatchCard: View {
             }
             .padding(.top, PhoneMetrics.linkTop)
         }
-        .inspectorCard()
+        .inspectorBlock()
     }
 
     @ViewBuilder
@@ -1598,12 +978,14 @@ private struct PhonePreviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: "Preview") { note }
             viewport
-            identity.padding(.top, Theme.Space.xxs)
-            transport.padding(.top, InspectorMetrics.stripTop)
+            transport
+                .padding(.horizontal, InspectorMetrics.side)
+                .padding(.top, 12)
+            identity
+                .padding(.horizontal, InspectorMetrics.side)
+                .padding(.top, 16)
         }
-        .inspectorCard()
         // One player for the card, reopened when the clip it is about changes — the whole reason a switched
         // preview used to keep playing the old file.
         .onChange(of: playing?.path, initial: true) { _, _ in
@@ -1654,17 +1036,16 @@ private struct PhonePreviewCard: View {
         .onDisappear { player.stop(); live.stop() }
     }
 
-    /// `.ich` trailing: what the card is showing, in the same small voice the other cards use.
-    private var note: some View {
-        Text(pending != nil ? "fetching" : (playing != nil ? "temporary copy · phone untouched" : "on the phone"))
-            .font(Theme.Typography.system(Theme.Typography.micro))
-            .foregroundStyle(pending != nil ? Theme.Accent.text : Theme.Text.tertiary)
-            .lineLimit(1)
+    /// The viewfinder's corners: what the file is, whose picture this is, and how much of it there is.
+    private var corners: (tl: String, tr: String, bl: String, br: String) {
+        guard let entry = focus else { return (playing.map(InspectorFormat.formatLine) ?? "", "", "", "") }
+        return (ClipFormat.short(entry.mediaFormat) + (entry.isStock ? " · STOCK" : ""),
+                pending != nil ? "FETCHING" : playing != nil ? "TEMPORARY COPY" : "ON THE PHONE",
+                entry.stock?.duration.map { String(format: "%.1f s", $0) } ?? "", model.bytes(entry.size))
     }
 
-    @ViewBuilder private var viewport: some View {
-        ZStack {
-            Color.black
+    private var viewport: some View {
+        Viewfinder(corners: corners, guides: playing == nil && focus?.isStill != true) {
             if playing != nil {
                 if stillPreview {
                     if let still {
@@ -1700,17 +1081,10 @@ private struct PhonePreviewCard: View {
                     ProgressView().controlSize(.small)
                 }
             } else if let entry = focus {
-                PhoneThumb(entry: entry, model: model, large: true)
-            } else {
-                Image(systemName: "iphone")
-                    .font(.system(size: 20, weight: .light))
-                    .foregroundStyle(Theme.Surface.artMeta)
+                PhoneThumb(entry: entry, model: model, large: true).id(entry.path)
             }
             if let pending { waiting(pending) }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: InspectorMetrics.playerHeight)
-        .clipped()
     }
 
     /// The copy is still coming: whose clip, from where, and a way out.
@@ -1755,24 +1129,30 @@ private struct PhonePreviewCard: View {
             }
             return ""
         }()
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(name ?? "No clip selected")
-                .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
-                .tracking(Theme.Typography.tracking(Theme.Typography.fileTracking, size: Theme.Typography.body))
-                .foregroundStyle(name == nil ? Theme.Text.tertiary : Theme.Text.primary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if !meta.isEmpty {
-                Text(meta)
-                    .font(Theme.Typography.system(Theme.Typography.caption).monospacedDigit())
-                    .foregroundStyle(Theme.Text.secondary)
-                    .padding(.top, 2)
+        let ext = ((name ?? "") as NSString).pathExtension
+        let stem = ext.isEmpty ? name ?? "" : String((name ?? "").dropLast(ext.count + 1))
+        return VStack(alignment: .leading, spacing: 7) {
+            if name == nil {
+                Text("Nothing selected")
+                    .font(Theme.Typography.display(18))
+                    .foregroundStyle(Theme.Text.primary)
+                Text("Click a clip or photo to see what the phone says about it. ⌘ or ⇧ adds more to the batch.")
+                    .font(Theme.Typography.system(Theme.Typography.callout))
+                    .foregroundStyle(Theme.Text.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                (Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary))
+                    .font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
+                    .foregroundStyle(Theme.Text.primary)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
+            if !meta.isEmpty { MonoLabel(text: meta, size: 10, tracking: 0.1) }
             if player.finished {
                 Text("End of clip")
                     .font(Theme.Typography.system(Theme.Typography.micro))
                     .foregroundStyle(Theme.Text.tertiary)
-                    .padding(.top, 2)
             }
         }
     }
@@ -1835,7 +1215,6 @@ private struct PhonePreviewCard: View {
                     .frame(width: InspectorMetrics.squareButton)
                     .disabled(true)
             }
-            Spacer(minLength: 0)
         }
     }
 }
@@ -1849,7 +1228,7 @@ private struct PhoneClipCard: View {
         let entry = model.phoneFocusEntry
         let clip = model.phonePreviewClip
         let local = entry.flatMap { model.localClip(for: $0) }
-        VStack(alignment: .leading, spacing: 0) {
+        if entry != nil { VStack(alignment: .leading, spacing: 0) {
             CardHead(title: entry?.isStill == true ? "Still" : "Clip") { chips(entry: entry, local: local) }
             if let entry, let item = entry.stock {
                 // What MediaStore says: the phone camera's facts, labelled as that, and nothing MotionCam-shaped.
@@ -1876,15 +1255,9 @@ private struct PhoneClipCard: View {
                     row("On the phone", entry.path)
                 }
                 .padding(.top, InspectorMetrics.metaTop)
-            } else {
-                Text("Click a clip to see what the phone says about it.")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, InspectorMetrics.metaTop)
             }
         }
-        .inspectorCard()
+        .inspectorBlock() }
     }
 
     /// `20260314/` under the destination, as `StockCamera.copy` will file it.
@@ -1956,20 +1329,7 @@ private struct PhoneClipCard: View {
         return c.colorSpace ?? "—"
     }
 
-    /// `.ledger div{grid-template-columns:96px 1fr}`
     private func row(_ key: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
-            Text(key)
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: InspectorMetrics.ledgerKey, alignment: .leading)
-            Text(value)
-                .foregroundStyle(Theme.Text.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-        .font(Theme.Typography.system(Theme.Typography.caption))
-        .frame(height: InspectorMetrics.ledgerRow)
+        LedgerRow(key: key, value: value)
     }
 }

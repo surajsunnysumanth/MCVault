@@ -121,25 +121,38 @@ extension LibraryModel {
     func togglePhoneSource(_ source: String) {
         if source == PhoneGallery.stockSource { phoneStockShown.toggle() }
         else if phoneHiddenRoots.remove(source) == nil { phoneHiddenRoots.insert(source) }
-        phoneSourcesChanged()
+        phoneFiltersChanged()
     }
 
     func showOnlyPhoneSource(_ source: String) {
         phoneStockShown = source == PhoneGallery.stockSource
         phoneHiddenRoots = Set(phoneCurrentRoots).subtracting([source])
-        phoneSourcesChanged()
+        phoneFiltersChanged()
     }
 
     func showAllPhoneSources() {
         phoneStockShown = true
         phoneHiddenRoots = []
-        phoneSourcesChanged()
+        phoneFiltersChanged()
+    }
+
+    func setPhoneMedia(_ media: PhoneGallery.Media) {
+        phoneMedia = media
+        phoneFiltersChanged()
+    }
+
+    /// Something is being left out of the page by its own filters (the search field has its own ×).
+    var phoneFiltered: Bool { phoneMedia != .all || (phoneShowingSources && phoneSourcesHidden) }
+
+    func clearPhoneFilters() {
+        phoneMedia = .all
+        showAllPhoneSources()
     }
 
     var phoneSourcesHidden: Bool { !phoneHiddenRoots.isEmpty || (phoneStockEnabledHere && !phoneStockShown) }
 
     /// A row that left the view is not selected, described or playing any more: nothing off screen is copied.
-    private func phoneSourcesChanged() {
+    private func phoneFiltersChanged() {
         let visible = Set(phoneVisibleClips.map(\.path))
         phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
         if let focus = phoneFocus, !visible.contains(focus) { phoneFocus = nil }
@@ -219,31 +232,6 @@ extension LibraryModel {
     nonisolated static func previewIndex(_ copy: URL, entry: AndroidOffload.RemoteEntry) throws -> Catalog.IndexResult {
         if let item = entry.stock { return try StockCamera.previewResult(url: copy, item: item) }
         return try Scanner.indexOne(url: copy)
-    }
-}
-
-// MARK: - Small pieces the gallery draws
-
-/// `STOCK · STILL` / `STOCK · MOVIE`: where a gallery row is from and what it is, in one quiet hairline capsule
-/// (the library's `StockTag` voice) so the name keeps its room. Never orange.
-struct StockSourceTag: View {
-    let item: StockCamera.StockItem
-    var size: CGFloat = 9
-
-    var body: some View {
-        let still = item.kind == .still
-        (Text("STOCK").foregroundStyle(Theme.Text.secondary)
-         + Text(" · ").foregroundStyle(Theme.Text.tertiary)
-         + Text(still ? "STILL" : "MOVIE").foregroundStyle(Theme.Text.tertiary))
-            .font(Theme.Typography.mono(size, weight: Theme.Typography.weightMedium))
-            .tracking(Theme.Typography.tracking(0.08, size: size))
-            .lineLimit(1)
-            .padding(.horizontal, 5)
-            .frame(height: size + 7)
-            .overlay(Capsule().strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-            .fixedSize()
-            .help("Stock camera · \(StockCamera.ownerLabel(item.ownerPackage)) · "
-                  + (still ? "a photograph" : "a video"))
     }
 }
 

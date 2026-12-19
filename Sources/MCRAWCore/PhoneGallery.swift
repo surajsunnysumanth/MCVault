@@ -17,13 +17,28 @@ public enum PhoneGallery {
 
     public enum Sort: Sendable { case name, shot, size }
 
+    /// The phone page's Type filter: moving pictures (every recording, and the camera roll's videos), or the
+    /// camera roll's photographs.
+    public enum Media: String, Sendable, CaseIterable {
+        case all, videos, photos
+
+        public func includes(_ e: AndroidOffload.RemoteEntry) -> Bool {
+            switch self {
+            case .all: return true
+            case .videos: return !e.isStill
+            // A folder only ever lists recordings, so it has no photo to lead to.
+            case .photos: return e.isStill
+            }
+        }
+    }
+
     /// Folders first (by name), then the clips — MotionCam recordings from `listed`, and the stock items too
     /// when `includeStock` — sorted together, filtered by `query` on the name. Anything else a MotionCam
     /// folder holds (a stray `.jpg`, another app's `.mov`) is not a row. Nothing under a folder in `hidden`
-    /// is a row either: the source bar has it switched off.
+    /// is a row either: the source bar has it switched off. `media` narrows what is left to videos or photos.
     public static func arrange(_ listed: [AndroidOffload.RemoteEntry], stock: [StockCamera.StockItem],
-                               includeStock: Bool, hidden: Set<String> = [], query: String = "", sort: Sort = .name,
-                               ascending: Bool = true) -> [AndroidOffload.RemoteEntry] {
+                               includeStock: Bool, hidden: Set<String> = [], media: Media = .all, query: String = "",
+                               sort: Sort = .name, ascending: Bool = true) -> [AndroidOffload.RemoteEntry] {
         let q = query.lowercased()
         let listed = hidden.isEmpty ? listed
             : listed.filter { e in !hidden.contains { AndroidOffload.isUnder(e.path, root: $0) } }
@@ -40,7 +55,7 @@ public enum PhoneGallery {
         case .size: clips.sort { ($0.size, $0.name) < ($1.size, $1.name) }
         case .name: clips.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         }
-        return dirs + (ascending ? clips : clips.reversed())
+        return (dirs + (ascending ? clips : clips.reversed())).filter(media.includes)
     }
 
     /// When a row was shot, for the Shot sort: a stock item's MediaStore capture time; a MotionCam recording's
@@ -62,6 +77,8 @@ public enum PhoneGallery {
         public var stockStills = 0
         public var stockBytes: Int64 = 0
         public var stock: Int { stockVideos + stockStills }
+        public var videos: Int { motionCam + stockVideos }
+        public var photos: Int { stockStills }
     }
 
     public static func tally(_ entries: [AndroidOffload.RemoteEntry]) -> Tally {

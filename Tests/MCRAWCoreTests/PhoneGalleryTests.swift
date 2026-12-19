@@ -71,6 +71,25 @@ final class PhoneGalleryTests: XCTestCase {
                        ["260314_091000_VIDEO_23mm.mcraw", "260314_093000_VIDEO_23mm.mcraw"])
     }
 
+    /// The Type filter: videos are every recording and the camera roll's movies; photos are its stills alone,
+    /// and no folder, since a folder only holds recordings. It combines with the sources and the search.
+    func testTypeFilterSplitsVideosFromPhotos() {
+        func rows(_ media: PhoneGallery.Media, stock: Bool = true, hidden: Set<String> = [], query: String = "") -> [String] {
+            PhoneGallery.arrange(listing, stock: roll, includeStock: stock, hidden: hidden, media: media, query: query).map(\.name)
+        }
+        XCTAssertEqual(rows(.photos), ["20260314_090500.jpg"])
+        XCTAssertEqual(rows(.videos), ["Trip", "260314_091000_VIDEO_23mm.mcraw", "260314_093000_VIDEO_23mm.mcraw",
+                                       "20260314_092000_awg3_logC3.mov"])
+        XCTAssertEqual(Set(rows(.videos)).union(rows(.photos)), Set(rows(.all)), "nothing is in neither")
+        XCTAssertTrue(Set(rows(.videos)).isDisjoint(with: rows(.photos)))
+        XCTAssertEqual(rows(.photos, stock: false), [], "photos only come from the camera roll")
+        XCTAssertEqual(rows(.videos, hidden: [root]), ["20260314_092000_awg3_logC3.mov"])
+        XCTAssertEqual(rows(.photos, query: "0314_092"), [])
+        let tally = PhoneGallery.tally(PhoneGallery.arrange(listing, stock: roll, includeStock: true))
+        XCTAssertEqual(tally.videos, 3)
+        XCTAssertEqual(tally.photos, 1)
+    }
+
     /// MotionCam by the time in its name (the listing's mtimes here are deliberately out of order), stock by
     /// MediaStore's capture time: one timeline.
     func testShotSortInterleavesBothSourcesAndQueryFilters() {
