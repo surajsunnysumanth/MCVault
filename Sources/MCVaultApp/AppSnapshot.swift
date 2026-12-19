@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -170,6 +170,7 @@ enum AppSnapshot {
         }) {
             model.preview(clip)
         }
+        if argv.contains("--look-picker") { model.showLookPicker = true }
         if let jobs = value("--jobs") { simulateJobs(model, Set(jobs.split(separator: ",").map(String.init))) }
         // `--phone "Samsung S25"` puts a phone in the sidebar with no cable and no adb. It is a fixture for the
         // public screenshots — the storage and the clip count are made up and the row behaves like a real one,
@@ -247,9 +248,7 @@ enum AppSnapshot {
         applyLooksDemo(model, mode: value("--looks") ?? "empty")
         var root: AnyView = switch target {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
-        case .proxy: AnyView(ProxySheet(model: model)
-            .frame(width: 430)
-            .background(Theme.Surface.card))
+        case .proxy: AnyView(ProxySheet(model: model).apertureSheet())
         case .settings: AnyView(SettingsSheet(model: model).apertureSheet())
         case .send:
             AnyView(ResolveSendSheet(clips: model.selectedClips.isEmpty
@@ -266,6 +265,15 @@ enum AppSnapshot {
                 .apertureSheet())
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
+        case .hints:
+            // Hover labels live in a window of their own, which never opens offscreen: draw some here.
+            AnyView(VStack(alignment: .leading, spacing: 14) {
+                HintBubble(hint: Hint(title: "Rotate poster left", keys: "⌘["))
+                HintBubble(hint: Hint(title: "Move to a folder", keys: "⇧⌘M", detail: "Move this clip to another folder or volume"))
+                HintBubble(hint: Hint(title: "Make proxies", keys: "⇧⌘P", detail: "A DirectLog file is already edit-ready — there is no proxy to bake"))
+                HintBubble(hint: Hint("Index new clips and folders on every mounted volume (⌘R)"))
+                HintBubble(hint: Hint("Clear the search"))
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(HW.body))
         case .export:
             AnyView(ExportOptionsView(count: 1, onExport: {}, onCancel: {}).apertureSheet())
         case .picker:
@@ -277,14 +285,15 @@ enum AppSnapshot {
         }
         var canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
-        case .proxy: CGSize(width: 430, height: 470)
-        case .settings: CGSize(width: 600, height: 740)
+        case .proxy: CGSize(width: 520, height: 640)
+        case .settings: CGSize(width: 620, height: 1080)
         case .send: CGSize(width: 648, height: 720)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1297, height: 800)
         case .looks: CGSize(width: 648, height: 600)
-        case .export: CGSize(width: 340, height: 330)
-        case .picker: CGSize(width: 332, height: model.userLooks.isEmpty ? 330 : 470)
+        case .hints: CGSize(width: 330, height: 330)
+        case .export: CGSize(width: 380, height: 420)
+        case .picker: CGSize(width: LookPicker.width, height: 560)
         default: size
         }
 
@@ -502,7 +511,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:

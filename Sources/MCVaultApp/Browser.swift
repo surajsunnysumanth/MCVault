@@ -187,7 +187,6 @@ struct PaneResizer: View {
 /// lines run along under it.
 struct HeaderBar: View {
     @ObservedObject var model: LibraryModel
-    @State private var showColour = false
     @State private var showAbout = false
 
     /// How far it has given way to a narrow window: the search field shrinks first (inside every step), then
@@ -251,7 +250,7 @@ struct HeaderBar: View {
     /// on MCRAW. The click opens the look picker; the explanation lives on the context menu.
     private func lookKey(words: Bool) -> some View {
         let name = model.colourLookName
-        return Button { showColour = true } label: {
+        return Button { model.showLookPicker.toggle() } label: {
             HStack(spacing: 8) {
                 HWIconView(icon: .look)
                 // Capped: the key is fixed-size, and a long name would shove the search field aside.
@@ -263,12 +262,10 @@ struct HeaderBar: View {
         }
         .buttonStyle(HWKeyStyle())
         .fixedSize()
-        .help("Look: \(name). Click to choose a look; playback only.")
+        .hint(Hint(title: "Look", detail: "\(name). Changes playback only."))
         .accessibilityLabel("Look: \(name)")
-        .popover(isPresented: $showColour, arrowEdge: .bottom) {
-            LookPicker(model: model) { showColour = false }
-        }
-        .background(Color.clear.popover(isPresented: $showAbout, arrowEdge: .bottom) { ColourPanel(model: model) })
+        .linePin(LinePins.look)
+        .background(Color.clear.popover(isPresented: $showAbout, arrowEdge: .bottom) { ColourPanel(model: model).hwPopover() })
         .contextMenu {
             Button("Manage Looks…") { model.showLookLibrary = true }
             Button("About the colour transform…") { showAbout = true }
@@ -286,8 +283,8 @@ struct HeaderBar: View {
         }
         .buttonStyle(HWKeyStyle(cap: .round))
         .fixedSize()
-        .help(model.refreshing ? "Refreshing… \(model.refreshStatus)"
-                               : "Index new clips and folders on every mounted volume (⌘R)")
+        .hint(Hint(title: model.refreshing ? "Refreshing" : "Refresh", keys: "⌘R",
+                   detail: model.refreshing ? model.refreshStatus : "Look for new clips and folders on every drive"))
         .accessibilityLabel(model.refreshing ? "Refreshing the library" : "Refresh the library")
     }
 }
@@ -306,22 +303,10 @@ struct BodyRule: View {
     }
 }
 
-/// `.sw`: the switch the phone page's options use. White when on, graphite when off.
+/// The switch the phone page's options use.
 struct SwitchKnob: View {
     let on: Bool
-
-    var body: some View {
-        let inset = (BrowserMetrics.switchHeight - BrowserMetrics.switchKnob) / 2
-        ZStack(alignment: on ? .trailing : .leading) {
-            Capsule().fill(on ? Theme.Text.primary : Theme.Surface.page)
-            if !on { Capsule().strokeBorder(Theme.Control.controlEdge, lineWidth: Theme.Layout.stroke) }
-            Circle()
-                .fill(on ? Theme.Surface.page : Theme.Control.controlEdge)
-                .frame(width: BrowserMetrics.switchKnob, height: BrowserMetrics.switchKnob)
-                .padding(inset)
-        }
-        .frame(width: BrowserMetrics.switchWidth, height: BrowserMetrics.switchHeight)
-    }
+    var body: some View { HWSwitch(on: on) }
 }
 
 /// A hairline ring with a white half turning on it.
@@ -381,7 +366,7 @@ private struct SearchField: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Clear the search")
+                .hint("Clear the search")
             }
         }
         .font(Theme.Typography.system(12.5))
@@ -511,7 +496,7 @@ struct PagerControl: View {
         }
         .buttonStyle(.plain)
         .allowsHitTesting(enabled)
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -1182,7 +1167,7 @@ struct LedgerHeader: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Sort by \(col.title)")
+                        .hint("Sort by \(col.title)")
                     } else {
                         Text(title).frame(maxWidth: .infinity, alignment: col.trailing ? .trailing : .leading)
                     }
@@ -1436,7 +1421,7 @@ private struct ClipLedgerRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(on ? "\(title)ed — click to clear" : "\(title) (\(key))")
+        .hint(on ? "\(title)ed — click to clear" : "\(title) (\(key))")
     }
 
     /// The row's menu, the same one a right-click opens.
@@ -1452,7 +1437,7 @@ private struct ClipLedgerRow: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(width: BrowserMetrics.moreWidth)
-        .help("More actions")
+        .hint("More actions")
     }
 }
 

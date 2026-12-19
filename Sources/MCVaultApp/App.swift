@@ -186,7 +186,7 @@ struct AppRoot: View {
         LibraryView(model: model)
             .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
             .sheet(isPresented: $model.showSettings) { SettingsSheet(model: model).apertureSheet() }
-            .sheet(isPresented: $model.showProxy) { ProxySheet(model: model) }
+            .sheet(isPresented: $model.showProxy) { ProxySheet(model: model).apertureSheet() }
     }
 }
 
@@ -430,6 +430,8 @@ final class LibraryModel: ObservableObject {
     let develop = DevelopState()
     @Published private(set) var userLooks: [UserLook] = []
     @Published var showLookLibrary = false
+    /// The look picker hangs from the header's look key.
+    @Published var showLookPicker = false
     /// The last Add Looks…, for the sheet's import review. Cleared when the sheet closes.
     @Published var lookImport: [LookLibrary.ImportOutcome]?
 

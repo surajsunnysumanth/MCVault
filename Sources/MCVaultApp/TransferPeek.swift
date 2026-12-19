@@ -255,7 +255,7 @@ struct TransferPeekView: View {
                 .font(Theme.Typography.system(13, weight: Theme.Typography.weightSemibold))
                 .foregroundStyle(Theme.Text.primary)
                 .truncationMode(.middle)
-                .help(peek.destination ?? "Each file goes back to the folder it was moved from")
+                .hint(peek.destination ?? "Each file goes back to the folder it was moved from")
             if let path = peek.destination {
                 Text(path)
                     .font(Theme.Typography.mono(10))
@@ -281,7 +281,7 @@ struct TransferPeekView: View {
                     .font(Theme.Typography.mono(11.5))
                     .foregroundStyle(peek.fileName == nil ? Theme.Text.tertiary : Theme.Text.primary)
                     .truncationMode(.middle)
-                    .help(peek.fileName ?? "")
+                    .hint(peek.fileName ?? "")
                 Spacer(minLength: 0)
             }
             if peek.fileTotal > 0 {
@@ -401,7 +401,7 @@ struct TransferPeekView: View {
             Button("Close", action: onClose)
                 .buttonStyle(SheetButtonStyle())
                 .keyboardShortcut(.cancelAction)
-                .help("Close (Esc). The transfer carries on.")
+                .hint("Close (Esc). The transfer carries on.")
         }
     }
 
@@ -415,7 +415,7 @@ struct TransferPeekView: View {
                     DispatchQueue.main.async { model.moveSummary = last }
                 }
                 .buttonStyle(SheetButtonStyle())
-                .help("Every clip in the batch and what happened to it")
+                .hint("Every clip in the batch and what happened to it")
             }
         case .phone:
             if let b = model.transferBatch, let report = b.report, model.selectedPhone == b.serial {
@@ -426,7 +426,7 @@ struct TransferPeekView: View {
                     }
                 }
                 .buttonStyle(SheetButtonStyle())
-                .help("Every file in the batch, which folder it came from, and what happened to it")
+                .hint("Every file in the batch, which folder it came from, and what happened to it")
             }
         }
     }

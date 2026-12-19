@@ -141,6 +141,7 @@ struct LineDot: View {
 /// Where the lines start and end: each row of Locations, the sidebar's scrolling part and the inspector.
 struct LinePins: PreferenceKey {
     static let viewport = "#viewport", inspector = "#inspector"
+    static let look = "#look"
     static let defaultValue: [String: Anchor<CGRect>] = [:]
     static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
         value.merge(nextValue()) { $1 }

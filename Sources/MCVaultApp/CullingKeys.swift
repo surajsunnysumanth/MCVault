@@ -34,7 +34,7 @@ struct CullingKeyMonitor: ViewModifier {
         if model.selectedPhone != nil { return handlePhone(event) }
         // Nothing may be up that expects its own keyboard: sheets, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
-              !model.showSettings, !model.showProxy, !model.showLookLibrary,
+              !model.showSettings, !model.showProxy, !model.showLookLibrary, !model.showLookPicker,
               // A drive page has no grid under it; X, P and U would flag clips the person cannot see.
               model.pendingDrive == nil,
               model.moveProgress == nil, !model.offloadRunning else { return false }
@@ -65,7 +65,7 @@ struct CullingKeyMonitor: ViewModifier {
     /// On the phone page the arrows and the culling letters work as they do in the library.
     private func handlePhone(_ event: NSEvent) -> Bool {
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
-              !model.showSettings, !model.showProxy, !model.showLookLibrary,
+              !model.showSettings, !model.showProxy, !model.showLookLibrary, !model.showLookPicker,
               let key = NSApp.keyWindow, key === NSApp.mainWindow, key.sheetParent == nil, key.attachedSheet == nil,
               !(key.firstResponder is NSText) else { return false }
         let shift = event.modifierFlags.contains(.shift)

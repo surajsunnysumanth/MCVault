@@ -56,7 +56,7 @@ struct ActivityDock: View {
     private func content(full: Bool) -> some View {
         HStack(spacing: DockMetrics.gap) {
             totals
-                .help(BuildStamp.text)
+                .hint(BuildStamp.text)
             if let pager {
                 separator
                 PagerControl(pager: pager)
@@ -337,7 +337,7 @@ struct ActivityDock: View {
         }
         .foregroundStyle(tone)
         .layoutPriority(-1)
-        .help(text)
+        .hint(text)
     }
 }
 
@@ -361,7 +361,7 @@ private struct CapsuleLink: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -424,7 +424,7 @@ private struct JobPill: View {
         .overlay(Capsule().strokeBorder(Color.white.opacity(hint && hover ? 0.16 : 0), lineWidth: Theme.Layout.stroke))
         .contentShape(Capsule())
         .onHover { if hint { hover = $0 } }
-        .help(hint ? "\(job.label) \(job.detail)\(job.file.map { " · \($0)" } ?? "") — click for speed, bytes and time left"
+        .hint(hint ? "\(job.label) \(job.detail)\(job.file.map { " · \($0)" } ?? "") — click for speed, bytes and time left"
                    : job.file.map { "\(job.label) \(job.detail) · \($0)" } ?? "")
         .layoutPriority(1)
     }

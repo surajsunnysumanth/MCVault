@@ -366,9 +366,9 @@ struct DevelopPanel: View {
                             .font(Theme.Typography.system(Theme.Typography.caption))
                             .foregroundStyle(develop.colour == nil && develop.input == nil ? Theme.Text.tertiary : Theme.Text.secondary)
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(HWSwitchStyle())
                     .disabled(develop.colour == nil && develop.input == nil)
-                    .help(develop.input != nil
+                    .hint(develop.input != nil
                           ? "Takes the purple cast out of blown skies and lamps. DirectLog keeps no sensor data, so it goes by colour: turn it off for a bright magenta light"
                           : g.base == .raw
                           ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
@@ -393,9 +393,9 @@ struct DevelopPanel: View {
                             .font(Theme.Typography.system(Theme.Typography.caption))
                             .foregroundStyle(Theme.Text.secondary)
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(HWSwitchStyle())
                     .padding(.top, 4)
-                    .help("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
+                    .hint("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
 
                     if let log = develop.input {
                         section("Log movie")
@@ -442,7 +442,7 @@ struct DevelopPanel: View {
                               height: 24, segmentWidth: 72)
         }
         .padding(.vertical, 3)
-        .help("Raw: highlights roll off gently, so everything the camera recorded stays visible. "
+        .hint("Raw: highlights roll off gently, so everything the camera recorded stays visible. "
               + "Standard: Apple Log to Rec.709 as Resolve shows it, clipping 2.5 stops over grey")
     }
 
@@ -473,7 +473,7 @@ struct DevelopPanel: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
     }
 
     private func warning(_ text: String) -> some View {
@@ -516,7 +516,7 @@ struct DevelopPanel: View {
                     .foregroundStyle(isDefault ? Theme.Text.tertiary : Theme.Text.primary)
                     .onTapGesture(count: 2, perform: reset)
             }
-            .help("Double-click to reset")
+            .hint("Double-click to reset")
             Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) },
                                   set: { set(($0 / step).rounded() * step) }),
                    in: range)
