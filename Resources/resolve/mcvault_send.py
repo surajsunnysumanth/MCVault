@@ -18,6 +18,9 @@ The manifest is written by MCVault and holds one item per clip, each with a
                DNG sequence -- and held on the timeline for a short source
                range (one second at the project rate). No FPS, no audio.
 
+An item may carry a "review": a flag and clip colour, keywords and comments from
+MCVault. It is added to the media-pool clip and never replaces what is there.
+
 The script creates a new project (or adds to the open one), imports every
 item into one bin, builds a timeline from them, and applies zoom and rotation
 to every timeline item. A manifest without "route" (an older MCVault) is read
@@ -75,6 +78,45 @@ def source_range(entry):
         # then reports 1,315. Passing the last index loses the final frame.
         "endFrame": int(entry["end"]) + 1,
     }
+
+
+def apply_review(clip, review):
+    """Put MCVault's picks, label, tags, rating and note on a media-pool clip.
+
+    Only adds: a file already in the project can come back from ImportMedia as the same clip, with
+    keywords, a comment or a colour an editor gave it there. Returns what Resolve would not take.
+    """
+    def flag():
+        color = review.get("flag")
+        return not color or color in (clip.GetFlagList() or []) or clip.AddFlag(color)
+
+    def color():
+        name = review.get("color")
+        return not name or bool(clip.GetClipColor()) or clip.SetClipColor(name)
+
+    def keywords():
+        words = review.get("keywords") or []
+        existing = clip.GetMetadata("Keywords") or ""
+        if isinstance(existing, str):
+            existing = existing.split(",")
+        merged = [word.strip() for word in existing if word.strip()]
+        have = {word.lower() for word in merged}
+        fresh = [word for word in words if word.lower() not in have]
+        return not fresh or clip.SetMetadata({"Keywords": ",".join(merged + fresh)})
+
+    def comments():
+        text = review.get("comments")
+        return not text or bool(clip.GetMetadata("Comments")) or clip.SetMetadata({"Comments": text})
+
+    refused = []
+    for label, step in (("flag", flag), ("colour", color), ("keywords", keywords), ("comments", comments)):
+        try:
+            ok = step()
+        except Exception:  # noqa: BLE001 - a lost note must not lose the clip
+            ok = False
+        if not ok:
+            refused.append(label)
+    return refused
 
 
 def main(argv):
@@ -168,6 +210,7 @@ def main(argv):
 
     imported = []
     failures = []
+    review_failures = []
     for entry in items:
         route = route_of(entry)
         try:
@@ -204,6 +247,10 @@ def main(argv):
                 if route == "still":
                     entry = dict(entry, start=0, end=still_frames - 1)
             imported.append((entry, clips[0]))
+            # On the media-pool clip, before the timeline is built, so the timeline's copy has it too.
+            refused = apply_review(clips[0], entry["review"]) if entry.get("review") else []
+            if refused:
+                review_failures.append({"name": describe_clip(entry), "error": ", ".join(refused)})
         except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
             failures.append({"name": describe_clip(entry), "error": str(exc)})
 
@@ -343,6 +390,7 @@ def main(argv):
         "items": applied,
         "audio": audio_notes,
         "failures": failures,
+        "reviewFailures": review_failures,
     })
     return 0
 

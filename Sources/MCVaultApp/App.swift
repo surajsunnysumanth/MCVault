@@ -1610,6 +1610,11 @@ final class LibraryModel: ObservableObject {
                 } else {
                     self.notice = "Sent \(sent) \(noun) to the open Resolve project."
                 }
+                if let lost = result.reviewFailures, let first = lost.first {
+                    self.notice = (self.notice ?? "") + " Resolve did not take some review details for "
+                        + "\(lost.count) clip\(lost.count == 1 ? "" : "s") (\(first.name ?? "?"): \(first.error ?? "?"))."
+                    self.noticeIsProblem = true
+                }
             case .failure(let error):
                 self.notice = "Send to Resolve failed: \(error.localizedDescription)"
                 self.noticeIsProblem = true

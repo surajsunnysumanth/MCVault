@@ -29,6 +29,33 @@ class Item:
     def __init__(self, source):
         self.source = source
         self.properties = {}
+        self.metadata = {}
+        self.flags = []
+        self.color = ""
+        self.refuse_metadata = False
+
+    def GetMetadata(self, key):
+        return self.metadata.get(key, "")
+
+    def SetMetadata(self, values):
+        if self.refuse_metadata:
+            return False
+        self.metadata.update(values)
+        return True
+
+    def GetFlagList(self):
+        return list(self.flags)
+
+    def AddFlag(self, color):
+        self.flags.append(color)
+        return True
+
+    def GetClipColor(self):
+        return self.color
+
+    def SetClipColor(self, color):
+        self.color = color
+        return True
 
     def SetClipProperty(self, key, value):
         self.properties[key] = value
@@ -283,6 +310,35 @@ def main():
         code, result, pool = run(legacy, root)
         check(code == 0 and [i["route"] for i in result["items"]] == ["dngSequence", "movie"],
               "a manifest without routes still sends")
+
+        # 7. Review details land on the media-pool clip; an unreviewed clip is left alone.
+        reviewed = copy.deepcopy(base)
+        review = {"flag": "Green", "color": "Pink", "keywords": ["night", "4 stars"], "comments": "Best take"}
+        reviewed["items"][0]["review"] = review
+        code, result, pool = run(reviewed, root)
+        clips = [v.clip for v in pool.timelines[0].video]
+        check(code == 0 and clips[0].flags == ["Green"] and clips[0].color == "Pink"
+              and clips[0].metadata == {"Keywords": "night,4 stars", "Comments": "Best take"},
+              "flag, colour, keywords and comments reach the clip")
+        check(not clips[1].flags and not clips[1].color and not clips[1].metadata, "an unreviewed clip is untouched")
+        check(result["reviewFailures"] == [], "nothing is reported when Resolve took it all")
+
+        # 8. What an editor already set in Resolve is kept, and a repeat send adds nothing twice.
+        helper = load_helper()
+        clip = Item("x.mov")
+        clip.flags, clip.color = ["Blue"], "Teal"
+        clip.metadata = {"Keywords": "Night, hero", "Comments": "mine"}
+        for _ in range(2):
+            check(helper.apply_review(clip, review) == [], "existing details do not count as refused")
+        check(clip.color == "Teal" and clip.flags == ["Blue", "Green"]
+              and clip.metadata == {"Keywords": "Night,hero,4 stars", "Comments": "mine"},
+              "existing colour, comment and keywords are kept; only new ones are added")
+
+        # 9. A refusal is named and does not fail the clip.
+        clip = Item("y.mov")
+        clip.refuse_metadata = True
+        check(helper.apply_review(clip, review) == ["keywords", "comments"], "refused details are named")
+        check(clip.flags == ["Green"] and clip.color == "Pink", "the rest is still applied")
     print("resolve-send selftest: all passed")
 
 

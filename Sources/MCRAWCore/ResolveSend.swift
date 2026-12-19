@@ -31,6 +31,36 @@ public enum ResolveSend {
         }
     }
 
+    /// What was decided about a clip in MCVault, in Resolve's own terms, so the culling arrives with the
+    /// footage. The helper only adds: anything already set on the clip in Resolve is kept.
+    public struct Review: Sendable, Codable, Equatable {
+        /// Resolve flag colour: Green for a pick, Red for a reject.
+        public var flag: String?
+        /// Resolve clip colour, from the label.
+        public var color: String?
+        /// The tags, then the rating as "4 stars", so both can be searched and drive a smart bin.
+        public var keywords: [String]
+        /// The note, for Resolve's Comments field.
+        public var comments: String?
+
+        /// Resolve has no red clip colour; Pink is its nearest.
+        static let clipColors = ["red": "Pink", "orange": "Orange", "yellow": "Yellow",
+                                 "green": "Green", "blue": "Blue", "purple": "Purple"]
+
+        /// Nil when nothing was decided, so an unreviewed clip is left exactly as Resolve imports it.
+        public init?(_ clip: Clip) {
+            flag = clip.flag > 0 ? "Green" : clip.flag < 0 ? "Red" : nil
+            color = clip.label.flatMap { Self.clipColors[$0.lowercased()] }
+            var words: [String] = []
+            for tag in TagList.normalised(clip.tags) where !words.contains(tag) { words.append(tag) }
+            if clip.rating > 0 { words.append(clip.rating == 1 ? "1 star" : "\(clip.rating) stars") }
+            keywords = words
+            let note = clip.notes?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            comments = note.isEmpty ? nil : note
+            if flag == nil, color == nil, keywords.isEmpty, comments == nil { return nil }
+        }
+    }
+
     public struct Item: Sendable, Codable {
         /// How the helper brings a source into Resolve. Written into the manifest so the Python side branches
         /// on what the source is, never on which of `pattern` / `path` happens to be set.
@@ -58,6 +88,8 @@ public enum ResolveSend {
         public var fps: String
         /// Clockwise display rotation in degrees; Resolve ignores the file's display matrix.
         public var rotation: Double
+        /// Nil for a clip nobody has reviewed.
+        public var review: Review?
 
         public init(name: String, route: Route, pattern: String?, path: String?, start: Int, end: Int,
                     audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
@@ -126,6 +158,8 @@ public enum ResolveSend {
         public var version: String?
         public var items: [Applied]?
         public var failures: [Failure]?
+        /// Clips that landed but lost some of their review: which, and what Resolve would not take.
+        public var reviewFailures: [Failure]?
     }
 
     /// Resolve, whether it is running or not. The free and Studio editions share this bundle identifier.
@@ -306,6 +340,8 @@ public enum ResolveSend {
                                   start: 0, end: frames - 1, audio: nil,
                                   zoomX: 1, zoomY: 1, fps: fps, rotation: rotation))
             }
+            // Every route above appends exactly one item or throws.
+            items[items.count - 1].review = Review(clip)
         }
         guard !items.isEmpty else { throw Err.failed("Nothing to send.") }
         if width == 0 || height == 0 { width = stillWidth; height = stillHeight }

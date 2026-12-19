@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Send to Resolve brings your review with it**: picks and rejects as flags, labels as clip colours, tags and
+  ratings as keywords, and notes as comments. Anything already set on a clip in Resolve is kept.
+
 ## 0.6.0 — 15 December 2026
 
 Grade MotionCam RAW clips and export finished movies, review every clip in one large viewer, and choose where
