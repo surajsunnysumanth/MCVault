@@ -718,6 +718,9 @@ private struct PhoneItemMenu: View {
             Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
                 .disabled(model.offloadRunning)
         }
+        Divider()
+        Button("Delete\(what) from Phone…", role: .destructive) { model.requestPhoneDelete(chosen) }
+            .disabled(model.offloadRunning || model.phoneDeleting)
     }
 }
 

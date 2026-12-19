@@ -80,6 +80,7 @@ struct LibraryView: View {
         .foregroundStyle(Theme.Text.primary)
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model).apertureSheet() }
+        .sheet(item: $model.pendingPhoneDelete) { PhoneDeleteSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingVolumeRemoval) { RemoveVolumeSheet(pending: $0, model: model).apertureSheet() }

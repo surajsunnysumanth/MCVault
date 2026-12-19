@@ -13,6 +13,8 @@ CLI="$PWD/.build/release/mcindex"
 D=$(mktemp -d /tmp/mcvault-phone-XXXX)
 trap '[ -n "${KEEP:-}" ] || rm -rf "$D"' EXIT
 export MCVAULT_ADB="$PWD/scripts/fakeadb/adb"
+# Never a real iPhone: no stand-in root, so none is attached.
+export MCVAULT_IDEVICE_DIR="$PWD/scripts/fakeidevice"; unset FAKE_IPHONE_ROOT
 export FAKE_ADB_ROOT="$D/phone"
 export FAKE_ADB_LOG="$D/adb.log"
 export MCVAULT_RECEIPTS_DIR="$D/receipts"

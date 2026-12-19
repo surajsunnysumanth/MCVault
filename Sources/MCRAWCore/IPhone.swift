@@ -1,7 +1,7 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// An iPhone on a USB cable, behind the same calls the phone page already makes for Android.
+/// An iPhone on a USB cable or the same Wi-Fi, behind the same calls the phone page already makes for Android.
 ///
 /// MotionCam Pro and Blackmagic Camera keep their recordings in their own app folders and share those folders
 /// with a trusted Mac: the ones the Finder lists under the phone's Files tab. `afcclient`, from the open-source
@@ -9,7 +9,8 @@ import UniformTypeIdentifiers
 ///
 /// The folders appear to the rest of the app as `/iPhone/MotionCam` and `/iPhone/Blackmagic Camera`, and an
 /// iPhone's serial carries `serialPrefix`, so `AndroidOffload`'s listing, preview and copy calls can tell whom
-/// they are asking. Nothing here writes to or deletes from an iPhone, and the adb path refuses its serials.
+/// they are asking. The adb path refuses its serials. Nothing here changes an iPhone except `delete`, which the
+/// person asks for by name and confirms.
 public enum IPhone {
     public static let serialPrefix = "iphone-"
 
@@ -50,9 +51,9 @@ public enum IPhone {
             case .noTool: return "reading an iPhone needs libimobiledevice: install it with `brew install libimobiledevice`"
             case .notReadable(let path): return "\(path) is not a camera folder on an iPhone"
             case .disconnected:
-                return "the iPhone is disconnected. Plug it straight into the Mac, not through a hub, and copy again"
+                return "the iPhone is disconnected. Plug it straight into the Mac, not through a hub, and try again"
             case .command(let why): return why
-            case .refused: return "MCVault does not delete from an iPhone"
+            case .refused: return "an Android command was aimed at an iPhone"
             }
         }
     }
@@ -80,9 +81,11 @@ public enum IPhone {
 
     /// One command on an app's shared folder. `afcclient` exits 0 even when the phone refuses, so its
     /// `Error:` line is what counts. `--` keeps `ls -l`'s flag from being read as one of its own.
-    static func afc(_ app: App, serial: String, _ args: [String], timeout: TimeInterval? = nil,
+    /// It waits for ever for a phone that is not there, so the link is looked up first.
+    static func afc(_ app: App, serial: String, _ args: [String], over known: Link? = nil, timeout: TimeInterval? = nil,
                     stall: AndroidOffload.StallWatch? = nil) throws -> String {
-        let out = try run("afcclient", ["-u", udid(serial), "--documents", app.bundle, "--"] + args,
+        guard let link = known ?? link(serial) else { throw Failure.disconnected }
+        let out = try run("afcclient", link.flag + ["-u", udid(serial), "--documents", app.bundle, "--"] + args,
                           timeout: timeout, stall: stall)
         if let why = errorLine(out) { throw Failure.command(why) }
         return out
@@ -95,38 +98,63 @@ public enum IPhone {
 
     // MARK: devices
 
-    /// The iPhones on USB. One that cannot be read yet is listed with the reason as its state, so a phone that
+    /// The iPhones on USB and on Wi-Fi. One that cannot be read yet is listed with the reason as its state, so a phone that
     /// is plugged in never just fails to appear.
     public static func devices() -> [AndroidOffload.Device] {
         func waiting(_ state: String) -> [AndroidOffload.Device] {
             onBus() ? [.init(serial: serialPrefix + "unknown", model: "iPhone", state: state)] : []
         }
         guard isAvailable else { return waiting(needsTool) }
-        let udids = attached()
-        if udids.isEmpty { return waiting(notAnswering) }
-        return udids.map { id in
-            let facts = (try? run("ideviceinfo", ["-u", id], timeout: 15)).map(parseInfo) ?? [:]
+        let found = links()
+        // A phone on the cable that only answers over Wi-Fi is still usable; only none at all needs explaining.
+        if found.isEmpty { return waiting(notAnswering) }
+        return found.sorted { $0.key < $1.key }.map { id, link in
+            let wireless = link == .wifi
+            // A sleeping phone stays listed on Wi-Fi without answering: do not hold up the others for long.
+            let facts = (try? run("ideviceinfo", link.flag + ["-u", id], timeout: wireless ? 6 : 15)).map(parseInfo) ?? [:]
             guard let type = facts["ProductType"], facts["DeviceName"] != nil else {
-                return .init(serial: serialPrefix + id, model: "iPhone", state: needsTrust)
+                return .init(serial: serialPrefix + id, model: "iPhone", state: wireless ? asleep : needsTrust, wireless: wireless)
             }
-            return .init(serial: serialPrefix + id, model: modelName(type), state: "device")
+            return .init(serial: serialPrefix + id, model: modelName(type), state: "device", wireless: wireless)
         }
     }
 
-    static let needsTool = "Needs libimobiledevice", notAnswering = "Replug the cable", needsTrust = "Unlock it, tap Trust"
+    static let needsTool = "Needs libimobiledevice", notAnswering = "Replug the cable", needsTrust = "Unlock it, tap Trust",
+        asleep = "Wi-Fi: wake the phone"
 
     /// The whole of what the sidebar's short state means, for its tooltip.
     public static func help(for state: String) -> String {
         switch state {
         case needsTool: "To read an iPhone, run `brew install libimobiledevice` in Terminal, then Refresh"
         case notAnswering: "macOS sees the iPhone but it is not answering. Unplug it, plug it straight into the Mac, then Refresh"
+        case asleep: "The iPhone is on this Wi-Fi network but not answering. Unlock it, or plug it in, then Refresh"
         default: "Unlock the iPhone, tap Trust if it asks, then Refresh"
         }
     }
 
-    static func attached() -> [String] {
-        ((try? run("idevice_id", ["-l"], timeout: 10)) ?? "")
+    /// How a phone is reached. Wi-Fi works for one that syncs over it ("Show this iPhone when on Wi-Fi" in the
+    /// Finder). On an iPhone XS it measured 2 to 2.5 MB/s, one file or four at a time, against 23 on the cable, so
+    /// the cable is used whenever there is one.
+    enum Link: Equatable {
+        case usb, wifi
+        var flag: [String] { self == .wifi ? ["-n"] : [] }
+    }
+
+    private static func ids(_ flag: String) -> [String] {
+        ((try? run("idevice_id", [flag], timeout: 10)) ?? "")
             .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    static func links() -> [String: Link] {
+        var out = Dictionary(ids("-n").map { ($0, Link.wifi) }, uniquingKeysWith: { a, _ in a })
+        for id in ids("-l") { out[id] = .usb }
+        return out
+    }
+
+    static func link(_ serial: String) -> Link? {
+        let id = udid(serial)
+        if ids("-l").contains(id) { return .usb }
+        return ids("-n").contains(id) ? .wifi : nil
     }
 
     /// Whether macOS sees an iPhone on the cable at all, which says why nothing else can.
@@ -151,7 +179,7 @@ public enum IPhone {
     }
 
     public static func storage(serial: String) throws -> AndroidOffload.Storage {
-        let facts = parseInfo(try run("ideviceinfo", ["-u", udid(serial), "-q", "com.apple.disk_usage"], timeout: 15))
+        let facts = parseInfo(try run("ideviceinfo", (link(serial)?.flag ?? []) + ["-u", udid(serial), "-q", "com.apple.disk_usage"], timeout: 15))
         guard let total = facts["TotalDiskCapacity"].flatMap({ Int64($0) }),
               let free = (facts["AmountDataAvailable"] ?? facts["TotalDataAvailable"]).flatMap({ Int64($0) }) else {
             throw Failure.command("the iPhone did not state its storage")
@@ -207,37 +235,40 @@ public enum IPhone {
     nonisolated(unsafe) static var stallLimit: TimeInterval = 20
     nonisolated(unsafe) static var returnLimit: TimeInterval = 15
 
-    /// Copy one file to `local`, replacing it. A cable that blinks gets one fresh start, from the beginning;
+    /// Copy one file to `local`, replacing it. A connection that blinks gets one fresh start, from the beginning: on
+    /// the cable if it comes back, else over Wi-Fi if the phone is there;
     /// whether the result is complete is for the caller to judge by size, as it is for adb.
     public static func pull(_ path: String, to local: URL, size: Int64?, serial: String) throws {
         guard let (app, remote) = resolve(path) else { throw Failure.notReadable(path) }
-        // `afcclient -u` waits for a phone that is not there, so ask first.
-        guard attached().contains(udid(serial)) else { throw Failure.disconnected }
+        guard var current = link(serial) else { throw Failure.disconnected }
         for attempt in 1 ... 2 {
             try? FileManager.default.removeItem(at: local)
             do {
-                _ = try afc(app, serial: serial, ["get", remote, local.path],
+                _ = try afc(app, serial: serial, ["get", remote, local.path], over: current,
                             stall: .init(file: local, limit: stallLimit))
                 guard let size, AndroidOffload.localSize(local) != size else { return }
                 throw Failure.command("the copy is incomplete")
             } catch {
-                let gone = !attached().contains(udid(serial))
                 let partial = (AndroidOffload.localSize(local) ?? 0) > 0
                 try? FileManager.default.removeItem(at: local)
                 // Only a copy that had begun is worth another go, and only once the phone is back.
-                guard attempt == 1, partial, !gone || waitForReturn(serial) else {
-                    throw gone ? Failure.disconnected : error
+                let now = link(serial)
+                guard attempt == 1, partial, let next = now == current ? now : waitForReturn(serial, on: current) else {
+                    throw now == nil ? Failure.disconnected : error
                 }
+                current = next
             }
         }
     }
 
-    private static func waitForReturn(_ serial: String) -> Bool {
+    /// The link the phone came back on, or whatever other one it has when the time is up.
+    private static func waitForReturn(_ serial: String, on wanted: Link) -> Link? {
         let deadline = Date().addingTimeInterval(returnLimit)
         while Date() < deadline {
-            if attached().contains(udid(serial)) { return true }
+            // The cable is welcome either way.
+            if let now = link(serial), now == wanted || now == .usb { return now }
             usleep(500_000)
         }
-        return false
+        return link(serial)
     }
 }

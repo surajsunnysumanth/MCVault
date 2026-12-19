@@ -353,7 +353,7 @@ extension LibraryModel {
                 if found.devices.contains(where: { $0.serial == s && $0.isUsable }) {
                     if phoneError?.hasPrefix("Phone disconnected") == true { reloadPhoneFolder() }
                 } else {
-                    phoneError = "Phone disconnected. Reconnect it by USB, unlock it, and press Refresh."
+                    phoneError = "Phone disconnected. Reconnect it, unlock it, and press Refresh."
                 }
             }
         }
@@ -1009,7 +1009,7 @@ extension LibraryModel {
     func requestTransfer(files: [AndroidOffload.RemoteFile], roots: [String], serial: String,
                          mode: AndroidOffload.Mode, origin: PendingTransfer.Origin,
                          stock: [StockCamera.StockItem] = []) {
-        guard !offloadRunning, !files.isEmpty || !stock.isEmpty else { return }
+        guard !offloadRunning, !phoneDeleting, !files.isEmpty || !stock.isEmpty else { return }
         let destination = URL(fileURLWithPath: NSString(string: offloadDestination).expandingTildeInPath)
         let pending = PendingTransfer(origin: origin, files: files, roots: roots, serial: serial,
                                       mode: mode, destination: destination, stock: stock)
@@ -1043,7 +1043,7 @@ extension LibraryModel {
     /// row state per file — and what landed is indexed afterwards: MotionCam by the scan the Options switch asks
     /// for, stock always, from this batch's own results.
     func startTransfer(_ p: PendingTransfer) {
-        guard !offloadRunning else { return }
+        guard !offloadRunning, !phoneDeleting else { return }
         // Again, in case the disk filled while the confirmation sheet was up.
         do { try checkSpace(p) } catch { offloadStatus = "Refusing to start: \(error)"; return }
 
@@ -1566,7 +1566,7 @@ struct PhonesSection: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .help("Look for USB phones again")
+                        .help("Look for phones again")
                     }
                 }
 
@@ -1616,7 +1616,7 @@ struct PhoneRow: View {
     @ObservedObject var model: LibraryModel
 
     /// adb names a network phone `host:port`; anything else came over the cable.
-    private var transport: String { device.serial.contains(":") ? "Network" : "USB" }
+    private var transport: String { device.wireless ? "Wi-Fi" : device.serial.contains(":") ? "Network" : "USB" }
 
     private var storageLine: String {
         "\(transport) · " + (storage.map { "\(model.bytes($0.free)) free of \(model.bytes($0.total))" } ?? "storage unknown")

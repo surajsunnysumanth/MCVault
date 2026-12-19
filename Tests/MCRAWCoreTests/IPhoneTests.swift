@@ -119,6 +119,69 @@ final class IPhoneTests: XCTestCase {
         XCTAssertThrowsError(try A.shell("rm -f '/iPhone/MotionCam/\(raw)'", serial: serial), "no adb command may name an iPhone")
     }
 
+    private func file(_ name: String) throws -> A.RemoteFile {
+        try XCTUnwrap(A.list(roots: IPhone.roots, serial: serial).files.first { $0.name == name })
+    }
+
+    func testDeleteTakesOnlyWhatWasAskedFor() throws {
+        let chosen = [try file(log), try file(bmd)]
+        XCTAssertEqual(A.deleteFromPhone(chosen, serial: serial), [.deleted, .deleted])
+        XCTAssertEqual(A.list(roots: IPhone.roots, serial: serial).files.map(\.name), [raw])
+        XCTAssertEqual(try String(contentsOf: phone.appendingPathComponent("removed"), encoding: .utf8),
+                       "/Documents/Recordings/\(log)\n/Documents/Media/\(bmd)\n")
+        XCTAssertEqual(A.deleteFromPhone(chosen, serial: serial), [.gone, .gone])
+    }
+
+    func testDeleteLeavesAChangedFileAFolderAndAnythingOutside() throws {
+        let before = phoneFiles()
+        let f = try file(raw)
+        for wrong in [A.RemoteFile(path: f.path, size: f.size + 1), .init(path: "/iPhone/MotionCam", size: 0),
+                      .init(path: "/iPhone/MotionCam/../x.mcraw", size: 1), .init(path: "/sdcard/DCIM/x.mcraw", size: 1)] {
+            let answer = A.deleteFromPhone([wrong], serial: serial)[0]
+            XCTAssertFalse(answer.isOff, "\(wrong.path): \(answer)")
+        }
+        XCTAssertEqual(phoneFiles(), before)
+    }
+
+    func testARefusedDeleteIsNotReportedAsDone() throws {
+        try arm("norm", 1)
+        let f = try file(raw)
+        XCTAssertFalse(A.deleteFromPhone([f], serial: serial)[0].isOff)
+        try FileManager.default.removeItem(at: phone.appendingPathComponent("norm"))
+        try arm("unplugged", 1)
+        XCTAssertFalse(A.deleteFromPhone([f], serial: serial)[0].isOff, "a phone that is not there has deleted nothing")
+    }
+
+    func testWiFiIsUsedOnlyWithoutTheCable() throws {
+        try arm("wifi", 1)
+        XCTAssertEqual(IPhone.devices().map(\.wireless), [false], "one phone, on the cable")
+        try arm("unplugged", 1)
+        let found = IPhone.devices()
+        XCTAssertEqual(found.map(\.serial), [serial], "the same phone, the same serial")
+        XCTAssertEqual(found.map(\.wireless), [true])
+        let report = copy(A.list(roots: IPhone.roots, serial: serial).files)
+        XCTAssertEqual(report.copied, 3, "\(report.messages)")
+        XCTAssertEqual(A.deleteFromPhone([try file(bmd)], serial: serial), [.deleted])
+        setenv("FAKE_IPHONE_LOCKED", "1", 1)
+        XCTAssertEqual(IPhone.devices().map(\.state), [IPhone.asleep])
+    }
+
+    /// The cable is pulled out half-way and stays out: the file is finished over Wi-Fi.
+    func testACopyGoesOnOverWiFiWhenTheCableIsPulled() throws {
+        IPhone.returnLimit = 1
+        try arm("wifi", 1); try arm("drop", 1700)
+        let f = try file(raw)
+        let report = A.transfer([f], sourceRoots: IPhone.roots, to: dest, serial: serial, mode: .copy, verifyHash: false,
+                                fileStarted: { [phone] _, _ in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) {
+                while !FileManager.default.fileExists(atPath: phone!.appendingPathComponent("gone").path) { usleep(5_000) }
+                try? Data("1".utf8).write(to: phone!.appendingPathComponent("unplugged"))
+            }
+        })
+        XCTAssertEqual(report.copied, 1, "\(report.messages)")
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("20261219/\(raw)")).count, 5000)
+    }
+
     /// The cable blinks part-way: the phone comes back by itself and the file starts again from the beginning.
     func testADroppedCopyIsRetriedOnceAndComesOutWhole() throws {
         for how in ["drop", "hang"] {
