@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Auto and a grey picker in Develop**: Auto sets the white balance from what looks grey in the frame, or the exposure
+  from how bright it is. With Pick grey, click anything white or grey in the picture and its tint is removed. Both
+  move the ordinary sliders, so you can adjust from there, and both work on RAW and log clips.
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.

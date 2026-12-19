@@ -156,6 +156,7 @@ cd MCVault
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
+- Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
 - Blackmagic Camera clips that have been renamed are not recognised.

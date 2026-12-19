@@ -54,6 +54,8 @@ final class LivePlayerController: NSObject, ObservableObject {
         }
     }
 
+    /// The frames just shown, as the decoder gave them: what Auto and the grey picker read. One per clip.
+    private(set) var tap = FrameTap()
     private var source: LiveFrameSource?
     private var path: String = ""
     private var sourceWidth: Int = 0
@@ -110,6 +112,7 @@ final class LivePlayerController: NSObject, ObservableObject {
         self.maxWidth = maxWidth
         stop()
         self.input = input
+        tap = FrameTap()
         self.frameCount = frameCount
         self.path = path
         self.sourceWidth = width
@@ -132,6 +135,7 @@ final class LivePlayerController: NSObject, ObservableObject {
     private func startLoop() {
         let src = LiveFrameSource()
         src.renderer = renderer
+        src.tap = tap
         src.highlightRecovery = highlightRecovery
         src.wantsMovieSound = ClipAudioCache.audio(for: path) == nil
         source = src
@@ -293,6 +297,12 @@ final class LivePlayerController: NSObject, ObservableObject {
         source?.stop()
         source = nil
         presenter.pause()
+    }
+
+    /// Come to rest on the frame on screen. A seek still decoding its frame is let finish, then held: pausing it would
+    /// leave the old picture up.
+    func hold() {
+        if isSeeking { holdAfterFirstFrame = true } else { pause() }
     }
 
     /// Continue from the frame that is on screen. The presenter restarts its clock (and the audio) at

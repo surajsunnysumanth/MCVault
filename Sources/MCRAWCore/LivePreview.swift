@@ -171,6 +171,8 @@ public final class LiveFrameSource {
 
     /// Set by `start`: a DirectLog movie's log, decoded by ffmpeg; nil is a raw container through the engine.
     public private(set) var input: DirectLogCST.Profile?
+    /// Keeps a small copy of each delivered frame's light, for Auto and the grey picker. Set before `start`.
+    public var tap: FrameTap?
     /// False skips fetching a movie's sound (a caller that has it already, or wants one frame).
     public var wantsMovieSound = true
 
@@ -551,6 +553,8 @@ public final class LiveFrameSource {
                         let pb = try pending.wait()
                         if !self.stopped {
                             self.framesDelivered += 1
+                            self.tap?.take(slot.bytes, width: inW, height: inH, rotation: rotation, input: self.input,
+                                           frame: startedAt + self.framesDelivered - 1)
                             self.onPixelBuffer?(pb)
                         }
                     } catch {

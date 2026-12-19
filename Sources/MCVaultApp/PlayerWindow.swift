@@ -102,6 +102,8 @@ struct ExpandedPlayerSheet: View {
     @State private var showExport = false
     @State private var zoom: Double?          // nil: fit; else image pixels per screen pixel (1 = 100%)
     @State private var focus = CGPoint(x: 0.5, y: 0.5)
+    /// Mirrors `DevelopState.picking`, so a slider drag does not redraw the whole sheet.
+    @State private var picking = false
     @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     init(request: ExpandedPlayerRequest, model: LibraryModel) {
@@ -200,6 +202,8 @@ struct ExpandedPlayerSheet: View {
             if media == .live { live.look = develops ? model.develop.look(for: clip, fallback: new, inDevelop: true) : new }
         }
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
+        .onReceive(model.develop.$picking) { picking = $0 }
+        .onChange(of: tabChoice) { _, _ in model.develop.setPicking(false) }
         .onDisappear { close() }
     }
 
@@ -311,6 +315,7 @@ struct ExpandedPlayerSheet: View {
         switch media {
         case .live:
             if develops { model.develop.attachSheet(live, clip: clip) }
+            if AppSnapshot.active, AppSnapshot.armPicker { model.develop.setPicking(true) }
             if FileManager.default.fileExists(atPath: clip.path) { start() }
         case .movie:
             openMovie(at: 0)
@@ -396,7 +401,7 @@ struct ExpandedPlayerSheet: View {
                     dismiss()
                 }
                 .buttonStyle(SheetButtonStyle(kind: .plain))
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(picking ? nil : .cancelAction)   // Escape puts the picker away first
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -408,7 +413,8 @@ struct ExpandedPlayerSheet: View {
                     .padding(.bottom, 10)
             }
 
-            ZoomStage(pixels: pixelSize, zoom: $zoom, focus: $focus) { viewer }
+            ZoomStage(pixels: pixelSize, zoom: $zoom, focus: $focus,
+                      pick: picking && media == .live ? { model.develop.pickGrey(at: $0) } : nil) { viewer }
                 .frame(maxWidth: .infinity)
                 .frame(height: 558)
                 .background(Color.black)
@@ -416,6 +422,7 @@ struct ExpandedPlayerSheet: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
                 .overlay(alignment: .topTrailing) { zoomBadge.padding(10) }
+                .overlay(alignment: .top) { if picking { pickerHint.padding(10) } }
                 .padding(.horizontal, 22)
 
             VStack(spacing: 10) {
@@ -597,6 +604,24 @@ struct ExpandedPlayerSheet: View {
                           : "Back to the whole picture (Z)")
     }
 
+    /// Over the picture while the grey picker is armed: what to click, and the way out.
+    private var pickerHint: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "eyedropper").font(.system(size: 11))
+            Text("Click something white or grey")
+                .font(Theme.Typography.system(12))
+            Button("Cancel") { model.develop.setPicking(false) }
+                .buttonStyle(.plain)
+                .font(Theme.Typography.system(12))
+                .foregroundStyle(.white.opacity(0.7))
+                .keyboardShortcut(.cancelAction)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Capsule().fill(Color.black.opacity(0.75)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+    }
+
     @ViewBuilder private var zoomBadge: some View {
         if let zoom {
             Menu {
@@ -658,6 +683,8 @@ struct ZoomStage<Content: View>: View {
     @Binding var zoom: Double?
     /// The image point (0…1 on each axis) at the centre of the frame.
     @Binding var focus: CGPoint
+    /// Set while the grey picker is armed: a click picks that point instead of zooming.
+    var pick: ((CGPoint) -> Void)?
     @ViewBuilder let content: () -> Content
     @Environment(\.displayScale) private var displayScale
     @State private var dragFrom: CGPoint?
@@ -673,6 +700,9 @@ struct ZoomStage<Content: View>: View {
                 .position(x: geo.size.width / 2 + (0.5 - f.x) * size.width,
                           y: geo.size.height / 2 + (0.5 - f.y) * size.height)
                 .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { tap in
+                    if let p = PicturePoint.at(tap.location, frame: geo.size, size: size, focus: f) { pick?(p) }
+                }, including: pick != nil ? .all : .subviews)
                 .gesture(SpatialTapGesture(count: 2).onEnded { tap in
                     if zoom == nil {
                         // The point under the pointer comes to the middle at 100%.
@@ -684,7 +714,7 @@ struct ZoomStage<Content: View>: View {
                         zoom = nil
                         focus = CGPoint(x: 0.5, y: 0.5)
                     }
-                })
+                }, including: pick == nil ? .all : .subviews)
                 .simultaneousGesture(DragGesture(minimumDistance: 2).onChanged { drag in
                     guard zoom != nil else { return }
                     let start = dragFrom ?? f
@@ -693,9 +723,11 @@ struct ZoomStage<Content: View>: View {
                                             y: start.y - drag.translation.height / size.height),
                                     size: size, frame: geo.size)
                 }.onEnded { _ in dragFrom = nil })
-                .onHover { inside in
-                    guard zoom != nil else { return }
-                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active: (pick != nil ? NSCursor.crosshair : zoom != nil ? .openHand : .arrow).set()
+                    case .ended: NSCursor.arrow.set()
+                    }
                 }
         }
         .clipped()
