@@ -36,6 +36,26 @@ struct ResolveSendTests {
         #expect(m.items.map(\.name) == ["A", "B2", "B10", "NoTime", "C"])
     }
 
+    @Test func reviewTravelsInResolvesTerms() throws {
+        var pick = movie(id: 1)
+        pick.flag = 1; pick.rating = 4; pick.label = "red"
+        pick.tags = "night, b-roll,, Night "; pick.notes = "  Best take\n"
+        var reject = movie(id: 2)
+        reject.path = "/x/B.mov"; reject.flag = -1; reject.rating = 1
+        var plain = movie(id: 3)
+        plain.path = "/x/C.mov"; plain.tags = " , "; plain.notes = " "
+        let m = try ResolveSend.manifest(for: [pick, reject, plain], project: "P", timeline: "T", bin: nil,
+                                         useCurrentProject: false, rotations: [:])
+        let first = try #require(m.items[0].review)
+        #expect(first.flag == "Green")
+        #expect(first.color == "Pink", "Resolve has no red clip colour")
+        #expect(first.keywords == ["night", "b-roll", "4 stars"])
+        #expect(first.comments == "Best take")
+        #expect(m.items[1].review?.flag == "Red")
+        #expect(m.items[1].review?.keywords == ["1 star"])
+        #expect(m.items[2].review == nil, "nothing decided, nothing sent")
+    }
+
     @Test func movieTravelsAsItsOwnFile() throws {
         let clip = movie()
         let m = try ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil,

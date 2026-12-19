@@ -196,6 +196,9 @@ case "resolve":
         let outcome = try ResolveSend.send(manifest)
         print("sent \(outcome.items?.count ?? clips.count) clip(s) to \(outcome.project ?? "Resolve")")
         if let failures = outcome.failures, !failures.isEmpty { print("\(failures.count) could not be imported") }
+        for lost in outcome.reviewFailures ?? [] {
+            print("\(lost.name ?? "?"): Resolve did not take \(lost.error ?? "some review details")")
+        }
     } catch { print("\(error.localizedDescription)"); exit(1) }
     exit(0)
 

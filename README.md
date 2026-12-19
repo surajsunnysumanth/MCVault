@@ -101,7 +101,8 @@ your footage or in MCVault's own folder. When you want to grade the original sen
 present a RAW clip to Resolve as a DNG sequence — a series of standard raw photo files, one per frame —
 and it can export a single frame as a DNG still. DirectLog files are ordinary movies, so they go into
 Resolve as they are. MLV clips are presented as DNG sequences the same way, with their own sampling and
-rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline. The
+rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline, in shooting order
+and with your picks, labels, ratings, tags and notes. The
 phone's stock camera travels the same road: stock video arrives as a movie, and stock stills arrive as stills
 on the timeline, not as DNG frames.
 

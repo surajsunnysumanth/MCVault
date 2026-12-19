@@ -2030,6 +2030,19 @@ struct ResolveSendSheet: View {
                             .padding(.top, 10)
                     }
 
+                    let reviewed = clips.filter { ResolveSend.Review($0) != nil }
+                    if !reviewed.isEmpty {
+                        section("Review details", note: "\(reviewed.count) of \(clips.count)") {
+                            Text("Picks arrive as green flags and rejects as red, labels as clip colours"
+                                 + (reviewed.contains { $0.label?.lowercased() == "red" } ? " (red as pink, its nearest)" : "")
+                                 + ", tags and ratings as keywords, and notes as comments. Anything already set on "
+                                 + "a clip in Resolve is kept.")
+                                .font(Theme.Typography.system(12))
+                                .foregroundStyle(Theme.Text.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+
                     if Set(clips.compactMap(\.fps)).count > 1 {
                         ApertureNotice(text: Text("Frame rates differ across the selection: ").fontWeight(.medium)
                             .foregroundStyle(Theme.Text.primary)
