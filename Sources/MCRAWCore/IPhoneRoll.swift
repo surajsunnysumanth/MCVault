@@ -48,6 +48,8 @@ public enum IPhoneRoll {
         var duration: TimeInterval = 0
         var created: Date?
         var degrees: Int?
+        /// The phone itself says other files belong to it.
+        var linked = false
         var path: String { root + "/" + folder + "/" + name }
     }
 
@@ -112,6 +114,20 @@ public enum IPhoneRoll {
         case "mp4", "m4v": "video/mp4"
         case let other: (StockCamera.stillExtensions.contains(other) ? "image/" : "video/") + other
         }
+    }
+
+    /// Whether deleting this item would take something with it that the phone page does not list as part of it: the
+    /// motion of a Live Photo, the record of an edit (`IMG_0001.AAE`, `IMG_E0001.JPG`), the other half of a RAW pair.
+    static func hasOtherParts(_ path: String, serial: String) throws -> Bool {
+        let photos = try reader.photos(serial: serial).photos
+        guard let item = photos.first(where: { $0.path == path }) else { throw Failure.gone }
+        return item.linked || photos.contains { $0.path != path && $0.folder == item.folder && shotName($0.name) == shotName(item.name) }
+    }
+
+    /// `IMG_E0001.JPG` is the edited `IMG_0001.HEIC`.
+    static func shotName(_ name: String) -> String {
+        (name as NSString).deletingPathExtension.uppercased()
+            .replacingOccurrences(of: "_[EO]([0-9]+)$", with: "_$1", options: .regularExpression)
     }
 
     // MARK: one item
@@ -278,7 +294,8 @@ final class CameraRoll: NSObject, IPhoneRoll.Reader, @unchecked Sendable {
             (Self.files(phone).map { f in
                 IPhoneRoll.Photo(folder: f.parentFolder?.name ?? "DCIM", name: f.name ?? "", size: Int64(f.fileSize), type: f.uti ?? "",
                                  width: f.width, height: f.height, duration: f.duration, created: f.creationDate,
-                                 degrees: Self.degrees(f.orientation))
+                                 degrees: Self.degrees(f.orientation),
+                                 linked: f.sidecarFiles?.isEmpty == false || f.pairedRawImage != nil)
             }, phone.camera.iCloudPhotosEnabled)
         }
     }
@@ -404,8 +421,8 @@ extension CameraRoll: ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
 // MARK: - A stand-in
 
 /// `FAKE_IPHONE_ROOT/Camera Roll/<folder>/<file>` as the roll of the iPhone `scripts/fakeidevice` plays. Files beside
-/// `Camera Roll` steer it: `locked` and `wifi-only` refuse as the phone would, `short` ends copies half-way, `norm`
-/// refuses deletes, `cloud` says some photos are only in iCloud.
+/// `Camera Roll` steer it: `locked` and `wifi-only` refuse as the phone would, `short` ends copies half-way, `flaky`
+/// changes a byte of every second copy, `norm` refuses deletes, `cloud` says some photos are only in iCloud.
 struct FolderRoll: IPhoneRoll.Reader {
     private var phone: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["FAKE_IPHONE_ROOT"] ?? "/nonexistent") }
     private func has(_ name: String) -> Bool { FileManager.default.fileExists(atPath: phone.appendingPathComponent(name).path) }
@@ -437,6 +454,7 @@ struct FolderRoll: IPhoneRoll.Reader {
         guard var data = try? Data(contentsOf: file(path)) else { throw IPhoneRoll.Failure.gone }
         if let size, Int64(data.count) != size { throw IPhoneRoll.Failure.changed }
         if has("short") { data = data.prefix(data.count / 2) }
+        if has("flaky"), local.pathExtension == "mcvault-check", !data.isEmpty { data[data.startIndex] ^= 1 }
         try data.write(to: local)
     }
 

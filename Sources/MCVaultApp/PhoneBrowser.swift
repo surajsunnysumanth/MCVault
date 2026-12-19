@@ -1023,7 +1023,6 @@ extension LibraryModel {
     /// The phone page's Copy / Offload button: the selection split by source.
     func requestPhoneBatch(_ entries: [AndroidOffload.RemoteEntry], mode: AndroidOffload.Mode) {
         guard let serial = selectedPhone else { return }
-        let mode = IPhone.isIPhone(serial) ? .copy : mode
         let batch = PhoneGallery.batch(entries)
         guard !batch.isEmpty else { return }
         // Every root of the phone, not just the one in view: a selection may span DCIM and Documents, and
@@ -1034,7 +1033,7 @@ extension LibraryModel {
 
     private func checkSpace(_ p: PendingTransfer) throws {
         try PhoneGallery.checkSpace(PhoneGallery.Batch(motionCam: p.files, stock: p.stock), source: p.source,
-                                    sourceRoots: p.roots, destination: p.destination, mode: p.mode)
+                                    sourceRoots: p.roots, destination: p.destination, mode: p.mode, serial: p.serial)
     }
 
     /// One batch on the phone page, whatever its sources: the MotionCam files through `AndroidOffload.transfer`
@@ -1799,6 +1798,7 @@ struct OffloadConfirmSheet: View {
     var body: some View {
         let stock = pending.stock.count
         let n = pending.files.count + stock
+        let iPhone = IPhone.isIPhone(pending.serial)
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -1809,11 +1809,11 @@ struct OffloadConfirmSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text("This cannot be undone.")
                         .font(.system(size: 12, weight: .medium))
-                    Text("Each file is deleted only after its copy in \(pending.destination.path) matches the phone's size and md5. A file that fails either check stays on the phone. A receipt of every file is written to \(ReceiptStore.directory.path).")
+                    Text("\(iPhone ? "Each file is read from the iPhone twice, and deleted only after both readings match" : "Each file is deleted only after its copy matches the phone's size and md5"). Copies go to \(pending.destination.path). A file that fails either check stays on the phone. A receipt of every file is written to \(ReceiptStore.directory.path).")
                         .font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     if stock > 0 {
-                        Text("\(stock == n ? (n == 1 ? "This is" : "These are") : "\(stock) of these \(stock == 1 ? "is" : "are")") from the phone’s own camera roll. Deleted files skip the gallery’s Trash, and a gallery that syncs to the cloud may remove them there too.")
+                        Text("\(stock == n ? (n == 1 ? "This is" : "These are") : "\(stock) of these \(stock == 1 ? "is" : "are")") from the phone’s own camera roll. Deleted files skip the gallery’s Trash, and a gallery that syncs to the cloud may remove them there too.\(iPhone ? " Live Photos and edited photos are copied but stay on the iPhone, because deleting one also deletes the motion or the edits." : "")")
                             .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Status.warning)
                             .fixedSize(horizontal: false, vertical: true)
                     }

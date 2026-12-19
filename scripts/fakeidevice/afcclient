@@ -40,6 +40,8 @@ elif cmd[0] == "get":
             open(os.path.join(root, "gone"), "w").write("2")
             if how == "hang": time.sleep(600)
             sys.exit(130)
+    # A link that garbles the second reading of an Offload.
+    if os.path.exists(os.path.join(root, "flaky")) and cmd[2].endswith(".mcvault-check"): data = bytes([data[0] ^ 1]) + data[1:]
     open(cmd[2], "wb").write(data)
     sys.stdout.write("100% (29.0 MB/s)\r")
 elif cmd[0] == "rm" and len(cmd) == 2:

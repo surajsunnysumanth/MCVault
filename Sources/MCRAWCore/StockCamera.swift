@@ -2,7 +2,7 @@ import Foundation
 
 /// The phone's own camera roll — what the stock camera app (Samsung Camera, Pixel Camera, …) wrote to
 /// `DCIM/Camera` — read from Android's MediaStore, and copied or offloaded. An iPhone's camera roll is read by
-/// `IPhoneRoll` and shares everything here after the listing, except Offload.
+/// `IPhoneRoll` and shares everything here after the listing.
 ///
 /// This is deliberately a separate source from the MotionCam roots (`AndroidOffload`):
 ///
@@ -717,7 +717,7 @@ public enum StockCamera {
             try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: part)
             started(part)
-            try A.run(["pull", item.remotePath, part.path], serial: serial)
+            try A.pull(item.remotePath, to: part, size: item.size, serial: serial)
             evidence.pull = .pulled(localSize: A.localSize(part) ?? -1)
         } catch {
             evidence.pull = .failed("\(error)")
@@ -744,6 +744,17 @@ public enum StockCamera {
         // The marker carries what MediaStore knew (who shot it, when), and that goes with the phone's file.
         do { try Marker.record(item, at: target) } catch {
             result.note = "copied and verified, but kept on the phone: stock marker not written: \(error)"
+            return result
+        }
+        if let serial, IPhone.isIPhone(serial) {
+            do {
+                if try IPhoneRoll.hasOtherParts(item.remotePath, serial: serial) {
+                    result.note = "copied, and kept on the iPhone: deleting it would also delete its Live Photo motion or its edits, which are not copied"
+                } else {
+                    try A.removeFromIPhone(A.RemoteFile(path: item.remotePath, size: item.size, mtime: nil), serial: serial)
+                    result.phoneDeleted = true
+                }
+            } catch { result.note = "copied and verified, but the phone copy could not be removed: \(error)" }
             return result
         }
         do {

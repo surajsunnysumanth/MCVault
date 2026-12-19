@@ -148,7 +148,8 @@ cd MCVault
 
 - It is not notarised by Apple, so the first launch needs right-click → Open.
 - It runs on macOS only, not Windows or Linux.
-- It does not offer Offload for an iPhone, and checks each copy from one by size, not MD5. An iPhone's own photos and
+- An iPhone cannot give a checksum, so Copy checks each file by size, and Offload reads each file twice before deleting it. Live Photos
+  and edited photos are copied but stay on the iPhone. An iPhone's own photos and
   videos can only be read over the cable with the phone unlocked; anything kept only in iCloud is not listed.
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
