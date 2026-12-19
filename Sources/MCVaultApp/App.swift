@@ -1258,6 +1258,9 @@ final class LibraryModel: ObservableObject {
     @Published var phoneStockError: String?
     /// The STOCK source chip: stock items are rows of the gallery's MotionCam home views while it is lit.
     @Published var phoneStockShown = true
+    /// The phone folders the source bar has switched off. Starts empty on every visit, so footage is never
+    /// missing because of something unticked days ago.
+    @Published var phoneHiddenRoots: Set<String> = []
     /// Bumped by every refresh and by leaving the phone: an answer for an older ticket is dropped.
     var phoneStockToken = 0
 

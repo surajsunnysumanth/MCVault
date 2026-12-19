@@ -63,6 +63,18 @@ extension AndroidOffload {
         return last.isEmpty ? r : last
     }
 
+    /// What each root is called beside the others. MotionCam's folders are told apart by where they are
+    /// (`DCIM`, `Documents`), which says nothing once another app's folder in DCIM is listed too: then they
+    /// carry the app's name, with the place only when MotionCam has several.
+    public static func sourceName(_ root: String, among roots: [String]) -> String {
+        func isBlackmagic(_ r: String) -> Bool { (trimSlash(r) as NSString).lastPathComponent == "Blackmagic Camera" }
+        if isBlackmagic(root) { return "Blackmagic" }
+        guard roots.contains(where: isBlackmagic) else { return sourceName(root) }
+        let name = sourceName(root)
+        if roots.filter({ !isBlackmagic($0) }).count < 2 || name == "MotionCam" { return "MotionCam" }
+        return "MotionCam \(name)"
+    }
+
     /// The deepest folder holding every root: `/sdcard` for `DCIM/MotionCam` and `Documents/MotionCam`.
     public static func commonParent(_ roots: [String]) -> String {
         let parts = roots.map { trimSlash($0).split(separator: "/").map(String.init) }

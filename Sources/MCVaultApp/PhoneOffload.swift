@@ -379,11 +379,11 @@ struct PhoneBrowserView: View {
         if model.phoneShowingCombined {
             // Where they are, so a second folder is never a secret: "7 in DCIM · 22 in Documents".
             let roots = model.phoneCurrentRoots
-            let parts = roots.map { root -> String in
+            let parts = roots.filter(model.isPhoneSourceShown).map { root -> String in
                 let n = clips.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count
-                return "\(n) in \(AndroidOffload.sourceName(root))"
+                return "\(n) in \(AndroidOffload.sourceName(root, among: roots))"
             }
-            t = t + Text(" · " + parts.joined(separator: " · "))
+            if !parts.isEmpty { t = t + Text(" · " + parts.joined(separator: " · ")) }
         } else {
             t = t + Text(" in this folder")
         }
@@ -461,7 +461,7 @@ struct PhoneBrowserView: View {
                       : reachable ? "Open \(crumb.name)" : "Above the source folder; change it from ⋯ to browse here")
             }
             Spacer(minLength: Theme.Space.m)
-            if model.phoneHasManyRoots || model.phoneStockEnabledHere { sourcePicker }
+            if model.phoneShowingSources, model.phoneHasManyRoots || model.phoneStockEnabledHere { sourceBar }
             (Text("\(chosen.count) of \(model.phoneVisibleClips.count) selected")
                 .fontWeight(.semibold).foregroundStyle(Theme.Accent.text)
              + Text(chosen.isEmpty ? "" : " · \(model.bytes(chosen.reduce(0) { $0 + $1.size }))"))
@@ -476,84 +476,71 @@ struct PhoneBrowserView: View {
         .padding(.top, BrowserMetrics.filtersTop)
     }
 
-    /// `ALL · DCIM · DOCUMENTS ┊ STOCK`: which MotionCam folder the browser shows, and whether the phone's own
-    /// camera roll is listed with it. All is the default and is always one click away; a single folder is a
-    /// filter, not a different place to have to find. STOCK (only when the phone has the source switched on)
-    /// is a separate switch: lit, the stock items are rows of the MotionCam home view, tagged STOCK.
-    private var sourcePicker: some View {
+    /// `Show ☑ MotionCam 7 ☑ Blackmagic 12 ☐ Stock 263`: one checkbox per source, each on its own. A ticked
+    /// source is listed, an unticked one is not, and "Show all" appears only while something is hidden.
+    private var sourceBar: some View {
         let roots = model.phoneCurrentRoots
-        let here = AndroidOffload.sourceRoot(for: model.phoneFolder, in: roots)
-        let counts = model.selectedPhone.map { model.phoneClipFiles[$0] ?? [] } ?? []
-        return HStack(spacing: 2) {
-            if model.phoneHasManyRoots {
-                chip("All", count: nil, on: model.phoneShowingCombined) { model.openPhoneFolder(LibraryModel.phoneCombined) }
-                    .help("Every MotionCam and Blackmagic Camera folder on the phone, together")
-                ForEach(roots, id: \.self) { root in
-                    let n = counts.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count
-                    chip(AndroidOffload.sourceLabel(root), count: n, on: here == root && !model.phoneShowingCombined) {
-                        model.openPhoneFolder(root)
-                    }
-                    .help("Only \(root)")
-                }
-            } else if let root = roots.first {
-                chip(model.phoneHomeName, count: counts.count, on: model.phoneAtHome) { model.openPhoneHome() }
-                    .help("The phone’s \(model.phoneHomeName) folder (\(root))")
+        let files = model.selectedPhone.map { model.phoneClipFiles[$0] ?? [] } ?? []
+        return HStack(spacing: 10) {
+            if model.phoneSourcesHidden {
+                Button("Show all") { model.showAllPhoneSources() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.Text.primary)
+                    .underline()
+                    .help("Tick every source again")
+            } else {
+                Text("Show").foregroundStyle(Theme.Text.tertiary)
+            }
+            ForEach(roots, id: \.self) { root in
+                sourceCheck(root, name: model.phoneHasManyRoots ? AndroidOffload.sourceName(root, among: roots) : model.phoneHomeName,
+                            count: files.filter { AndroidOffload.sourceRoot(for: $0.path, in: roots) == root }.count,
+                            detail: root)
             }
             if model.phoneStockEnabledHere {
-                Rectangle().fill(Theme.Surface.hairline).frame(width: Theme.Layout.stroke, height: 12)
-                    .padding(.horizontal, 3)
-                stockChip
+                sourceCheck(PhoneGallery.stockSource, name: "Stock",
+                            count: model.phoneStockListing[model.selectedPhone ?? ""] == nil ? nil : model.phoneStockItemsHere.count,
+                            detail: "the phone’s own camera roll, DCIM/Camera · copy only",
+                            loading: model.phoneStockLoading, failed: model.phoneStockError != nil)
             }
         }
-        .padding(2)
-        .background(Capsule().fill(Theme.Surface.field))
+        .font(Theme.Typography.system(Theme.Typography.caption))
+        .lineLimit(1)
         .fixedSize()
+        .padding(.trailing, Theme.Space.s)
     }
 
-    /// `STOCK 14`: the stock source in or out of the view. A spinner while MediaStore is asked, a warning
-    /// glyph when it could not answer (the reason is in the header).
-    private var stockChip: some View {
-        let items = model.phoneStockItemsHere
-        let on = model.phoneStockIncluded
-        return Button { model.togglePhoneStockSource() } label: {
-            HStack(spacing: 4) {
-                Text("STOCK")
-                if model.phoneStockLoading {
+    /// A spinner stands in for the count while the source is read; a warning glyph when it could not be (the
+    /// reason is in the header).
+    private func sourceCheck(_ source: String, name: String, count: Int?, detail: String,
+                             loading: Bool = false, failed: Bool = false) -> some View {
+        let on = model.isPhoneSourceShown(source)
+        return Button {
+            if NSEvent.modifierFlags.contains(.option) { model.showOnlyPhoneSource(source) } else { model.togglePhoneSource(source) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                Text(name).foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                if loading {
                     Spinner(size: 8, line: 1.2)
-                } else if model.phoneStockError != nil {
+                } else if failed {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.Status.warning)
-                } else if model.phoneStockListing[model.selectedPhone ?? ""] != nil {
-                    Text("\(items.count)").foregroundStyle(on ? Theme.Text.secondary : Theme.Text.tertiary)
+                } else if let count {
+                    Text("\(count)").monospacedDigit().foregroundStyle(on ? Theme.Text.secondary : Theme.Text.tertiary)
                 }
             }
-            .font(Theme.Typography.mono(9.5))
-            .tracking(Theme.Typography.tracking(0.08, size: 9.5))
-            .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
-            .padding(.horizontal, 8)
             .frame(height: 20)
-            .background(Capsule().fill(on ? Theme.Accent.selection : .clear))
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(on ? "Stock camera (DCIM/Camera) is listed with the other cameras — click to hide it"
-                 : "List the phone’s own camera roll (DCIM/Camera) here, tagged STOCK · copy only")
-    }
-
-    private func chip(_ title: String, count: Int?, on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text(title.uppercased())
-                if let count { Text("\(count)").foregroundStyle(on ? Theme.Text.secondary : Theme.Text.tertiary) }
-            }
-            .font(Theme.Typography.mono(9.5))
-            .tracking(Theme.Typography.tracking(0.08, size: 9.5))
-            .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(Capsule().fill(on ? Theme.Accent.selection : .clear))
-            .contentShape(Capsule())
+        .contextMenu {
+            Button("Show Only \(name)") { model.showOnlyPhoneSource(source) }
+            Button("Show All") { model.showAllPhoneSources() }.disabled(!model.phoneSourcesHidden)
         }
-        .buttonStyle(.plain)
+        .accessibilityLabel("Show \(name)")
+        .accessibilityValue(on ? "on" : "off")
+        .help("\(on ? "Shown" : "Hidden"): \(detail). Click to \(on ? "hide" : "show") it, ⌥-click to show only this")
     }
 
     // MARK: content
@@ -585,6 +572,14 @@ struct PhoneBrowserView: View {
                 Text("Reading \(model.phoneFolderTitle)…")
                     .font(Theme.Typography.system(Theme.Typography.caption))
                     .foregroundStyle(Theme.Text.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if model.phoneVisible.isEmpty, model.search.isEmpty, model.phoneShowingSources, model.phoneSourcesHidden {
+            VStack(spacing: Theme.Space.m) {
+                Text("Nothing in the sources you’re showing")
+                    .font(Theme.Typography.system(Theme.Typography.body))
+                    .foregroundStyle(Theme.Text.tertiary)
+                GhostButton(title: "Show All Sources", glyph: "eye") { model.showAllPhoneSources() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.phoneVisible.isEmpty {

@@ -172,4 +172,24 @@ final class BlackmagicCameraTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dest.appendingPathComponent("20261124/\(clipName)").path),
                       "\(report.destinations)")
     }
+
+    func testSourceNamesAndHiddenSources() {
+        typealias A = AndroidOffload
+        let mc = "/sdcard/DCIM/MotionCam", docs = "/sdcard/Documents/MotionCam", bm = "/sdcard/DCIM/Blackmagic Camera"
+        func names(_ r: [String]) -> [String] { r.map { A.sourceName($0, among: r) } }
+        XCTAssertEqual(names([mc, docs]), ["DCIM", "Documents"], "unchanged without Blackmagic")
+        XCTAssertEqual(names([mc, bm]), ["MotionCam", "Blackmagic"])
+        XCTAssertEqual(names([mc, docs, bm]), ["MotionCam DCIM", "MotionCam Documents", "Blackmagic"])
+
+        let rows = ["\(mc)/261205_101512_VIDEO_23mm.mcraw", "\(bm)/\(clipName)"].map {
+            A.RemoteEntry(name: ($0 as NSString).lastPathComponent, path: $0, isDirectory: false, size: 1, mtime: 1)
+        }
+        func shown(_ hidden: Set<String>) -> [String] {
+            PhoneGallery.arrange(rows, stock: [], includeStock: false, hidden: hidden).map(\.path)
+        }
+        XCTAssertEqual(shown([]).count, 2)
+        XCTAssertEqual(shown([mc]), [rows[1].path])
+        XCTAssertEqual(shown([bm]), [rows[0].path])
+        XCTAssertEqual(shown([mc, bm]), [])
+    }
 }
