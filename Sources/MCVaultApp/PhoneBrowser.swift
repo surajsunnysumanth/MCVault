@@ -19,8 +19,7 @@ struct PendingTransfer: Identifiable {
     let serial: String
     let mode: AndroidOffload.Mode
     let destination: URL
-    /// Stock-camera items picked with (or instead of) the MotionCam files. Copy only: a batch holding any is
-    /// never an Offload (`PhoneGallery.batch` refuses that before one is made).
+    /// Stock-camera items picked with (or instead of) the MotionCam files.
     var stock: [StockCamera.StockItem] = []
     var bytes: Int64 { files.reduce(0) { $0 + $1.size } + stock.reduce(0) { $0 + $1.size } }
     /// The roots this batch's files actually come from.
@@ -96,7 +95,7 @@ struct TransferBatch {
     private(set) var receiptError: String?
     var indexed: Int?
     /// The stock-camera items in the batch, by phone path. They come after the MotionCam files in `files`,
-    /// are copied by `StockCamera.copy` (size-checked, never deleted) and are in no receipt.
+    /// go through `StockCamera.copy`, and are in the receipt only when they are offloaded.
     let stock: [String: StockCamera.StockItem]
     /// Cataloguing the stock copies after the batch: under way, then how many rows (new ones among them).
     var stockIndexing = false
@@ -128,8 +127,8 @@ struct TransferBatch {
     var stockCount: Int { stock.count }
     var motionCamCount: Int { files.count - stock.count }
     func isStock(_ path: String) -> Bool { stock[path] != nil }
-    /// A receipt is MotionCam's: a batch of stock items alone writes none, and none is missing.
-    var expectsReceipt: Bool { motionCamCount > 0 }
+    /// A Copy of stock items alone writes no receipt, and none is missing. Anything that deletes always does.
+    var expectsReceipt: Bool { motionCamCount > 0 || mode == .offload }
     /// Stock items that landed (copied, or already on disk at their size).
     var stockLanded: Int { results.values.filter { $0.outcome != .failed && stock[$0.remotePath] != nil }.count }
 
@@ -251,7 +250,8 @@ struct TransferBatch {
                 // Where `StockCamera.copy` files it: its capture day, never a `Stock/` folder.
                 let local = StockCamera.target(for: item, in: destination, organiser: &organiser)?.path
                 b.results[i] = AndroidOffload.FileResult(remotePath: f.path, localPath: local, size: f.size,
-                                                         outcome: .copied, sourceRoot: PhoneGallery.stockSource)
+                                                         outcome: .copied, phoneDeleted: mode == .offload,
+                                                         sourceRoot: PhoneGallery.stockSource)
             } else {
                 let day = organiser.relativePath(forFileName: f.name) ?? ""
                 let local = destination.appendingPathComponent(day).appendingPathComponent(f.name).path
@@ -976,11 +976,6 @@ extension LibraryModel {
                          mode: AndroidOffload.Mode, origin: PendingTransfer.Origin,
                          stock: [StockCamera.StockItem] = []) {
         guard !offloadRunning, !files.isEmpty || !stock.isEmpty else { return }
-        // The stock source has no delete path: an Offload carrying any of it never becomes a batch.
-        if mode == .offload, !stock.isEmpty {
-            offloadStatus = "Refusing to start: \(PhoneGallery.BatchError.stockIsCopyOnly(stock.count))"
-            return
-        }
         let destination = URL(fileURLWithPath: NSString(string: offloadDestination).expandingTildeInPath)
         let pending = PendingTransfer(origin: origin, files: files, roots: roots, serial: serial,
                                       mode: mode, destination: destination, stock: stock)
@@ -991,20 +986,15 @@ extension LibraryModel {
         if mode == .offload { pendingTransfer = pending } else { startTransfer(pending) }
     }
 
-    /// The phone page's Copy / Offload button: the selection split by source. A selection with any stock item
-    /// in it is Copy only — refused as an Offload here, before anything is staged.
+    /// The phone page's Copy / Offload button: the selection split by source.
     func requestPhoneBatch(_ entries: [AndroidOffload.RemoteEntry], mode: AndroidOffload.Mode) {
         guard let serial = selectedPhone else { return }
-        do {
-            let batch = try PhoneGallery.batch(entries, mode: mode)
-            guard !batch.isEmpty else { return }
-            // Every root of the phone, not just the one in view: a selection may span DCIM and Documents, and
-            // each file is filed relative to its own folder.
-            requestTransfer(files: batch.motionCam, roots: phoneRootList(for: serial), serial: serial,
-                            mode: mode, origin: .browser, stock: batch.stock)
-        } catch {
-            offloadStatus = "Refusing to start: \(error)"
-        }
+        let batch = PhoneGallery.batch(entries)
+        guard !batch.isEmpty else { return }
+        // Every root of the phone, not just the one in view: a selection may span DCIM and Documents, and
+        // each file is filed relative to its own folder.
+        requestTransfer(files: batch.motionCam, roots: phoneRootList(for: serial), serial: serial,
+                        mode: mode, origin: .browser, stock: batch.stock)
     }
 
     private func checkSpace(_ p: PendingTransfer) throws {
@@ -1013,16 +1003,12 @@ extension LibraryModel {
     }
 
     /// One batch on the phone page, whatever its sources: the MotionCam files through `AndroidOffload.transfer`
-    /// (Copy or Offload, with its receipt), then the stock items through `StockCamera.copy` (Copy only, into the
-    /// same destination's day folders). The same `TransferBatch` draws both — one progress bar, one Stop, one
+    /// (Copy or Offload, with its receipt), then the stock items through `StockCamera.copy` (the same mode, into
+    /// the same destination's day folders; an Offload adds them to the same receipt). The same `TransferBatch` draws both — one progress bar, one Stop, one
     /// row state per file — and what landed is indexed afterwards: MotionCam by the scan the Options switch asks
     /// for, stock always, from this batch's own results.
     func startTransfer(_ p: PendingTransfer) {
         guard !offloadRunning else { return }
-        guard p.mode == .copy || p.stock.isEmpty else {
-            offloadStatus = "Refusing to start: \(PhoneGallery.BatchError.stockIsCopyOnly(p.stock.count))"
-            return
-        }
         // Again, in case the disk filled while the confirmation sheet was up.
         do { try checkSpace(p) } catch { offloadStatus = "Refusing to start: \(error)"; return }
 
@@ -1030,8 +1016,11 @@ extension LibraryModel {
         let verify = p.mode == .offload ? true : copyVerifyHash
         let model = offloadDevices.first { $0.serial == p.serial }?.model
         let used = p.usedRoots
-        let writer = ReceiptWriter(OffloadReceipt(serial: p.serial, model: model, source: p.source,
-                                                  sources: used.count > 1 ? used : nil,
+        let stockReceipted = p.mode == .offload && !p.stock.isEmpty
+        let sources = used + (stockReceipted ? [PhoneGallery.stockSource] : [])
+        let writer = ReceiptWriter(OffloadReceipt(serial: p.serial, model: model,
+                                                  source: p.files.isEmpty ? "/sdcard/DCIM/Camera" : p.source,
+                                                  sources: sources.count > 1 ? sources : nil,
                                                   destination: p.destination.path, mode: p.mode,
                                                   hashVerified: verify))
         let stop = StopFlag()
@@ -1078,7 +1067,7 @@ extension LibraryModel {
                     let items = p.stock
                     let byPath = Dictionary(items.map { ($0.remotePath, $0) }, uniquingKeysWith: { a, _ in a })
                     let copied = await Task.detached(priority: .userInitiated) {
-                        StockCamera.copy(items, to: p.destination, serial: p.serial,
+                        StockCamera.copy(items, to: p.destination, serial: p.serial, mode: p.mode,
                                          progress: { done, _, bytes in
                             Task { @MainActor in self.batchTick(first + done, of: total, bytes: base + bytes) }
                         }, shouldStop: { stop.isSet },
@@ -1086,7 +1075,10 @@ extension LibraryModel {
                             Task { @MainActor in self.transferBatch?.begin(first + index, part: part) }
                         }, fileFinished: { index, result in
                             let file = PhoneGallery.fileResult(result, item: byPath[result.remotePath])
-                            Task { @MainActor in self.transferBatch?.finish(first + index, file, receipt: nil) }
+                            // Here, not on the main actor: the record of a deletion is on disk before the next file.
+                            if stockReceipted { writer.record(file) }
+                            let url = stockReceipted ? writer.url : nil
+                            Task { @MainActor in self.transferBatch?.finish(first + index, file, receipt: url) }
                         })
                     }.value
                     stockReport = copied
@@ -1095,7 +1087,9 @@ extension LibraryModel {
                     report.skipped += copied.skipped
                     report.failed += copied.failed
                     report.bytes += copied.bytes
+                    report.deleted += copied.deleted
                     report.stopped = report.stopped || copied.stopped
+                    if stockReceipted, !copied.results.isEmpty { report.receiptURL = writer.finish(stopped: report.stopped) }
                 }
             }
 
@@ -1105,13 +1099,18 @@ extension LibraryModel {
             var status = "Copied \(report.copied), skipped \(report.skipped), failed \(report.failed) · \(bytes(report.bytes))"
             if p.mode == .offload { status += " · deleted \(report.deleted) from phone" }
             if report.stopped { status += " · stopped" }
-            if !p.files.isEmpty, report.receiptURL == nil {
+            let wantsReceipt = !p.files.isEmpty || (stockReceipted && !report.results.isEmpty)
+            if wantsReceipt, report.receiptURL == nil {
                 status += " · RECEIPT NOT WRITTEN: \(writer.lastError.map { "\($0)" } ?? "unknown")"
             }
             offloadStatus = status
-            transferSummary = TransferSummary(origin: p.origin, mode: p.mode, report: report, stockOnly: p.files.isEmpty)
+            transferSummary = TransferSummary(origin: p.origin, mode: p.mode, report: report, stockOnly: !wantsReceipt)
             refreshReceipts()
             if p.origin == .sheet { offloadFiles = [] }
+            if let gone = stockReport.map({ Set($0.results.filter(\.phoneDeleted).map(\.remotePath)) }), !gone.isEmpty {
+                phoneStockItems[p.serial]?.removeAll { gone.contains($0.remotePath) }
+                refreshPhoneStock(for: p.serial)
+            }
             if selectedPhone == p.serial { reloadPhoneFolder() }
             if !p.files.isEmpty { discoverPhones(force: true) }
 
@@ -1478,10 +1477,8 @@ extension LibraryModel {
         } else {
             picked = Array(phoneVisibleRecordings.prefix(count))
         }
-        // `stock` stock items join the batch after the MotionCam files, as a mixed Copy has them. A batch with
-        // any is a Copy: the stock source cannot be offloaded, and the staged picture must not claim otherwise.
+        // `stock` stock items join the batch after the MotionCam files, as a mixed batch has them.
         let stockPicked = Array(phoneVisibleClips.filter(\.isStock).prefix(stock))
-        let mode: AndroidOffload.Mode = stockPicked.isEmpty ? mode : .copy
         phoneSelection.selectAll((picked + stockPicked).map { phoneId($0.path) })
         transferMode = mode
         let receipt = ReceiptStore.directory.appendingPathComponent("snapshot-receipt.json")
@@ -1497,7 +1494,7 @@ extension LibraryModel {
             report.copied = report.results.count
             report.deleted = report.results.filter(\.phoneDeleted).count
             report.bytes = batch.doneBytes
-            report.receiptURL = files.isEmpty ? nil : receipt
+            report.receiptURL = batch.expectsReceipt ? receipt : nil
             batch.end(report, receiptError: nil)
             // Drawn, not run: the stock rows a real batch would index next. The count is the batch's own.
             if !items.isEmpty { batch.stockIndexed = items.count; batch.stockIndexNew = items.count }
@@ -1759,7 +1756,7 @@ private struct PhoneTile: View {
             if small, let source { ArtPill(text: source, small: true).help("In \(source) on the phone") }
             if stock != nil {
                 ArtPill(text: "STOCK", small: small)
-                    .help("Stock camera · \(StockCamera.ownerLabel(stock?.ownerPackage)) · copy only, never deleted from the phone")
+                    .help("Stock camera · \(StockCamera.ownerLabel(stock?.ownerPackage))")
             }
             if onDisk { ArtPill(text: "On disk", small: small).help("Already in the library") }
         }
@@ -1913,7 +1910,8 @@ struct OffloadConfirmSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let n = pending.files.count
+        let stock = pending.stock.count
+        let n = pending.files.count + stock
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -1927,6 +1925,11 @@ struct OffloadConfirmSheet: View {
                     Text("Each file is deleted only after its copy in \(pending.destination.path) matches the phone's size and md5. A file that fails either check stays on the phone. A receipt of every file is written to \(ReceiptStore.directory.path).")
                         .font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if stock > 0 {
+                        Text("\(stock == n ? (n == 1 ? "This is" : "These are") : "\(stock) of these \(stock == 1 ? "is" : "are")") from the phone’s own camera roll. Deleted files skip the gallery’s Trash, and a gallery that syncs to the cloud may remove them there too.")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.Status.warning)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             HStack {
@@ -1978,8 +1981,8 @@ struct TransferSummarySheet: View {
                     Button("Reveal Receipt") { model.revealReceipts(url) }
                     Text(url.lastPathComponent).font(.system(size: 9, design: .monospaced)).foregroundStyle(Theme.Text.tertiary)
                 } else if summary.stockOnly {
-                    // Receipts are MotionCam's; a stock copy leaves the phone as it was and writes none.
-                    Text("Stock camera copy · no receipt · the phone was not changed")
+                    // A stock copy leaves the phone as it was and writes no receipt.
+                    Text("No receipt · the phone was not changed")
                         .font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
                 } else {
                     Text("The receipt could not be written.").font(.system(size: 11)).foregroundStyle(Theme.Status.error)

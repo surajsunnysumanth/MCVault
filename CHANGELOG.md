@@ -5,6 +5,8 @@
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.
+- **Offload for the phone's own camera roll**: stock videos and stills can now be offloaded like other clips. Each is
+  deleted from the phone only after a fresh copy matches its size and MD5, and every batch writes a receipt.
 - **Choosing what the phone page shows** is now a row of checkboxes, one per camera, each on its own. ⌥-click one
   to see only that camera.
 - **Develop and graded exports for DirectLog**: clips recorded in ARRI LogC3, Panasonic V-Log or Apple Log now get

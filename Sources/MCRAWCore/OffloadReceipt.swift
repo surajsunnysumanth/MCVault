@@ -31,6 +31,11 @@ public struct OffloadReceipt: Codable, Sendable, Equatable {
         self.destination = destination; self.mode = mode; self.hashVerified = hashVerified; self.clips = clips
     }
 
+    /// Nothing but camera-roll files. MotionCam's history does not move on because of one.
+    public var isStockOnly: Bool {
+        !clips.isEmpty && clips.allSatisfy { $0.sourceRoot == PhoneGallery.stockSource }
+    }
+
     public var copied: Int { clips.filter { $0.outcome == .copied }.count }
     public var skipped: Int { clips.filter { $0.outcome == .skipped }.count }
     public var failed: Int { clips.filter { $0.outcome == .failed }.count }
@@ -91,8 +96,10 @@ public enum ReceiptStore {
 
     /// The newest receipt for a phone. Keyed on serial alone: a phone's model string can change (a
     /// rename, an OS update), and two phones of the same model must never share a history.
+    /// A receipt of camera-roll files alone is passed over: it says nothing about which clips were brought over,
+    /// and starting "new since" from it would hide the ones that were not.
     public static func newest(for serial: String, in receipts: [OffloadReceipt]) -> OffloadReceipt? {
-        receipts.filter { $0.serial == serial }.max { $0.createdAt < $1.createdAt }
+        receipts.filter { $0.serial == serial && !$0.isStockOnly }.max { $0.createdAt < $1.createdAt }
     }
 }
 

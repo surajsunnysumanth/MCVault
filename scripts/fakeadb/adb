@@ -48,6 +48,8 @@ case "${1:-}" in
     log "shell $line"
     require_nfc "$line"
     mapped="${line//\/sdcard/$ROOT/sdcard}"
+    # MediaStore names files by their real path.
+    mapped="${mapped//\/storage\/emulated\/0/$ROOT/storage/emulated/0}"
     out=$(mktemp); err=$(mktemp)
     PATH="$HERE/bin:$PATH" /bin/sh -c "$mapped" >"$out" 2>"$err"
     st=$?
