@@ -1019,13 +1019,14 @@ struct LogSwitch: View {
 
     private func choice(_ title: String, on: Bool, help: String, action: @escaping () -> Void) -> some View {
         Button { if !on { action() } } label: {
-            Text(title)
+            Hovering { hover in Text(title)
                 .font(Theme.Typography.mono(11))
-                .foregroundStyle(on ? HW.screen : HW.ink2)
+                .foregroundStyle(on ? HW.screen : hover ? HW.lamp : HW.ink2)
                 .padding(.horizontal, 8)
                 .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? HW.lamp : .clear))
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? HW.lamp : hover ? Color.white.opacity(0.1) : .clear))
                 .contentShape(Rectangle())
+            }
         }
         .buttonStyle(.plain)
         .hint(help)
@@ -1280,10 +1281,10 @@ private struct ToolKeys: View {
             HStack(alignment: .top, spacing: 0) {
             HWKey(icon: .still, name: "Save a DNG still", short: "Still",
                   help: many ? "Choose one clip to save a still from it" : noRawReason ?? "Capture this frame as a full-frame DNG",
-                  tone: .tile) { model.exportDNG(clip) }
+                  tone: .tileStill) { model.exportDNG(clip) }
                 .disabled(many || offline || noRawReason != nil)
             HWKey(icon: .proxy, name: "Make proxies", short: "Proxy", keys: "⇧⌘P",
-                  help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .tile) {
+                  help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .tileProxy) {
                 model.showProxy = true
             }
             .disabled(noProxyReason != nil)
@@ -1381,9 +1382,9 @@ struct ReviewBlock: View {
             HStack(spacing: InspectorMetrics.rowGap) {
                 Button {
                     let vocabulary = model.tagCounts.prefix(24).map { entry in
-                        (label: "\(entry.tag)  (\(entry.count))", pick: { model.addTag(entry.tag) })
+                        PopupItem(entry.tag, count: entry.count) { model.addTag(entry.tag) }
                     }
-                    PopupMenu.show(Array(vocabulary), then: [(label: "New Tag…", pick: { showNewTag = true })])
+                    PopupMenu.show("Tag", groups: [Array(vocabulary), [PopupItem("New tag…", mark: .icon(.tag, HW.lamp)) { showNewTag = true }]])
                 } label: {
                     HStack(spacing: 8) {
                         HWIconView(icon: .tag, size: 14, plain: true)

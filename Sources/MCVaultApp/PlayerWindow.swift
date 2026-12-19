@@ -426,7 +426,7 @@ struct ExpandedPlayerSheet: View {
                               help: model.develop.grade.isDefault || model.develop.clipId != clip.id
                                   ? "The frame on screen as a full-frame DNG, saved where Settings says"
                                   : "The frame on screen as a full-frame DNG carrying this grade, saved where Settings says",
-                              tone: .tile, width: 48) { model.exportDNG(clip, frame: live.currentFrame) }
+                              tone: .tileStill, width: 48) { model.exportDNG(clip, frame: live.currentFrame) }
                             .disabled(model.isOffline(clip))
                     }
                     if develops {

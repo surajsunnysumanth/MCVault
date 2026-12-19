@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -51,6 +51,8 @@ enum AppSnapshot {
     static var expandedZoom: Double?
     /// `--tab review|develop`: the expanded viewer's side tab.
     static var expandedTab: String?
+    /// `--hover` draws every key as if the pointer were on it.
+    static let hovering = active && CommandLine.arguments.contains("--hover")
     static var armPicker = false
 
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
@@ -265,6 +267,25 @@ enum AppSnapshot {
                 .apertureSheet())
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
+        case .menus:
+            // The same for menus.
+            AnyView(HStack(alignment: .top, spacing: 18) {
+                PopupFace(title: "Format", groups: [[PopupItem("Any format", on: false) {}],
+                                                   [MediaFormat.mcraw, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
+                                                       PopupItem(ClipFormat.facet(f), on: f == .mcraw) {}
+                                                   }], highlight: 2, pick: { print("picked row \($0)") })
+                PopupFace(title: "Rating", groups: [[PopupItem("Any rating", on: true) {}],
+                                                    (1 ... 5).map { n in PopupItem(n == 5 ? "only" : "or more", mark: .stars(n), on: false) {} }], highlight: 4)
+                VStack(alignment: .leading, spacing: 14) {
+                    PopupFace(title: "Flag", groups: [[PopupItem("Any flag", on: false) {}],
+                                                      [PopupItem("Picks", count: 5, mark: .icon(.flag, HW.pick), on: true) {},
+                                                       PopupItem("Rejects", count: 2, mark: .icon(.reject, HW.reject), on: false) {}]])
+                    PopupFace(title: "Copies", groups: [[PopupItem("On one drive only", mark: .dots([HW.place(.blue)]), on: false) {},
+                                                         PopupItem("Also on another drive", mark: .dots([HW.place(.blue), HW.place(.pink)]), on: false) {}]])
+                }
+                PopupFace(title: "Tag", groups: [(1 ... 14).map { PopupItem("Tag \($0)", count: 40 - $0) {} }, [PopupItem("New tag…", mark: .icon(.tag, HW.lamp)) {}]],
+                          highlight: 1, maxHeight: 250)
+            }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(HW.body))
         case .hints:
             // Hover labels live in a window of their own, which never opens offscreen: draw some here.
             AnyView(VStack(alignment: .leading, spacing: 14) {
@@ -291,6 +312,7 @@ enum AppSnapshot {
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
         case .looks: CGSize(width: 648, height: 600)
+        case .menus: CGSize(width: 960, height: 400)
         case .hints: CGSize(width: 330, height: 330)
         case .export: CGSize(width: 380, height: 420)
         case .picker: CGSize(width: LookPicker.width, height: 560)
@@ -511,7 +533,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:

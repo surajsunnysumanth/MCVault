@@ -458,17 +458,14 @@ struct LookLibrarySheet: View {
                 }
             }
 
-            Menu {
-                Picker("Built for", selection: Binding(get: { look.inputSpace },
-                                                       set: { model.setLookInput(id: look.id, $0) })) {
-                    ForEach(LogSpace.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .pickerStyle(.inline)
+            Button {
+                PopupMenu.show("Built for", LogSpace.allCases.map { s in
+                    PopupItem(s.displayName, on: look.inputSpace == s) { model.setLookInput(id: look.id, s) }
+                })
             } label: {
-                LookInputBadge(look: look)
+                LookInputBadge(look: look).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .fixedSize()
             .hint(look.disabledReason.map { $0 + " Click to change what it was built for." }
                   ?? "Built for Apple Log\(look.inputSpaceGuess.map { " (guessed from “\($0)”)" } ?? ""). Click to change.")
@@ -478,17 +475,15 @@ struct LookLibrarySheet: View {
                 .hint(look.size > CubeFile.largeSize ? "A large cube: \(look.size)³ nodes use more memory while it plays"
                                                      : "\(look.size)³ nodes")
 
-            Menu {
-                Picker("Output", selection: Binding(get: { look.outputEncoding },
-                                                    set: { model.setLookOutput(id: look.id, $0) })) {
-                    ForEach(DisplayEncoding.allCases, id: \.self) { Text($0.displayName).tag($0) }
-                }
-                .pickerStyle(.inline)
+            Button {
+                PopupMenu.show("Output", DisplayEncoding.allCases.map { e in
+                    PopupItem(e.displayName, on: look.outputEncoding == e) { model.setLookOutput(id: look.id, e) }
+                })
             } label: {
                 MonoLabel(text: look.outputEncoding.badge, size: 9.5, tracking: 0.08, ink: on ? HW.ink : Theme.Text.tertiary)
+                    .contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .fixedSize()
             .frame(width: 64, alignment: .trailing)
             .hint("Output: \(look.outputEncoding.displayName). Monitoring LUTs target Rec.709 Gamma 2.4; MCVault re-encodes that for the Mac's Rec.709-A display.")

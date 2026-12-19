@@ -286,12 +286,14 @@ private struct PhoneStrip: View {
             }
             OSDButton(key: "Sort", value: "\(fit == .tight ? "" : key.title + " ")\(model.sortAscending ? "↑" : "↓")",
                       help: "Sorted by \(key.label), \(key.order(ascending: model.sortAscending))") {
-                PopupMenu.show([SortKey.shot, .file, .size].map { k in
-                    (k == key ? "\(k.label) — \(k.order(ascending: !model.sortAscending))" : k.label,
-                     { if k == .file, model.sortKey != .file, key == .file { model.sortKey = .file }; model.toggleSort(k) })
+                PopupMenu.show("Sort", [SortKey.shot, .file, .size].map { k in
+                    PopupItem(k == key ? "\(k.label): change to \(k.order(ascending: !model.sortAscending))" : k.label, on: k == key) {
+                        if k == .file, model.sortKey != .file, key == .file { model.sortKey = .file }
+                        model.toggleSort(k)
+                    }
                 })
             }
-            OSDButton(key: "More", help: "Re-read the phone, choose its folder, show receipts") { PopupMenu.show(tools(fit)) }
+            OSDButton(key: "More", help: "Re-read the phone, choose its folder, show receipts") { PopupMenu.show("Phone", tools(fit)) }
         }
     }
 
@@ -303,9 +305,9 @@ private struct PhoneStrip: View {
         return OSDButton(key: "Type", value: Self.label(media), active: media != .all,
                          help: media == .all ? "Show only videos or only photos" : "Change the type filter") {
             let tally = model.phoneMediaTally
-            PopupMenu.show(media == .all ? [] : [("Any type", { model.setPhoneMedia(.all) })],
-                           then: [("Videos  \(tally.videos)", { model.setPhoneMedia(.videos) }),
-                                  ("Photos  \(tally.photos)", { model.setPhoneMedia(.photos) })])
+            PopupMenu.show("Type", groups: [[PopupItem("Any type", on: media == .all) { model.setPhoneMedia(.all) }],
+                                            [PopupItem("Videos", count: tally.videos, mark: .icon(.film, HW.ink2), on: media == .videos) { model.setPhoneMedia(.videos) },
+                                             PopupItem("Photos", count: tally.photos, mark: .icon(.still, HW.ink2), on: media == .photos) { model.setPhoneMedia(.photos) }]])
         } clear: { model.setPhoneMedia(.all) }
     }
 
@@ -315,9 +317,9 @@ private struct PhoneStrip: View {
         return OSDButton(key: "Flag", value: on.map { $0 == 1 ? "Picks" : "Rejects" } ?? "Any", active: on != nil,
                          help: "Show only picks or only rejects. P picks, X rejects, U clears") {
             let tally = model.phoneFlagTally
-            PopupMenu.show(on == nil ? [] : [("Any flag", { model.setPhoneFlagFilter(nil) })],
-                           then: [("Picks  \(tally.picks)", { model.setPhoneFlagFilter(1) }),
-                                  ("Rejects  \(tally.rejects)", { model.setPhoneFlagFilter(-1) })])
+            PopupMenu.show("Flag", groups: [[PopupItem("Any flag", on: on == nil) { model.setPhoneFlagFilter(nil) }],
+                                            [PopupItem("Picks", count: tally.picks, mark: .icon(.flag, HW.pick), on: on == 1) { model.setPhoneFlagFilter(1) },
+                                             PopupItem("Rejects", count: tally.rejects, mark: .icon(.reject, HW.reject), on: on == -1) { model.setPhoneFlagFilter(-1) }]])
         } clear: { model.setPhoneFlagFilter(nil) }
     }
 
@@ -352,10 +354,10 @@ private struct PhoneStrip: View {
                 let shown = all.filter { model.isPhoneSourceShown($0.id) }
                 OSDButton(key: "Cameras", value: shown.count == all.count ? "All" : "\(shown.count) of \(all.count)",
                           active: shown.count < all.count, help: "Which cameras are listed") {
-                    PopupMenu.show(checks: all.map { s in
-                        (label: s.name + (s.count.map { "  \($0)" } ?? ""), on: model.isPhoneSourceShown(s.id),
-                         pick: { model.togglePhoneSource(s.id) })
-                    }, then: model.phoneSourcesHidden ? [("Show All", { model.showAllPhoneSources() })] : [])
+                    PopupMenu.show("Cameras", groups: [all.map { s in
+                        let shown = model.isPhoneSourceShown(s.id)
+                        return PopupItem(s.name, count: s.count, mark: shown ? .icon(.check, HW.lamp) : .none) { model.togglePhoneSource(s.id) }
+                    }, model.phoneSourcesHidden ? [PopupItem("Show all") { model.showAllPhoneSources() }] : []])
                 } clear: { model.showAllPhoneSources() }
             } else {
                 ForEach(all) { s in
@@ -407,22 +409,22 @@ private struct PhoneStrip: View {
         !model.phoneThumbnailCandidates.isEmpty && !model.offloadRunning && model.phoneThumbJob?.running != true
     }
 
-    private func tools(_ fit: Fit) -> [(label: String, pick: () -> Void)] {
-        var out: [(label: String, pick: () -> Void)] = []
+    private func tools(_ fit: Fit) -> [PopupItem] {
+        var out: [PopupItem] = []
         if fit != .full {
-            out.append(("Select All", { model.selectAllClips() }))
-            if canFetchThumbnails { out.append(("Fetch Thumbnails…", { model.requestPhoneThumbnails() })) }
+            out.append(PopupItem("Select All", pick: { model.selectAllClips() }))
+            if canFetchThumbnails { out.append(PopupItem("Fetch Thumbnails…", pick: { model.requestPhoneThumbnails() })) }
         }
-        if !model.phoneSelection.isEmpty { out.append(("Deselect All", { model.clearSelection() })) }
-        out.append(("Re-read This Folder", { model.reloadPhoneFolder() }))
+        if !model.phoneSelection.isEmpty { out.append(PopupItem("Deselect All", pick: { model.clearSelection() })) }
+        out.append(PopupItem("Re-read This Folder", pick: { model.reloadPhoneFolder() }))
         if model.phoneStockEnabledHere, !model.phoneStockLoading, let serial = model.selectedPhone {
-            out.append(("Re-read the Camera Roll", { model.refreshPhoneStock(for: serial) }))
+            out.append(PopupItem("Re-read the Camera Roll", pick: { model.refreshPhoneStock(for: serial) }))
         }
-        if !model.phoneIsIPhone { out.append(("Source Folder…", onSourceFolder)) }
+        if !model.phoneIsIPhone { out.append(PopupItem("Source Folder…", pick: onSourceFolder)) }
         if model.phoneHasChosenRoot, let serial = model.selectedPhone {
-            out.append(("Use All Camera Folders", { model.useAllPhoneRoots(for: serial) }))
+            out.append(PopupItem("Use All Camera Folders", pick: { model.useAllPhoneRoots(for: serial) }))
         }
-        out.append(("Show Receipts in Finder", { model.revealReceipts() }))
+        out.append(PopupItem("Show Receipts in Finder", pick: { model.revealReceipts() }))
         return out
     }
 }

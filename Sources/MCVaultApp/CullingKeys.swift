@@ -30,7 +30,7 @@ struct CullingKeyMonitor: ViewModifier {
     /// True when the keystroke was consumed by the culling pass.
     private func handle(_ event: NSEvent) -> Bool {
         // A ⌘, ⌃ or ⌥ chord belongs to the menus, whatever letter it carries.
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        guard !PopupMenu.isOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if model.selectedPhone != nil { return handlePhone(event) }
         // Nothing may be up that expects its own keyboard: sheets, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
@@ -177,7 +177,7 @@ struct ViewerKeys: ViewModifier {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        guard !PopupMenu.isOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Only the viewer's own sheet, and only while nothing is attached to it (an alert, the New tag prompt).
         guard let key = NSApp.keyWindow, key === window, key.attachedSheet == nil else { return false }
         touched = true

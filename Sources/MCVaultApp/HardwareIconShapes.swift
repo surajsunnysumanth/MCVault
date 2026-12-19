@@ -10,7 +10,7 @@ enum HWIcon: String, CaseIterable {
     case trash, slip, selectAll, smallTiles, check, library, phone, mac, cable
     case phoneToMac, tag, note, star, label, warn
 
-    enum Ink { case main, accent, add, remove }
+    enum Ink { case main, accent, add, remove, still, proxy }
     enum Geometry { case path(String), circle(CGFloat, CGFloat, CGFloat) }
 
     struct Layer {
@@ -52,11 +52,11 @@ enum HWIcon: String, CaseIterable {
         case .still: [
             .init(.path("M2.5 4h15v12h-15z")),
             .init(.path("M3 14l4-4.5 3 3 2.5-2.5 4.5 4")),
-            .init(.circle(13, 7.3, 1.6), .accent, filled: true),
+            .init(.circle(13, 7.3, 1.6), .still, filled: true),
         ]
         case .proxy: [
             .init(.path("M2 3.5h13v9H2z")),
-            .init(.path("M10 9.5h8v6.5h-8z"), .accent, filled: true),
+            .init(.path("M10 9.5h8v6.5h-8z"), .proxy, filled: true),
         ]
         case .move: [
             .init(.path("M2.5 16V4.5h5l1.5 2h8.5V9")),

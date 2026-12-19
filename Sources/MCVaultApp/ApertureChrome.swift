@@ -354,7 +354,7 @@ struct ApertureButton: View {
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .opacity(dim ? 0.35 : 1)
-            .background(KeyFace(finish: on ? .tile(HW.lamp) : .cap, radius: 6, enabled: !dim))
+            .background(KeyFace(finish: on ? .tile(HW.lamp) : .cap, radius: 6, enabled: !dim, glow: hover ? HW.quietGlow : nil))
             .padding(KeyFace.gap)
             .contentShape(Rectangle())
         }
@@ -383,7 +383,7 @@ struct OutlineButton: View {
             .foregroundStyle(hover ? HW.lamp : HW.ink)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(KeyFace(radius: 6))
+            .background(KeyFace(radius: 6, glow: hover ? HW.quietGlow : nil))
             .padding(KeyFace.gap)
             .contentShape(Rectangle())
         }
@@ -461,14 +461,15 @@ struct ApertureSegmented<Value: Hashable>: View {
                 let option = options[i]
                 let on = option.value == selection
                 Button { selection = option.value } label: {
-                    Text(option.title)
+                    Hovering { hover in Text(option.title)
                         .font(Theme.Typography.system(height < 28 ? 11.5 : 12.5,
                                                       weight: on ? Theme.Typography.weightMedium : Theme.Typography.weightRegular))
-                        .foregroundStyle(on ? HW.screen : HW.ink2)
+                        .foregroundStyle(on ? HW.screen : hover ? HW.lamp : HW.ink2)
                         .frame(width: segmentWidth, height: height - 4)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(on ? HW.lamp : .clear))
+                            .fill(on ? HW.lamp : hover ? Color.white.opacity(0.1) : .clear))
                         .contentShape(Rectangle())
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -488,6 +489,10 @@ struct SheetButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
+        Hovering { hover in key(configuration, lit: hover && enabled) }
+    }
+
+    private func key(_ configuration: Configuration, lit: Bool) -> some View {
         let down = enabled && configuration.isPressed
         let finish: KeyFace.Finish = switch kind {
         case .plain: .cap
@@ -495,6 +500,7 @@ struct SheetButtonStyle: ButtonStyle {
         case .send: .lit(HW.main)
         case .destructive: .lit(HW.reject)
         }
+        let glow: Color = kind == .send ? HW.accent : kind == .destructive ? HW.remove : HW.quietGlow
         return configuration.label
             .font(Theme.Typography.system(13, weight: kind == .plain ? Theme.Typography.weightRegular
                                                                       : Theme.Typography.weightSemibold))
@@ -504,7 +510,8 @@ struct SheetButtonStyle: ButtonStyle {
             .padding(.horizontal, 16)
             .frame(minWidth: 92)
             .frame(height: 30)
-            .background(KeyFace(finish: finish, radius: 6, down: down, enabled: enabled))
+            .background(KeyFace(finish: finish, radius: 6, down: down, enabled: enabled, glow: lit ? glow : nil))
+            .animation(.easeOut(duration: 0.12), value: lit)
             .padding(KeyFace.gap)
             .contentShape(Rectangle())
     }
