@@ -126,14 +126,11 @@ extension LibraryModel {
 
     var phoneStockEnabledHere: Bool { isPhoneStockEnabled(selectedPhone) }
 
-    /// The page shows an iPhone: Copy only.
+    /// The page shows an iPhone.
     var phoneIsIPhone: Bool { IPhone.isIPhone(selectedPhone) }
 
     /// Reached over Wi-Fi, not the cable.
     var phoneIsWireless: Bool { offloadDevices.first { $0.serial == selectedPhone }?.wireless == true }
-
-    /// What the batch's button does here. An iPhone is only ever copied from.
-    var phoneMode: AndroidOffload.Mode { phoneIsIPhone ? .copy : transferMode }
 
     /// A MotionCam folder's top: the combined view, or one of the phone's MotionCam folders itself. The stock
     /// source has no folders of its own, so it is only listed here, never inside a subfolder.

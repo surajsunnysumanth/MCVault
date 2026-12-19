@@ -18,6 +18,9 @@
   Blackmagic Camera clips can be browsed, previewed and copied, filed by shooting day. The cable
   is used whenever it is plugged in. A copy cut short by a loose cable is tried again and never left half-finished. Needs the free
   `libimobiledevice` tools.
+- **Offload for iPhone**: clips, photos and videos can be copied, verified and then deleted from an iPhone in one step. Each file is read
+  twice and deleted only when both readings match, with a receipt for every batch. Live Photos and edited photos are
+  copied but stay on the iPhone, because deleting one would also delete its motion or its edits.
 - **An iPhone's own photos and videos**: turn on “Photos and videos (camera roll)” in the phone page's options to
   browse, preview, copy or delete them beside your other clips. They are copied as shot and filed by capture day. Needs the
   cable, with the iPhone unlocked. Screenshots and the motion part of Live Photos are left out.

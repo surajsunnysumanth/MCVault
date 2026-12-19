@@ -451,23 +451,11 @@ public enum AndroidOffload {
                                 shouldStop: (() -> Bool)? = nil,
                                 fileStarted: ((Int, URL) -> Void)? = nil,
                                 fileFinished: ((Int, FileResult) -> Void)? = nil) -> Report {
-        // An iPhone is only ever copied from, and it cannot hash a file for us: size is the check.
+        // An iPhone cannot hash a file for us: for a Copy size is the check, and for an Offload the file is read
+        // twice (see `checkHash`), always.
         let iPhone = IPhone.isIPhone(serial)
-        let verifyHash = verifyHash && !iPhone
+        let verifyHash = iPhone ? mode == .offload : verifyHash
         var report = Report()
-        if iPhone, mode == .offload {
-            for (index, file) in files.enumerated() {
-                let result = FileResult(remotePath: file.path, localPath: nil, size: file.size, mtime: file.mtime,
-                                        outcome: .failed, note: "Offload is not available for iPhones; left on the phone")
-                report.failed += 1
-                report.messages.append("\(file.name): \(result.note ?? "")")
-                report.results.append(result)
-                receipt?.record(result)
-                fileFinished?(index, result)
-            }
-            report.receiptURL = receipt?.finish(stopped: false)
-            return report
-        }
         let base = trimSlash(source)
         let fm = FileManager.default
         // Where each day's clips go, decided once per batch: a libary organised by shooting day is
@@ -563,7 +551,8 @@ public enum AndroidOffload {
             if verdict.deletePhoneCopy {
                 // Only reachable after a verified pull (see `decide`).
                 do {
-                    _ = try shell("rm -f \(shQuote(file.path))", serial: serial, timeout: 30)
+                    if iPhone, let serial { try removeFromIPhone(file, serial: serial) }
+                    else { _ = try shell("rm -f \(shQuote(file.path))", serial: serial, timeout: 30) }
                     result.phoneDeleted = true
                 } catch {
                     result.note = "copied and verified, but the phone copy could not be removed: \(error)"
@@ -596,6 +585,7 @@ public enum AndroidOffload {
     static func checkHash(remote file: RemoteFile, local: URL, serial: String?) -> (HashCheck, String?) {
         // md5 of a multi-GB clip takes the phone a few seconds; allow ~20 MB/s before calling it hung.
         let timeout = max(60, Double(file.size) / 20_000_000)
+        if let serial, IPhone.isIPhone(serial) { return readBack(file, local: local, serial: serial) }
         let remoteOut: String
         do { remoteOut = try shell("md5sum \(shQuote(file.path))", serial: serial, timeout: timeout) }
         catch { return (.unavailable("phone: \(error)"), md5(local)) }
@@ -604,6 +594,27 @@ public enum AndroidOffload {
         guard isMD5(r) else { return (.unavailable("phone printed no md5"), md5(local)) }
         guard let l = md5(local) else { return (.unavailable("could not hash the local copy"), nil) }
         return (r == l ? .matched(l) : .mismatched(remote: r, local: l), l)
+    }
+
+    /// An iPhone has no `md5sum`: the file is read from it a second time, beside the first copy, and the two compared.
+    /// A copy that came over wrong would have to come over wrong in the same way twice.
+    private static func readBack(_ file: RemoteFile, local: URL, serial: String) -> (HashCheck, String?) {
+        let again = local.deletingPathExtension().appendingPathExtension("mcvault-check")
+        defer { try? FileManager.default.removeItem(at: again) }
+        do { try pull(file.path, to: again, size: file.size, serial: serial) }
+        catch { return (.unavailable("the second reading failed: \(error)"), md5(local)) }
+        guard let first = md5(local), let second = md5(again) else {
+            return (.unavailable("could not hash the two readings"), nil)
+        }
+        return (first == second ? .matched(first) : .mismatched(remote: second, local: first), first)
+    }
+
+    /// Why a verified file was left on an iPhone.
+    struct LeftOnPhone: Error, CustomStringConvertible { let description: String }
+
+    /// The last step of an iPhone Offload. Returns only once the phone no longer lists the file.
+    static func removeFromIPhone(_ file: RemoteFile, serial: String) throws {
+        if case .kept(let why)? = deleteFromPhone([file], serial: serial).first { throw LeftOnPhone(description: why) }
     }
 
     static func isMD5(_ s: String) -> Bool {

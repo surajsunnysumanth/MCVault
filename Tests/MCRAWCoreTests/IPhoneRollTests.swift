@@ -87,11 +87,38 @@ final class IPhoneRollTests: XCTestCase {
         XCTAssertEqual(left, [])
     }
 
-    /// An iPhone gives no checksum, so nothing is ever deleted as part of a copy.
-    func testOffloadIsRefused() throws {
-        let before = try onPhone()
+    /// Read twice, compared, deleted. A Live Photo is copied but stays: its motion part is not copied.
+    func testOffloadDeletesWhatItVerifiedAndKeepsALivePhoto() throws {
         let report = StockCamera.copy(try list().items, to: dest, serial: serial, mode: .offload)
-        XCTAssertEqual([report.copied, report.deleted], [0, 0])
+        XCTAssertEqual([report.copied, report.deleted, report.failed], [3, 2, 0], "\(report.results.compactMap(\.note))")
+        XCTAssertEqual(try onPhone(), ["IMG_0001.HEIC", "IMG_0001.MOV", "IMG_0003.PNG"])
+        XCTAssertTrue(report.results[0].note?.contains("Live Photo") == true)
+        for r in report.results { XCTAssertEqual(r.md5, A.md5(URL(fileURLWithPath: try XCTUnwrap(r.localPath)))) }
+        let left = try FileManager.default.subpathsOfDirectory(atPath: dest.path).filter { $0.contains("mcvault-part") || $0.contains("mcvault-check") }
+        XCTAssertEqual(left, [])
+    }
+
+    func testOffloadKeepsAnEditedPhoto() throws {
+        for (name, other) in [("IMG_0010.HEIC", "IMG_E0010.JPG"), ("IMG_0011.HEIC", "IMG_0011.AAE"), ("IMG_0012.HEIC", "IMG_O0012.AAE")] {
+            try put("Camera Roll/100APPLE/" + name, 600); try put("Camera Roll/100APPLE/" + other, 20)
+            let item = try XCTUnwrap(list().items.first { $0.displayName == name })
+            let report = StockCamera.copy([item], to: dest, serial: serial, mode: .offload)
+            XCTAssertEqual([report.copied, report.deleted], [1, 0], name)
+            XCTAssertTrue(try onPhone().contains(name))
+        }
+    }
+
+    func testOffloadDeletesNothingItCouldNotVerify() throws {
+        let items = try list().items, before = try onPhone()
+        for how in ["flaky", "short"] {
+            try steer(how)
+            let report = StockCamera.copy(items, to: dest, serial: serial, mode: .offload)
+            XCTAssertEqual([report.copied, report.failed, report.deleted], [0, 3, 0], how)
+            try FileManager.default.removeItem(at: phone.appendingPathComponent(how))
+        }
+        try steer("norm")          // verified, but the phone will not delete (iCloud Photos)
+        let report = StockCamera.copy(items, to: dest, serial: serial, mode: .offload)
+        XCTAssertEqual([report.copied, report.failed, report.deleted], [3, 0, 0])
         XCTAssertEqual(try onPhone(), before)
     }
 

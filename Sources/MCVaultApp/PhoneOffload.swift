@@ -303,14 +303,12 @@ private struct ModeCard: View {
         let chosen = model.phoneSelectedEntries
         let bytes = chosen.reduce(Int64(0)) { $0 + $1.size }
         let stock = chosen.filter(\.isStock).count
-        let offload = model.phoneMode == .offload
+        let offload = model.transferMode == .offload
         VStack(alignment: .leading, spacing: 0) {
             CardHead(title: "Mode") { HeadNote(text: "per batch") }
             HStack(spacing: PhoneMetrics.modeGap) {
                 tile(.copy, title: "Copy", glyph: "doc.on.doc", note: "Phone left untouched")
-                if !model.phoneIsIPhone {
-                    tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
-                }
+                tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
             }
             Text(note(offload: offload, stock: stock))
                 .font(Theme.Typography.system(Theme.Typography.caption))
@@ -325,7 +323,7 @@ private struct ModeCard: View {
                            help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
                                          : "Copy the selected items; the phone keeps them") {
                     guard !chosen.isEmpty, !model.offloadRunning, !model.phoneDeleting else { return }
-                    model.requestPhoneBatch(chosen, mode: model.phoneMode)
+                    model.requestPhoneBatch(chosen, mode: model.transferMode)
                 }
                 PhoneDeleteButton(model: model)
             }
@@ -353,13 +351,15 @@ private struct ModeCard: View {
         else if stock == count { what = "\(count) stock item\(count == 1 ? "" : "s")" }
         else { what = "\(count) items" }
         let noun = "\(what) · \(model.bytes(bytes))"
-        return model.phoneMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
+        return model.transferMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
     }
 
     private func note(offload: Bool, stock: Int) -> String {
         let wifi = model.phoneIsWireless ? "Connected over Wi-Fi; plug in the cable if copying is slow. " : ""
         if offload {
-            return "A file is deleted from the phone only after its own pull verifies — size first, then MD5."
+            return wifi + (model.phoneIsIPhone
+                ? "Each file is read from the iPhone twice and deleted only when both readings match, so it takes about twice as long as Copy."
+                : "A file is deleted from the phone only after its own pull verifies — size first, then MD5.")
                 + (stock > 0 ? " This includes \(stock) from the phone’s own camera roll." : "")
         }
         if stock > 0 {
@@ -371,7 +371,7 @@ private struct ModeCard: View {
     /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
     /// "Destructive" notched into the edge. Copy chosen is the app's ordinary choice: `--wash` in `--brandLine`.
     private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String) -> some View {
-        let on = model.phoneMode == mode
+        let on = model.transferMode == mode
         let destructive = mode == .offload
         let shape = RoundedRectangle(cornerRadius: PhoneMetrics.modeRadius, style: .continuous)
         let ink: Color = on ? (destructive ? Theme.Status.error : Theme.Accent.text) : Theme.Text.primary
@@ -636,14 +636,14 @@ private struct OptionsCard: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        let offload = model.phoneMode == .offload
+        let offload = model.transferMode == .offload
         let verb = offload ? "offload" : "copy"
         VStack(alignment: .leading, spacing: PhoneMetrics.optSecond) {
             let iPhone = model.phoneIsIPhone
             option(glyph: "checkmark.shield", title: "Verify with MD5",
-                   note: iPhone ? "not available on iPhone · size is checked"
+                   note: iPhone ? (offload ? "two readings compared · always on for Offload" : "for Offload only on iPhone · size is checked")
                         : offload ? "after the size check · always on for Offload" : "after the size check, per file",
-                   on: !iPhone && (offload || model.copyVerifyHash), locked: offload || iPhone) {
+                   on: offload || (!iPhone && model.copyVerifyHash), locked: offload || iPhone) {
                 model.copyVerifyHash.toggle()
             }
             .help(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
@@ -726,7 +726,7 @@ private struct OptionsCard: View {
     private func stockHelp(on: Bool, serial: String) -> String {
         var text = model.phoneIsIPhone
             ? "List the iPhone’s own photos and videos in this gallery, tagged STOCK. Copy files them by capture day into the "
-                + "destination and catalogues them as STOCK. Needs the cable, with the iPhone unlocked."
+                + "destination and catalogues them as STOCK. Offload does the same, then deletes each verified file. Needs the cable, with the iPhone unlocked."
             : "List what the phone’s own camera app saved in DCIM/Camera — by MediaStore owner and type, never "
             + "MotionCam files — in this gallery, tagged STOCK. Copy files them by capture day into the destination "
             + "and catalogues them as STOCK. Offload does the same, then deletes each verified file from the phone."

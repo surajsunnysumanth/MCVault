@@ -111,12 +111,50 @@ final class IPhoneTests: XCTestCase {
         XCTAssertEqual(copy(files).skipped, 3)
     }
 
-    func testOffloadIsRefusedAndNothingLeavesThePhone() {
-        let before = phoneFiles()
-        let report = copy(A.list(roots: IPhone.roots, serial: serial).files, mode: .offload)
-        XCTAssertEqual([report.copied, report.failed, report.deleted], [0, 3, 0])
-        XCTAssertEqual(phoneFiles(), before)
+    func testOffloadReadsTwiceThenDeletesAndWritesAReceipt() throws {
+        let files = A.list(roots: IPhone.roots, serial: serial).files
+        let receipts = dir.appendingPathComponent("receipts")
+        let writer = ReceiptWriter(.init(serial: serial, model: nil, source: "/iPhone", destination: dest.path, mode: .offload, hashVerified: true),
+                                   directory: receipts)
+        // Asked not to verify, it still does.
+        let report = A.transfer(files, sourceRoots: IPhone.roots, to: dest, serial: serial, mode: .offload, verifyHash: false, receipt: writer)
+        XCTAssertEqual([report.copied, report.failed, report.deleted], [3, 0, 3], "\(report.messages)")
+        XCTAssertEqual(A.localSize(dest.appendingPathComponent("20261219/\(raw)")), 5000)
+        XCTAssertEqual(phoneFiles().filter { !$0.contains("Proxy") && !$0.hasSuffix(".gcsv") && ($0 as NSString).pathExtension.hasPrefix("m") }, [], "only what was chosen goes")
+        XCTAssertTrue(phoneFiles().contains { $0.contains("Proxy") })
+        let receipt = try XCTUnwrap(ReceiptStore.load(from: receipts).first?.receipt)
+        XCTAssertEqual(receipt.deleted, 3)
+        XCTAssertTrue(receipt.clips.allSatisfy { $0.md5?.count == 32 })
+        XCTAssertFalse(try FileManager.default.subpathsOfDirectory(atPath: dest.path).contains { $0.contains(".mcvault-") })
         XCTAssertThrowsError(try A.shell("rm -f '/iPhone/MotionCam/\(raw)'", serial: serial), "no adb command may name an iPhone")
+    }
+
+    func testOffloadKeepsWhatItCouldNotVerifyOrDelete() throws {
+        let before = phoneFiles(), files = A.list(roots: IPhone.roots, serial: serial).files
+        try arm("flaky", 1)
+        let garbled = copy(files, mode: .offload)
+        XCTAssertEqual([garbled.copied, garbled.failed, garbled.deleted], [0, 3, 0])
+        XCTAssertEqual(phoneFiles(), before)
+        try FileManager.default.removeItem(at: phone.appendingPathComponent("flaky"))
+        // A different file of the same size on disk is a conflict: neither copy is touched.
+        let there = dest.appendingPathComponent("20261219/\(raw)")
+        try FileManager.default.createDirectory(at: there.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 5000).write(to: there)
+        XCTAssertEqual(copy([try file(raw)], mode: .offload).failed, 1)
+        XCTAssertEqual(try Data(contentsOf: there), Data(count: 5000))
+        try arm("norm", 1)
+        let refused = copy([try file(log)], mode: .offload)
+        XCTAssertEqual([refused.copied, refused.deleted], [1, 0])
+        XCTAssertEqual(phoneFiles(), before)
+    }
+
+    func testOffloadNeedsRoomToReadTheLargestTwice() {
+        let files = A.list(roots: IPhone.roots, serial: serial).files
+        setenv("MCVAULT_FREE_BYTES", "14000", 1); defer { unsetenv("MCVAULT_FREE_BYTES") }     // 10000 in all, the largest 5000
+        func check(_ mode: A.Mode) throws {
+            try PhoneGallery.checkSpace(.init(motionCam: files, stock: []), source: "", sourceRoots: IPhone.roots, destination: dest, mode: mode, serial: serial)
+        }
+        XCTAssertNoThrow(try check(.copy)); XCTAssertThrowsError(try check(.offload))
     }
 
     private func file(_ name: String) throws -> A.RemoteFile {

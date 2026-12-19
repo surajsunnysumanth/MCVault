@@ -118,10 +118,13 @@ public enum PhoneGallery {
     /// will put them, stock items where `StockCamera.copy` will — so a mixed batch is refused up front rather
     /// than running out half-way through its second part.
     public static func checkSpace(_ batch: Batch, source: String, sourceRoots: [String], destination: URL,
-                                  mode: AndroidOffload.Mode) throws {
+                                  mode: AndroidOffload.Mode, serial: String? = nil) throws {
+        // An iPhone Offload reads each file twice, so the largest is on disk twice for a while.
+        let twice = mode == .offload && IPhone.isIPhone(serial)
+            ? (batch.motionCam.map(\.size) + batch.stock.map(\.size)).max() ?? 0 : 0
         let needed = AndroidOffload.bytesNeeded(batch.motionCam, source: source, sourceRoots: sourceRoots,
                                                 destination: destination, mode: mode)
-            + StockCamera.bytesNeeded(batch.stock, destination: destination, mode: mode)
+            + StockCamera.bytesNeeded(batch.stock, destination: destination, mode: mode) + twice
         guard let available = AndroidOffload.availableBytes(at: destination) else { return }
         if AndroidOffload.spaceShortfall(needed: needed, available: available) != nil {
             throw AndroidOffload.Failure.insufficientSpace(needed: needed, available: available,

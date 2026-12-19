@@ -650,6 +650,8 @@ private struct PhoneFrame: View {
 
     @ViewBuilder private func batchTag(_ state: TransferBatch.RowState?, narrow: Bool) -> some View {
         switch state {
+        case .pulling(let f)? where (f ?? 0) >= 1 && model.transferBatch?.mode == .offload:
+            FrameTag(text: narrow ? nil : "VERIFYING", led: .idle)
         case .pulling(let f)?:
             FrameTag(text: f.map { "\(Int(($0 * 100).rounded(.down)))%" } ?? (narrow ? nil : "PULLING"), led: .idle)
         case .queued?: if !narrow { FrameTag(text: "QUEUED", led: .idle) }
@@ -712,10 +714,8 @@ private struct PhoneItemMenu: View {
         Divider()
         Button("Copy\(what) to Destination") { model.requestPhoneBatch(chosen, mode: .copy) }
             .disabled(model.offloadRunning)
-        if !model.phoneIsIPhone {
-            Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
-                .disabled(model.offloadRunning)
-        }
+        Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
+            .disabled(model.offloadRunning)
         Divider()
         Button("Delete\(what) from Phone…", role: .destructive) { model.requestPhoneDelete(chosen) }
             .disabled(model.offloadRunning || model.phoneDeleting)
@@ -1073,7 +1073,7 @@ private struct PhoneLedgerRow: View {
 
     /// "This batch": what the transfer reported for the row, or before a batch, what Start would do to it.
     @ViewBuilder private func batch(_ state: TransferBatch.RowState?) -> some View {
-        let offload = (model.transferBatch?.mode ?? model.phoneMode) == .offload
+        let offload = (model.transferBatch?.mode ?? model.transferMode) == .offload
         switch state {
         case .copied(let removed)?:
             // A stock Copy is checked against MediaStore's size alone; only its Offload has an MD5 pass.
@@ -1085,6 +1085,8 @@ private struct PhoneLedgerRow: View {
         case .failed(let note)?:
             BatchPill(text: offload ? "Failed · kept on phone" : "Failed", tone: .error, glyph: "exclamationmark.triangle")
                 .help(note ?? "failed")
+        case .pulling(let fraction)? where (fraction ?? 0) >= 1 && offload:
+            BatchPill(text: "Verifying", tone: .live, spinning: true)
         case .pulling(let fraction)?:
             BatchPill(text: fraction.map { "Pulling · \(Int(($0 * 100).rounded(.down)))%" } ?? "Pulling",
                       tone: .live, spinning: true)
@@ -1094,10 +1096,10 @@ private struct PhoneLedgerRow: View {
             BatchPill(text: "Not attempted · stopped", tone: .queued)
         case nil:
             if selected && !model.offloadRunning {
-                BatchPill(text: model.phoneMode == .offload ? "Will offload" : "Will copy", tone: .queued)
+                BatchPill(text: model.transferMode == .offload ? "Will offload" : "Will copy", tone: .queued)
             } else {
                 // Copy leaves every file on the phone, so only Offload has anything to say about the rest.
-                BatchPill(text: model.phoneMode == .offload || model.offloadRunning ? "Stays on phone" : "—", tone: .none)
+                BatchPill(text: model.transferMode == .offload || model.offloadRunning ? "Stays on phone" : "—", tone: .none)
             }
         }
     }
