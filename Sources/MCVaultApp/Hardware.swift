@@ -50,6 +50,10 @@ enum HW {
     static let accent = c("#ff7a3d")
     static let add = c("#48d597")
     static let remove = c("#ff6b66")
+    /// A plain key's light under the pointer.
+    static let quietGlow = Color.white.opacity(0.6)
+    static let still = c("#ffd84a")
+    static let proxy = c("#a48cff")
 
     /// The line colours, in the order drives are given them. None of them is one of the fixed meanings.
     enum Place: Int, CaseIterable {
@@ -247,6 +251,8 @@ struct HWIconView: View {
         case .accent: .color(HW.accent)
         case .add: .color(HW.add)
         case .remove: .color(HW.remove)
+        case .still: .color(HW.still)
+        case .proxy: .color(HW.proxy)
         }
     }
 
@@ -275,6 +281,8 @@ struct KeyFace: View {
     var circle = false
     var down = false
     var enabled = true
+    /// The light a key gives off under the pointer.
+    var glow: Color?
     static let gap: CGFloat = 2
 
     private static func c(_ css: String) -> Color { Color(nsColor: Theme.color(css)) }
@@ -312,6 +320,11 @@ struct KeyFace: View {
                 edges(shape, colour)
                 if !enabled { shape.fill(Color.black.opacity(0.62)) }
             }
+            if enabled, let glow {
+                shape.fill(LinearGradient(colors: [glow.opacity(0.05), glow.opacity(0.17)], startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(glow.opacity(0.6), lineWidth: 1)
+                    .shadow(color: glow.opacity(0.6), radius: 4)
+            }
         }
     }
 
@@ -331,9 +344,17 @@ struct KeyFace: View {
     }
 }
 
+/// Tells its content whether the pointer is on it.
+struct Hovering<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+    @State private var hover = AppSnapshot.hovering
+
+    var body: some View { content(hover).onHover { hover = $0 || AppSnapshot.hovering } }
+}
+
 /// A key: its face, and a legend lit from behind.
 struct HWKeyStyle: ButtonStyle {
-    enum Tone { case dark, main, time, pick, reject, tile, tileAdd, tileRemove }
+    enum Tone { case dark, main, time, pick, reject, tile, tileAdd, tileRemove, tileStill, tileProxy }
     enum Cap { case square, round }
     var tone: Tone = .dark
     var cap: Cap = .square
@@ -347,6 +368,8 @@ struct HWKeyStyle: ButtonStyle {
         case .tile: .tile(HW.accent)
         case .tileAdd: .tile(HW.add)
         case .tileRemove: .tile(HW.remove)
+        case .tileStill: .tile(HW.still)
+        case .tileProxy: .tile(HW.proxy)
         case .pick where on: .lit(HW.pick)
         case .reject where on: .lit(HW.reject)
         case .time where on: .lit(HW.time)
@@ -360,26 +383,44 @@ struct HWKeyStyle: ButtonStyle {
         case .pick where !on: HW.pick
         case .reject where !on: HW.reject
         case .time where !on: HW.time
-        case .dark, .main, .tile, .tileAdd, .tileRemove, .pick, .reject, .time: .white
+        case .dark, .main, .tile, .tileAdd, .tileRemove, .tileStill, .tileProxy, .pick, .reject, .time: .white
+        }
+    }
+
+    /// Under the pointer a key glows in the colour of what it does.
+    private var glow: Color {
+        switch tone {
+        case .dark: HW.quietGlow
+        case .main, .tile: HW.accent
+        case .time: HW.time
+        case .pick, .tileAdd: HW.add
+        case .reject, .tileRemove: HW.remove
+        case .tileStill: HW.still
+        case .tileProxy: HW.proxy
         }
     }
 
     func makeBody(configuration: Configuration) -> some View {
+        Hovering { hover in key(configuration, lit: hover && enabled) }
+    }
+
+    private func key(_ configuration: Configuration, lit: Bool) -> some View {
         let down = enabled && configuration.isPressed
-        configuration.label
+        return configuration.label
             .foregroundStyle(legend)
             .opacity(enabled ? 1 : 0.28)
             // The light behind the legend, and more of it under a finger.
-            .shadow(color: enabled ? legend.opacity(down ? 0.9 : tone == .dark ? 0.35 : 0.55) : .clear, radius: down ? 5 : 4)
+            .shadow(color: enabled ? legend.opacity(down || lit ? 0.9 : tone == .dark ? 0.35 : 0.55) : .clear, radius: down ? 5 : 4)
             .frame(height: height)
             .scaleEffect(down ? 0.97 : 1)
             .background {
                 KeyFace(finish: finish, radius: cap == .round ? height / 2 : min(6, height / 4), circle: cap == .round,
-                        down: down || (on && tone == .dark), enabled: enabled)
+                        down: down || (on && tone == .dark), enabled: enabled, glow: lit ? glow : nil)
             }
             .padding(KeyFace.gap)
             .contentShape(Rectangle())
             .animation(.easeOut(duration: 0.08), value: down)
+            .animation(.easeOut(duration: 0.12), value: lit)
     }
 }
 
@@ -469,8 +510,8 @@ struct HWWordKey: View {
 
 // MARK: - The main key
 
-/// The main key, lit all over, as a picture: the frame leaves here and lands on the disc. The disc holds Resolve's
-/// own icon when Resolve is installed on this Mac, and a plain mark when it is not.
+/// The main key, lit all over: out of the frame, to Resolve. One line weight for the picture and one word beside it,
+/// so it reads as a single legend like every other key's.
 struct SendKey: View {
     /// How many clips go; above one it is shown on a small screen.
     let count: Int
@@ -479,41 +520,23 @@ struct SendKey: View {
     let help: String
     let action: () -> Void
 
-    private static let resolveIcon: NSImage? = {
-        let path = "/Applications/DaVinci Resolve/DaVinci Resolve.app"
-        guard FileManager.default.fileExists(atPath: path) else { return nil }
-        return NSWorkspace.shared.icon(forFile: path)
-    }()
-
     var body: some View {
         Button {
             LibraryModel.log("click: send — \(help)")
             action()
         } label: {
             HStack(spacing: 11) {
-                Canvas { context, _ in
-                    let style = StrokeStyle(lineWidth: 2.6)
-                    context.stroke(SVGPath.parse("M20 9V4H3v22h17v-5"), with: .foreground, style: style)
-                    context.stroke(SVGPath.parse("M11 15h27M32 9l6 6-6 6"), with: .foreground, style: style)
-                }
-                .frame(width: 40, height: 30)
                 if sending {
-                    Spinner(size: 22, line: 2)
-                } else if let icon = Self.resolveIcon {
-                    Image(nsImage: icon).resizable().interpolation(.high).frame(width: 32, height: 32)
+                    Spinner(size: 18, line: 2)
                 } else {
                     Canvas { context, _ in
-                        context.fill(Path(ellipseIn: CGRect(x: 0, y: 0, width: 29, height: 29)), with: .foreground)
-                        context.translateBy(x: 14.5, y: 14.5)
-                        context.scaleBy(x: 1.1, y: 1.1)
-                        for _ in 0 ..< 3 {
-                            context.fill(SVGPath.parse("M0 -0.7C-3.5 -2.5 -3.7 -8 0 -8C3.7 -8 3.5 -2.5 0 -0.7z"),
-                                         with: .color(Color(nsColor: Theme.color("#fff4ea"))))
-                            context.rotate(by: .degrees(120))
-                        }
+                        let style = StrokeStyle(lineWidth: 2)
+                        context.stroke(SVGPath.parse("M14 6V2H2v16h12v-4"), with: .foreground, style: style)
+                        context.stroke(SVGPath.parse("M8 10h16M19.5 5.5L24 10l-4.5 4.5"), with: .foreground, style: style)
                     }
-                    .frame(width: 29, height: 29)
+                    .frame(width: 26, height: 20)
                 }
+                Text("Resolve").font(Theme.Typography.system(16, weight: Theme.Typography.weightMedium))
                 if count > 1 {
                     DotText(text: "×\(count)", pitch: 2.2, colour: Color(nsColor: Theme.color("#ff9a68")), ghosts: false)
                         .padding(.horizontal, 7).padding(.vertical, 5)

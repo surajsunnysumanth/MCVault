@@ -650,7 +650,7 @@ struct OSDStrip: View {
         let any: String
         /// The active value; nil when the filter is "any".
         let value: String?
-        let options: [(label: String, pick: () -> Void)]
+        let options: [PopupItem]
         let clear: () -> Void
         /// Drawn inline even when unset.
         let primary: Bool
@@ -663,46 +663,50 @@ struct OSDStrip: View {
         return [
             // Several formats in one library: this is the facet that separates them. Stock-camera video and
             // stills are choices of their own, never folded into DirectLog.
-            Spec(name: "Media", key: "Format", any: "All",
+            Spec(name: "Format", key: "Format", any: "All",
                  value: m.filterFormat.map(ClipFormat.facet),
                  options: [MediaFormat.mcraw, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
-                     (ClipFormat.facet(f), set { m.filterFormat = f })
+                     PopupItem(ClipFormat.facet(f), on: m.filterFormat == f, pick: set { m.filterFormat = f })
                  },
                  clear: set { m.filterFormat = nil }, primary: true),
             Spec(name: "Device", key: "Device", any: "All", value: m.filterDevice,
-                 options: m.deviceOptions.map { d in (d, set { m.filterDevice = d }) },
+                 options: m.deviceOptions.map { d in PopupItem(d, on: m.filterDevice == d, pick: set { m.filterDevice = d }) },
                  clear: set { m.filterDevice = nil }, primary: true),
             Spec(name: "Lens", key: "Lens", any: "All", value: m.filterLens.map { String(format: "%.0f mm", $0) },
-                 options: m.lensOptions.map { l in (String(format: "%.0f mm", l), set { m.filterLens = l }) },
+                 options: m.lensOptions.map { l in PopupItem(String(format: "%.0f mm", l), on: m.filterLens == l, pick: set { m.filterLens = l }) },
                  clear: set { m.filterLens = nil }, primary: true),
             Spec(name: "Frame rate", key: "FPS", any: "All", value: m.filterFPS.map { String(format: "%.2f", $0) },
-                 options: m.fpsOptions.map { f in (String(format: "%.2f fps", f), set { m.filterFPS = f }) },
+                 options: m.fpsOptions.map { f in PopupItem(String(format: "%.2f fps", f), on: m.filterFPS == f, pick: set { m.filterFPS = f }) },
                  clear: set { m.filterFPS = nil }, primary: true),
             Spec(name: "Rating", key: "Rating", any: "Any", value: m.filterMinRating > 0 ? "\(m.filterMinRating)+ ★" : nil,
-                 options: (1 ... 5).map { n in (String(repeating: "★", count: n), set { m.filterMinRating = n }) },
+                 options: (1 ... 5).map { n in
+                     PopupItem(n == 5 ? "only" : "or more", mark: .stars(n), on: m.filterMinRating == n, pick: set { m.filterMinRating = n })
+                 },
                  clear: set { m.filterMinRating = 0 }, primary: true),
             Spec(name: "Flag", key: "Flag", any: "Any", value: m.filterFlag.map { $0 == 1 ? "Picks" : "Rejects" },
-                 options: [("Picks", set { m.filterFlag = 1 }), ("Rejects", set { m.filterFlag = -1 })],
+                 options: [PopupItem("Picks", mark: .icon(.flag, HW.pick), on: m.filterFlag == 1, pick: set { m.filterFlag = 1 }),
+                           PopupItem("Rejects", mark: .icon(.reject, HW.reject), on: m.filterFlag == -1, pick: set { m.filterFlag = -1 })],
                  clear: set { m.filterFlag = nil }, primary: true),
             Spec(name: "Copies", key: "Copies", any: "Any", value: m.filterCopies.map { $0 == .only ? "1" : "2+" },
-                 options: [("On one drive only", set { m.filterCopies = .only }),
-                           ("Also on another drive", set { m.filterCopies = .also })],
+                 options: [PopupItem("On one drive only", mark: .dots([HW.place(.blue)]), on: m.filterCopies == .only, pick: set { m.filterCopies = .only }),
+                           PopupItem("Also on another drive", mark: .dots([HW.place(.blue), HW.place(.pink)]), on: m.filterCopies == .also,
+                                     pick: set { m.filterCopies = .also })],
                  clear: set { m.filterCopies = nil }, primary: false),
             Spec(name: "Resolution", key: "Res", any: "All", value: m.filterResolution,
-                 options: m.resolutionOptions.map { r in (r, set { m.filterResolution = r }) },
+                 options: m.resolutionOptions.map { r in PopupItem(r, on: m.filterResolution == r, pick: set { m.filterResolution = r }) },
                  clear: set { m.filterResolution = nil }, primary: false),
             Spec(name: "Tag", key: "Tag", any: "Any", value: m.filterTag,
-                 options: m.tagCounts.prefix(30).map { t in ("\(t.tag)  \(t.count)", set { m.filterTag = t.tag }) },
+                 options: m.tagCounts.prefix(30).map { t in PopupItem(t.tag, count: t.count, on: m.filterTag == t.tag, pick: set { m.filterTag = t.tag }) },
                  clear: set { m.filterTag = nil }, primary: false),
             // Not a facet with a list of values: a clip either holds a mount or it does not, and the
             // point of the filter is to leave only the rows you can unmount.
             Spec(name: "Mounted", key: "Mounted", any: "Any", value: m.filterMountedOnly ? "\(m.mountCount)" : nil,
-                 options: [("Only mounted", set { m.filterMountedOnly = true })],
+                 options: [PopupItem("Only mounted", on: m.filterMountedOnly, pick: set { m.filterMountedOnly = true })],
                  clear: set { m.filterMountedOnly = false }, primary: false),
             // Filter rather than label: the question is "what still needs a proxy".
             Spec(name: "Proxies", key: "Proxy", any: "Any", value: m.filterProxy.map { $0 ? "Only" : "None" } ?? nil,
-                 options: [("Only with a proxy", set { m.filterProxy = true }),
-                           ("Only without one", set { m.filterProxy = false })],
+                 options: [PopupItem("Only with a proxy", on: m.filterProxy == true, pick: set { m.filterProxy = true }),
+                           PopupItem("Only without one", on: m.filterProxy == false, pick: set { m.filterProxy = false })],
                  clear: set { m.filterProxy = nil }, primary: false),
             // A day is picked in the calendar; there is no list of days to choose from here.
             Spec(name: "Day", key: "Day", any: "Any", value: m.filterDay.map { Self.dayFormat.string(from: $0) },
@@ -747,7 +751,7 @@ struct OSDStrip: View {
             }
             if !more.isEmpty {
                 OSDButton(key: "+ More", help: "More filters: " + more.map(\.name).joined(separator: ", ")) {
-                    PopupMenu.show(more.map { spec in (label: spec.name, pick: { open(spec, deferred: true) }) })
+                    PopupMenu.show("Filter", more.map { spec in PopupItem(spec.name, pick: { open(spec) }) })
                 }
             }
             if active {
@@ -779,11 +783,10 @@ struct OSDStrip: View {
             OSDDivider().padding(.horizontal, 4)
             OSDButton(key: "Sort", value: "\(fit == .tight ? "" : model.sortKey.title + " ")\(model.sortAscending ? "↑" : "↓")",
                       help: "Sorted by \(model.sortKey.label), \(model.sortKey.order(ascending: model.sortAscending))") {
-                PopupMenu.show(SortKey.libraryColumns.map { key in
-                    let title = key == model.sortKey
-                        ? "\(key.label) — \(key.order(ascending: !model.sortAscending))"
-                        : key.label
-                    return (title, { model.toggleSort(key) })
+                PopupMenu.show("Sort", SortKey.libraryColumns.map { key in
+                    // Choosing the key in force turns it round, so it says which way that would be.
+                    PopupItem(key == model.sortKey ? "\(key.label): change to \(key.order(ascending: !model.sortAscending))" : key.label,
+                              on: key == model.sortKey) { model.toggleSort(key) }
                 })
             }
             if fit != .tight {
@@ -793,20 +796,11 @@ struct OSDStrip: View {
         }
     }
 
-    /// Clicking a filter offers its values (with "Any …" first when it is set). Day opens the calendar,
-    /// which is where a day is picked.
-    private func open(_ spec: Spec, deferred: Bool = false) {
-        let show = {
-            if spec.name == "Day" { model.mode = .calendar; return }
-            guard !spec.options.isEmpty else { return }
-            if spec.value != nil {
-                PopupMenu.show([("Any \(spec.name.lowercased())", spec.clear)], then: spec.options)
-            } else {
-                PopupMenu.show(spec.options)
-            }
-        }
-        // From inside + MORE's menu the second menu has to wait for the first to close.
-        if deferred { DispatchQueue.main.async(execute: show) } else { show() }
+    /// Clicking a filter offers its values, "Any …" first. Day opens the calendar, which is where a day is picked.
+    private func open(_ spec: Spec) {
+        if spec.name == "Day" { model.mode = .calendar; return }
+        guard !spec.options.isEmpty else { return }
+        PopupMenu.show(spec.name, groups: [[PopupItem("Any \(spec.name.lowercased())", on: spec.value == nil, pick: spec.clear)], spec.options])
     }
 
     private func clearAll() {
@@ -872,53 +866,6 @@ struct FlowRows: Layout {
             x += size.width + spacing
         }
         return frames
-    }
-}
-
-/// A menu of closures, popped up at the pointer. SwiftUI's borderless `Menu` flattens its label to one
-/// title on macOS, which would drop an OSD button's two-tone "DEVICE  GALAXY S25 ULTRA"; a plain button
-/// that opens this keeps the label exactly as drawn.
-@MainActor
-enum PopupMenu {
-    /// `lead` items, a separator, then `items`; either list may be empty.
-    static func show(_ lead: [(label: String, pick: () -> Void)] = [],
-                     then items: [(label: String, pick: () -> Void)] = []) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for entry in lead { menu.addItem(ClosureMenuItem(entry.label, entry.pick)) }
-        if !lead.isEmpty, !items.isEmpty { menu.addItem(.separator()) }
-        for entry in items { menu.addItem(ClosureMenuItem(entry.label, entry.pick)) }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    static func show(_ items: [(label: String, pick: () -> Void)]) { show([], then: items) }
-
-    /// Ticked choices, then plain items: which of the phone's cameras are listed, on a narrow strip.
-    static func show(checks: [(label: String, on: Bool, pick: () -> Void)], then items: [(label: String, pick: () -> Void)]) {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        for entry in checks {
-            let item = ClosureMenuItem(entry.label, entry.pick)
-            item.state = entry.on ? .on : .off
-            menu.addItem(item)
-        }
-        if !items.isEmpty { menu.addItem(.separator()) }
-        for entry in items { menu.addItem(ClosureMenuItem(entry.label, entry.pick)) }
-        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-    }
-
-    private final class ClosureMenuItem: NSMenuItem {
-        private let handler: () -> Void
-
-        init(_ title: String, _ handler: @escaping () -> Void) {
-            self.handler = handler
-            super.init(title: title, action: #selector(fire), keyEquivalent: "")
-            target = self
-        }
-
-        required init(coder: NSCoder) { fatalError("not used") }
-
-        @objc private func fire() { handler() }
     }
 }
 

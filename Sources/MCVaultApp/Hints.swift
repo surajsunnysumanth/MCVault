@@ -92,6 +92,8 @@ final class HintCenter {
 
     /// Something lies over the window: only its own keys answer.
     var covered = false { didSet { hide() } }
+    /// The key the pointer is on, label or no label: what a menu hangs from.
+    private(set) weak var under: HintAnchorView?
     private weak var over: HintAnchorView?
     private var pending: DispatchWorkItem?
     private var lastSeen = Date.distantPast
@@ -113,6 +115,7 @@ final class HintCenter {
     }()
 
     func entered(_ view: HintAnchorView) {
+        under = view
         hide()
         over = view
         let wait = Date().timeIntervalSince(lastSeen) < Self.warm ? 0.05 : Self.delay
@@ -124,6 +127,7 @@ final class HintCenter {
     }
 
     func left(_ view: HintAnchorView) {
+        if under === view { under = nil }
         if over === view { hide() }
     }
 
@@ -176,6 +180,7 @@ final class HintAnchorView: NSView {
     var hint = Hint("") { didSet { if hint != oldValue { HintCenter.shared.changed(self) } } }
 
     var inFront = false
+    var onScreen: NSRect? { window.map { $0.convertToScreen(convert(bounds, to: nil)) } }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 

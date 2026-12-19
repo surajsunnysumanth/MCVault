@@ -9,6 +9,7 @@
 - **The large viewer** has a dot timecode and ruler, sliders that light up from where they rest, and zoom up to 400% on
   its own switch. Double-click a slider to reset it.
 - **Fixed:** Stop in the large viewer now goes back to the first frame, as it says.
+- Keys light up in their own colour under the pointer, and the filter, sort and tag menus match the rest of the app.
 - **Copies filter**: show only the clips that exist in one place, or only those with another copy.
 - Mount, Unmount and Reveal in Finder are now in the right-click menu.
 - **Auto and a grey picker in Develop**: Auto sets the white balance from what looks grey in the frame, or the exposure
