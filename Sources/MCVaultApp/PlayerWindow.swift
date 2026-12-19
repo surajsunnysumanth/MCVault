@@ -142,7 +142,7 @@ struct ExpandedPlayerSheet: View {
     private var noDevelopReason: String {
         switch clip.format {
         case .directLog: return "MCVault has no conversion for \(clip.transfer ?? "this recording's colour"); "
-            + "Develop grades DirectLog in ARRI LogC3, Panasonic V-Log and Apple Log"
+            + "Develop grades DirectLog in ARRI LogC3 and LogC4, Panasonic V-Log, Sony S-Log3 and Apple Log"
         case .blackmagic: return "This clip is in \(clip.transfer ?? "an unnamed colour"); "
             + "Develop grades Blackmagic Camera clips in Samsung Log and Apple Log"
         default: return "Colour tools are for MotionCam raw, DirectLog and Blackmagic Camera log clips"

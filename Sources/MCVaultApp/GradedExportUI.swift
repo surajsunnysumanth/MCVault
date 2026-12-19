@@ -63,6 +63,11 @@ extension LibraryModel {
 
     private func runExportQueue() {
         guard exportRun == nil, !exportQueue.isEmpty else { return }
+        // Auto has the decoder: the queue starts when it is done.
+        guard autoRun == nil else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.runExportQueue() }
+            return
+        }
         let job = exportQueue.removeFirst()
         let clip = job.clip
         exportStop.set(false)

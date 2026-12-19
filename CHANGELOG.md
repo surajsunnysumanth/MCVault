@@ -5,6 +5,10 @@
 - **Auto and a grey picker in Develop**: Auto sets the white balance from what looks grey in the frame, or the exposure
   from how bright it is. With Pick grey, click anything white or grey in the picture and its tint is removed. Both
   move the ordinary sliders, so you can adjust from there, and both work on RAW and log clips.
+- **Auto for many clips at once**: select clips in the library and press ⇧⌘U, or use the right-click menu. Each gets its own
+  white balance and exposure, other sliders are kept, and one Undo Grade Change puts them all back.
+- **Sony S-Log3 and ARRI LogC4**: DirectLog clips in these logs now play developed, and can be graded and exported. An
+  S-Log3 clip whose name does not say S-Gamut3 or S-Gamut3.Cine is left as recorded.
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.

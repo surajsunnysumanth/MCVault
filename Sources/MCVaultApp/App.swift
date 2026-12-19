@@ -157,7 +157,10 @@ struct MCVaultApp: App {
                 Button("Paste Grade") { model.pasteGrade(to: model.gradeTargets()) }
                     .keyboardShortcut("v", modifiers: [.command, .shift])
                     .disabled(model.develop.clipboard == nil || model.gradeTargets().isEmpty)
-                Button("Undo Paste Grade") { model.undoPasteGrade() }
+                Button("Auto White Balance and Exposure") { model.autoGrade(model.actionIds()) }
+                    .keyboardShortcut("u", modifiers: [.command, .shift])
+                    .disabled(!model.canAutoGrade(model.actionIds()))
+                Button("Undo Grade Change") { model.undoPasteGrade() }
                     .disabled(!model.canUndoPasteGrade)
                 Toggle("Show Grades in Thumbnails", isOn: $model.gradedThumbnails)
             }
@@ -533,6 +536,8 @@ final class LibraryModel: ObservableObject {
     @Published var noticeIsProblem = false
     /// The graded movie being written, and the ones waiting behind it.
     @Published var exportRun: ExportRun?
+    /// Auto white balance and exposure running over a selection.
+    @Published var autoRun: AutoRun?
     var gradedPosterQueue: [GradedPosterJob] = []
     var gradedPosterRunning = false
     @Published var gradedThumbnails = GradedPosters.enabled {

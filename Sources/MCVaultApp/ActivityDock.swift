@@ -71,6 +71,10 @@ struct ActivityDock: View {
                         StopButton(model: model, action: { model.stopExports() },
                                    isStopping: model.exportRun?.stopping == true,
                                    tip: "Stop the export; the half-written movie is removed and the queue cleared")
+                    } else if job.id == "auto" {
+                        StopButton(model: model, action: { model.stopAutoGrade() },
+                                   isStopping: model.autoRun?.stopping == true,
+                                   tip: "Stop here; the clips already done keep their new grade, and Undo Grade Change puts them back")
                     } else {
                         StopButton(model: model)
                     }
@@ -195,6 +199,10 @@ struct ActivityDock: View {
                                 detail: e.total > 0 ? "\(e.done)/\(e.total)\(more)" : "\(e.done) frames\(more)",
                                 file: e.name, fraction: e.total > 0 ? Double(e.done) / Double(e.total) : nil,
                                 spinning: e.total <= 0, stoppable: true))
+        }
+        if let a = model.autoRun {
+            list.append(DockJob(id: "auto", glyph: "wand.and.stars", label: "Auto", detail: "\(a.done + 1)/\(a.total)",
+                                file: a.name, fraction: Double(a.done) / Double(max(1, a.total)), stoppable: true))
         }
         if let p = model.moveProgress {
             let kind = model.moveJob?.kind ?? .move

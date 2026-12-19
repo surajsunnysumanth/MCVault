@@ -299,3 +299,41 @@ public enum AutoGrade {
     /// The average (in stops) of a well-exposed picture: an 18% grey card.
     static let normal = 0.18
 }
+
+// MARK: - A clip that is not playing
+
+extension AutoGrade {
+    /// One frame of a clip as the decoder gives it, for Auto on clips nobody has open: the poster's frame, so the
+    /// thumbnail shows what was judged. Runs a decoder, so one at a time; nil when the clip cannot be read.
+    public static func frame(of r: PosterGenerator.Request, isCancelled: () -> Bool = { false }) -> FrameSample? {
+        guard FileManager.default.fileExists(atPath: r.path) else { return nil }
+        let src = LiveFrameSource(), tap = FrameTap(), done = DispatchSemaphore(value: 0)
+        src.renderer = .metal
+        src.wantsMovieSound = false
+        src.tap = tap
+        src.onPixelBuffer = { _ in done.signal() }
+        src.onFrame = { _, _ in done.signal() }
+        src.onEnd = { done.signal() }
+        src.onError = { _ in done.signal() }
+        guard (try? src.start(path: r.path, width: r.width, height: r.height, fps: r.fps, rotationDegrees: r.rotation,
+                              frameCount: 0, startFrame: PosterGenerator.posterFrame(r), input: r.input)) != nil else { return nil }
+        defer { src.stop() }
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, !isCancelled() {
+            if done.wait(timeout: .now() + 0.1) == .success { return tap.sample() }
+        }
+        return nil
+    }
+
+    /// `grade` with Auto's white balance and exposure in it and everything else as it was. With nothing grey to judge
+    /// by, the white balance stays and `balanced` is false. Throws when the frame is too dark to judge at all.
+    public static func apply(to grade: Grade, frame: FrameSample, colour: CameraColour?,
+                             input: DirectLogCST.Profile? = nil) throws -> (grade: Grade, balanced: Bool) {
+        var g = grade, balanced = false
+        if let w = try? white(of: frame, colour: colour, input: input) {
+            g.temperature = w.temperature; g.tint = w.tint; balanced = true
+        }
+        g.exposure = try exposure(of: frame, grade: g, colour: colour, input: input)
+        return (g.clamped(), balanced)
+    }
+}
