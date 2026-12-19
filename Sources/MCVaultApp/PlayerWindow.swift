@@ -2,71 +2,6 @@ import AppKit
 import MCRAWCore
 import SwiftUI
 
-/// A scrub bar that follows playback and seeks on release.
-///
-/// Seeking is not free: the decoder streams sequentially, so a seek re-decodes from the start and drops
-/// frames to the target (measured 1.9 s to reach frame 60 of a 124-frame clip). Dragging therefore only
-/// updates the readout; the seek fires once, when the drag ends.
-struct TimelineBar: View {
-    @ObservedObject var live: LivePlayerController
-    let frameCount: Int
-    let fps: Double
-    var compact = false
-    /// The readout and track colours. The inspector passes `Theme` tokens.
-    var ink: Color = Theme.Text.secondary
-    var muted: Color = Theme.Text.tertiary
-    var tint: Color = Theme.Accent.text
-    /// Called while the pointer is dragging, before the exact seek on release.
-    var onScrub: ((Int) -> Void)? = nil
-
-    @State private var position: Double = 0
-    @State private var dragging = false
-
-    private var lastFrame: Double { Double(max(1, frameCount - 1)) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text(timecode(position)).monospacedDigit()
-                .font(.system(size: compact ? 9 : 10, design: .monospaced))
-                .foregroundStyle(ink)
-                .frame(width: compact ? 42 : 50, alignment: .leading)
-
-            Slider(value: $position, in: 0 ... lastFrame) { editing in
-                dragging = editing
-                if editing { onScrub?(Int(position.rounded())) }
-                if !editing { live.seek(to: Int(position.rounded())) }
-            }
-            .controlSize(compact ? .mini : .small)
-            .tint(tint)
-
-            Text(timecode(Double(max(0, frameCount - 1)))).monospacedDigit()
-                .font(.system(size: compact ? 9 : 10, design: .monospaced))
-                .foregroundStyle(muted)
-                .frame(width: compact ? 42 : 50, alignment: .trailing)
-
-            Text("f \(Int(position) + 1)/\(max(1, frameCount))").monospacedDigit()
-                .font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(muted)
-                .frame(width: 74, alignment: .trailing)
-        }
-        .onChange(of: live.currentFrame) { _, new in
-            if !dragging { position = Double(new) }
-        }
-        .onChange(of: position) { _, new in
-            if dragging { onScrub?(Int(new.rounded())) }
-        }
-        .onAppear { position = Double(live.currentFrame) }
-    }
-
-    private func timecode(_ frame: Double) -> String {
-        let seconds = max(0, frame) / max(1, fps)
-        let m = Int(seconds) / 60
-        let s = Int(seconds) % 60
-        let cs = Int((seconds - floor(seconds)) * 100)
-        return String(format: "%d:%02d.%02d", m, s, cs)
-    }
-}
-
 /// A pending expanded preview. The sheet is owned by `LibraryView`; the inspector only asks for it.
 struct ExpandedPlayerRequest: Identifiable {
     let id = UUID()
@@ -95,7 +30,8 @@ struct ExpandedPlayerSheet: View {
     @State private var clip: Clip
     @State private var rotation: Int
     @State private var still: NSImage?
-    @State private var movieScrub: Double?
+    /// The frame under the pointer while the ruler is dragged; the seek waits for the release.
+    @State private var scrub: Int?
     @State private var halfSize = false
     @AppStorage("expandedViewerTab") private var tabChoice = Tab.review.rawValue
     @State private var showLooks = false
@@ -130,9 +66,8 @@ struct ExpandedPlayerSheet: View {
 
     private var subtitle: String {
         let size = "\(clip.width) × \(clip.height)"
-        if media == .still { return "STILL · \(size)" }
-        let fps = clip.fps.map { String(format: "%.2f FPS", $0) } ?? "— FPS"
-        return "\(clip.kind.rawValue.uppercased()) · \(size) · \(fps) · \(clip.numFrames.formatted()) FR"
+        if media == .still { return "Still · \(size)" }
+        return "\(clip.kind.rawValue.uppercased()) · \(size) · \(clip.numFrames.formatted()) frames"
     }
 
     /// MotionCam raw and DirectLog can be developed; everything else is reviewed only.
@@ -170,15 +105,18 @@ struct ExpandedPlayerSheet: View {
     var body: some View {
         HStack(spacing: 0) {
             player
-            Rectangle().fill(Theme.Surface.hairline).frame(width: 1)
+            // The seam between the two halves of the body.
+            HStack(spacing: 0) {
+                Rectangle().fill(HW.line).frame(width: 1)
+                Rectangle().fill(HW.catchlight).frame(width: 1)
+            }
             column
                 .frame(width: Self.columnWidth)
                 .padding(.horizontal, 18)
-                .padding(.top, 22)
-                .padding(.bottom, 18)
+                .padding(.top, 18)
+                .padding(.bottom, 16)
         }
-        .frame(width: 980 + Self.columnWidth + 37, height: 800)
-        .background(Theme.Surface.sheet)
+        .frame(width: 980 + Self.columnWidth + 38, height: 800)
         .modifier(ViewerKeys { key in
             switch key {
             case .cull(let action): cull(action)
@@ -210,81 +148,48 @@ struct ExpandedPlayerSheet: View {
     // MARK: side column
 
     private var column: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            tabBar
-                .padding(.bottom, 14)
+        VStack(alignment: .leading, spacing: 14) {
+            ViewerTabs(develop: model.develop, tab: tab, develops: develops, reason: noDevelopReason) { tabChoice = $0.rawValue }
             switch tab {
             case .review:
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        // The title already counts the frames.
+                        DotReadouts(items: Readouts.of(current).filter { $0.label != "Frames" })
                         ReviewBlock(clip: current, model: model, bulk: InspectorBulk(count: 1, clips: [current]),
                                     headed: false)
                         cullingHint
-                            .padding(.top, 18)
                     }
                 }
             case .develop:
-                DevelopPanel(clip: clip, model: model, develop: model.develop, titled: false)
+                DevelopPanel(clip: clip, model: model, develop: model.develop)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    /// REVIEW · DEVELOP, as mono tabs with the chosen one underlined. Develop is plainly there but dim for a
-    /// clip it cannot grade yet, and says why.
-    private var tabBar: some View {
-        HStack(spacing: 16) {
-            tabButton(.review, title: "Review", enabled: true,
-                      help: "Rating, label, Pick / Reject, tags and a note")
-            tabButton(.develop, title: "Develop", enabled: develops,
-                      help: develops ? "White balance, tone and colour for this clip"
-                          : noDevelopReason)
-            Spacer(minLength: 0)
-            if tab == .develop {
-                let g = model.develop.grade
-                MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
-                          ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
-            } else {
-                MonoLabel(text: ReviewBlock(clip: current, model: model,
-                                            bulk: InspectorBulk(count: 1, clips: [current])).headline,
-                          size: 9.5, tracking: 0.1)
-            }
-        }
-        .frame(height: 22)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
-    }
-
-    private func tabButton(_ which: Tab, title: String, enabled: Bool, help: String) -> some View {
-        let on = tab == which
-        return Button { tabChoice = which.rawValue } label: {
-            MonoLabel(text: title, size: 10, tracking: 0.12,
-                      ink: on ? Theme.Text.primary : enabled ? Theme.Text.secondary : Theme.Text.tertiary.opacity(0.6))
-                .frame(maxHeight: .infinity)
-                .overlay(alignment: .bottom) {
-                    if on { Rectangle().fill(Theme.Text.primary).frame(height: 1.5) }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .hint(help)
-    }
-
     /// The keys, where somebody culling looks for them.
     private var cullingHint: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            MonoLabel(text: "Keys", tracking: 0.12)
-            ForEach([("P", "Pick, then the next clip"), ("X", "Reject, then the next clip"),
-                     ("U", "Clear the flag"), ("← →", "Previous / next clip"), ("Z", "100% / fit")], id: \.0) { key, what in
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Keyboard").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
+                .padding(.leading, 4)
+                .padding(.bottom, 2)
+            ForEach([(["P"], "Pick, then the next clip"), (["X"], "Reject, then the next clip"),
+                     (["U"], "Clear the flag"), (["←", "→"], "Previous or next clip"), (["Z"], "Real pixels, or the whole picture")],
+                    id: \.1) { keys, what in
                 HStack(spacing: 10) {
-                    Text(key)
-                        .font(Theme.Typography.mono(10))
-                        .foregroundStyle(Theme.Text.secondary)
-                        .frame(width: 34, alignment: .leading)
-                    Text(what)
-                        .font(Theme.Typography.system(Theme.Typography.caption))
-                        .foregroundStyle(Theme.Text.tertiary)
+                    HStack(spacing: 3) {
+                        ForEach(keys, id: \.self) { key in
+                            Text(key).font(Theme.Typography.system(11)).foregroundStyle(HW.ink)
+                                .frame(width: 19, height: 19)
+                                .background(KeyFace(radius: 4).padding(1))
+                        }
+                    }
+                    .frame(width: 44, alignment: .leading)
+                    Text(what).font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
                 }
+                .padding(.leading, 4)
+                .accessibilityElement(children: .combine)
             }
         }
     }
@@ -306,6 +211,7 @@ struct ExpandedPlayerSheet: View {
         clip = target
         rotation = model.catalog?.playbackRotation(for: target) ?? 0
         zoom = nil
+        scrub = nil
         focus = CGPoint(x: 0.5, y: 0.5)
         model.click(target)   // the library follows, and an inline preview of another clip stops
         open()
@@ -377,35 +283,23 @@ struct ExpandedPlayerSheet: View {
 
     private var player: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                SheetGlyph(symbol: "rectangle.expand.vertical")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(Theme.Typography.display(15))
-                        .foregroundStyle(Theme.Text.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    MonoLabel(text: subtitle, size: 10.5, tracking: 0.06)
-                }
-                Spacer(minLength: 0)
-                HStack(spacing: 4) {
-                    playerButton("chevron.left", help: "Previous clip (←)", disabled: previous == nil) { step(to: previous) }
-                    if let index {
-                        MonoLabel(text: "\(index + 1) / \(model.clips.count)", size: 9.5, tracking: 0.06)
-                            .frame(minWidth: 64)
-                    }
-                    playerButton("chevron.right", help: "Next clip (→)", disabled: next == nil) { step(to: next) }
-                }
+            HStack(spacing: 8) {
+                titleScreen
+                HWKey(icon: .prev, name: "Previous clip", keys: "←", iconSize: 16, width: 38, height: 36) { step(to: previous) }
+                    .disabled(previous == nil)
+                HWKey(icon: .next, name: "Next clip", keys: "→", iconSize: 16, width: 38, height: 36) { step(to: next) }
+                    .disabled(next == nil)
                 Button("Close") {
                     close()
                     dismiss()
                 }
                 .buttonStyle(SheetButtonStyle(kind: .plain))
                 .keyboardShortcut(picking ? nil : .cancelAction)   // Escape puts the picker away first
+                .padding(.leading, 6)
             }
             .padding(.horizontal, 22)
-            .padding(.top, 20)
-            .padding(.bottom, 14)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
 
             if let dng = model.dngNotice, dng.clipID == clip.id {
                 DNGNoticeBar(notice: dng) { model.dngNotice = nil }
@@ -415,28 +309,130 @@ struct ExpandedPlayerSheet: View {
 
             ZoomStage(pixels: pixelSize, zoom: $zoom, focus: $focus,
                       pick: picking && media == .live ? { model.develop.pickGrey(at: $0) } : nil) { viewer }
-                .frame(maxWidth: .infinity)
-                .frame(height: 558)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-                .overlay(alignment: .topTrailing) { zoomBadge.padding(10) }
+                    .strokeBorder(HW.screenEdge, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.11)).offset(y: 1))
                 .overlay(alignment: .top) { if picking { pickerHint.padding(10) } }
                 .padding(.horizontal, 22)
 
             VStack(spacing: 10) {
-                transport
-                HStack(spacing: 8) {
-                    statusLine
-                    Spacer(minLength: 0)
-                    if media == .live { resolutionPicker }
-                    zoomButton
-                    if develops {
-                        Button("Export…") { showExport = true }
-                            .buttonStyle(SheetButtonStyle(kind: .plain))
+                if media != .still { timeline }
+                controls
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
+        }
+        .frame(width: 980)
+    }
+
+    // MARK: title
+
+    /// What is open, in the colour of where it is, and its place in the view.
+    private var titleScreen: some View {
+        let name = (title as NSString).deletingPathExtension, colour = model.lineColour(clip.volume)
+        return HStack(spacing: 12) {
+            if DotFont.canShow(name) {
+                DotText(text: DotFont.fitted(name, room: 190), pitch: 2.2, colour: colour)
+            } else {
+                Text(name).font(Theme.Typography.mono(14, weight: 600)).foregroundStyle(colour).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            Text(subtitle).font(Theme.Typography.mono(10.5)).foregroundStyle(HW.lampDim).lineLimit(1).layoutPriority(1)
+            if let index {
+                HStack(spacing: 2) {
+                    DotText(text: "\(index + 1)", pitch: 2.2, ghosts: false)
+                    DotText(text: "/\(model.clips.count)", pitch: 2.2, colour: HW.lampDim, ghosts: false)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 40)
+        .screen()
+        .hint(Hint(title: title, detail: model.displayVolume(clip.volume)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title), \(subtitle)" + (index.map { ", clip \($0 + 1) of \(model.clips.count)" } ?? ""))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: time
+
+    private var fps: Double { clip.fps ?? 24 }
+    private var frameCount: Int { media == .movie ? max(clip.numFrames, Int(movieDuration * fps)) : clip.numFrames }
+    private var frame: Int {
+        scrub ?? (media == .movie ? Int((movie.position * fps).rounded()) : live.currentFrame)
+    }
+
+    private var timeline: some View {
+        HStack(spacing: 8) {
+            DotText(text: InspectorFormat.timecode(frame: frame, fps: fps), pitch: 3.2)
+                .padding(.horizontal, 10)
+                .frame(height: 46)
+                .screen(radius: 7)
+                .hint(Hint(title: "Frame \((min(frame, max(0, frameCount - 1)) + 1).formatted()) of \(max(1, frameCount).formatted())"))
+            DotRuler(frames: frameCount, fps: fps, position: frame,
+                     scrub: { new in
+                         scrub = new
+                         if media == .live { live.previewScrub(new) }
+                     },
+                     seek: media == .movie && movieDuration <= 0 ? nil : { seek(to: $0) })
+        }
+    }
+
+    private func seek(to target: Int) {
+        if media == .live {
+            live.seek(to: target)
+        } else {
+            movie.seek(to: Double(target) / fps)
+            sound.seek(to: Double(target) / fps)
+            if movie.playing { sound.resume() }
+        }
+        scrub = nil
+    }
+
+    // MARK: keys
+
+    private var controls: some View {
+        HStack(spacing: 6) {
+            switch media {
+            case .live:
+                playKey(playing: live.isPlaying, ended: false) { live.togglePlayback() }
+                HWKey(icon: .stop, name: "Stop", help: "Stop and return to the first frame", cap: .round, iconSize: 14, height: 36) {
+                    live.pause()
+                    live.seek(to: 0)   // paused, so it rests on the frame it finds
+                }
+                soundKey
+                lookKey.padding(.leading, 8)
+            case .movie:
+                playKey(playing: movie.playing, ended: movie.finished) {
+                    if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: 0); return }
+                    movie.toggle()
+                    if movie.playing { sound.play(path: clip.path, seconds: movie.position) } else { sound.pause() }
+                }
+                soundKey
+            case .still:
+                EmptyView()
+            }
+            Spacer(minLength: 8)
+            if media == .live { resolutionPicker }
+            zoomPicker
+            if develops || clip.kind == .mcraw {
+                HStack(spacing: 0) {
+                    if clip.kind == .mcraw {
+                        HWKey(icon: .still, name: "Save a DNG still",
+                              help: model.develop.grade.isDefault || model.develop.clipId != clip.id
+                                  ? "The frame on screen as a full-frame DNG, saved where Settings says"
+                                  : "The frame on screen as a full-frame DNG carrying this grade, saved where Settings says",
+                              tone: .tile, width: 48) { model.exportDNG(clip, frame: live.currentFrame) }
                             .disabled(model.isOffline(clip))
-                            .hint("A graded movie of this clip: Share, Edit or Archive, saved where Settings says")
+                    }
+                    if develops {
+                        HWKey(icon: .movie, name: "Export a graded movie",
+                              help: "Share, Edit or Archive, saved where Settings says", tone: .tile, width: 48) { showExport = true }
+                            .disabled(model.isOffline(clip))
                             .popover(isPresented: $showExport, arrowEdge: .top) {
                                 ExportOptionsView(count: 1, onExport: {
                                     showExport = false
@@ -445,22 +441,24 @@ struct ExpandedPlayerSheet: View {
                                 }, onCancel: { showExport = false })
                             }
                     }
-                    if clip.kind == .mcraw {
-                        Button("DNG still") {
-                            model.exportDNG(clip, frame: live.currentFrame)
-                        }
-                        .buttonStyle(SheetButtonStyle(kind: .plain))
-                        .hint(model.develop.grade.isDefault || model.develop.clipId != clip.id
-                              ? "Capture the frame on screen as a full-frame DNG, saved where Settings says"
-                              : "Capture the frame on screen as a full-frame DNG carrying this grade, saved where Settings says")
-                    }
                 }
+                .padding(3)
+                .glass()
+                .screen()
+                .padding(.leading, 4)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 12)
-            .padding(.bottom, 18)
         }
-        .frame(width: 980)
+        .frame(height: 44)
+    }
+
+    private func playKey(playing: Bool, ended: Bool, action: @escaping () -> Void) -> some View {
+        HWKey(icon: playing ? .pause : ended ? .refresh : .play, name: playing ? "Pause" : ended ? "Play again" : "Play", keys: "⌘Y",
+              tone: .time, cap: .round, on: playing, iconSize: 18, height: 40, action: action)
+    }
+
+    private var soundKey: some View {
+        HWKey(icon: .sound, name: muted ? "Sound is off" : "Sound is on",
+              help: muted ? "Click to hear the clip's audio" : "Click to mute", cap: .round, iconSize: 16, height: 36, struck: muted) { muted.toggle() }
     }
 
     @ViewBuilder private var viewer: some View {
@@ -521,158 +519,91 @@ struct ExpandedPlayerSheet: View {
         }
     }
 
-    @ViewBuilder private var transport: some View {
-        switch media {
-        case .live:
-            HStack(spacing: 10) {
-                playerButton(live.isPlaying ? "pause.fill" : "play.fill",
-                             help: live.isPlaying ? "Pause (⌘Y)" : "Play (⌘Y)") {
-                    live.togglePlayback()
-                }
-                playerButton("stop.fill", help: "Stop and return to the first frame") {
-                    live.stop()
-                }
-                TimelineBar(live: live, frameCount: clip.numFrames, fps: clip.fps ?? 24,
-                            compact: false, tint: HW.time,
-                            onScrub: { live.previewScrub($0) })
-                    .frame(maxWidth: .infinity)
-                muteButton
-            }
-        case .movie:
-            HStack(spacing: 10) {
-                playerButton(movie.playing ? "pause.fill" : (movie.finished ? "arrow.clockwise" : "play.fill"),
-                             help: movie.playing ? "Pause" : "Play") {
-                    if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: 0); return }
-                    movie.toggle()
-                    if movie.playing { sound.play(path: clip.path, seconds: movie.position) } else { sound.pause() }
-                }
-                Slider(value: Binding(get: { movieScrub ?? movie.position }, set: { movieScrub = $0 }),
-                       in: 0 ... max(0.1, movieDuration)) { editing in
-                    guard !editing, let target = movieScrub else { return }
-                    movie.seek(to: target)
-                    sound.seek(to: target)
-                    if movie.playing { sound.resume() }
-                    movieScrub = nil
-                }
-                .controlSize(.small)
-                .tint(HW.time)
-                Text(String(format: "%.1f / %.1f s", movieScrub ?? movie.position, movieDuration))
-                    .font(.system(size: 10, design: .monospaced)).monospacedDigit()
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .frame(width: 96, alignment: .trailing)
-                muteButton
-            }
-        case .still:
-            HStack { Spacer() }.frame(height: 30)
-        }
-    }
-
-    private var muteButton: some View {
-        playerButton(muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-                     help: muted ? "Sound off. Click to hear the clip's audio" : "Click to mute") {
-            muted.toggle()
-        }
-    }
-
-    @ViewBuilder private var statusLine: some View {
-        switch media {
-        case .live:
-            lookButton
-        case .movie:
-            MonoLabel(text: "\(Int(pixelSize.width))×\(Int(pixelSize.height)) PREVIEW"
-                      + (clip.isStock ? "" : (model.showLog ? " · LOG" : " · REC709")), size: 9.5, tracking: 0.08)
-        case .still:
-            MonoLabel(text: still == nil ? "LOADING…" : "\(Int(pixelSize.width))×\(Int(pixelSize.height))",
-                      size: 9.5, tracking: 0.08)
-        }
-    }
-
     /// Full or half decode resolution. Half decodes a quarter of the pixels, for smoother playback on a long
     /// clip; 100% then means a pixel of the half-size picture.
     private var resolutionPicker: some View {
-        ApertureSegmented(options: [(false, "Full"), (true, "Half")], selection: $halfSize)
-            .hint(halfSize ? "Decoding at half resolution: smoother on a long clip"
-                           : "Decoding every pixel. Half is smoother on a long clip")
+        ApertureSegmented(options: [(false, "Full"), (true, "Half")], selection: $halfSize, segmentWidth: 44)
+            .hint(Hint(title: "Decode size", detail: halfSize ? "Half resolution: smoother on a long clip"
+                           : "Every pixel. Half is smoother on a long clip"))
     }
 
-    private var zoomButton: some View {
-        Button(zoom == nil ? "100%" : "Fit") {
-            zoom = zoom == nil ? 1 : nil
-        }
-        .buttonStyle(SheetButtonStyle(kind: .plain))
-        .hint(zoom == nil ? "See real pixels: 100%, then drag to look around (Z, or double-click the picture)"
-                          : "Back to the whole picture (Z)")
+    private var zoomPicker: some View {
+        ApertureSegmented(options: [(Double?.none, "Fit"), (1, "100%"), (2, "200%"), (4, "400%")], selection: $zoom, segmentWidth: 46)
+            .hint(Hint(title: "Zoom", keys: "Z", detail: "100% shows real pixels. Drag to look around; double-click the picture to go in and out"))
     }
 
     /// Over the picture while the grey picker is armed: what to click, and the way out.
     private var pickerHint: some View {
         HStack(spacing: 10) {
-            Image(systemName: "eyedropper").font(.system(size: 11))
+            HWIconView(icon: .dropper, size: 15)
             Text("Click something white or grey")
                 .font(Theme.Typography.system(12))
-            Button("Cancel") { model.develop.setPicking(false) }
-                .buttonStyle(.plain)
-                .font(Theme.Typography.system(12))
-                .foregroundStyle(.white.opacity(0.7))
+            Button { model.develop.setPicking(false) } label: { Text("Cancel").font(Theme.Typography.system(12)).padding(.horizontal, 9) }
+                .buttonStyle(HWKeyStyle(height: 24))
                 .keyboardShortcut(.cancelAction)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Capsule().fill(Color.black.opacity(0.75)))
-        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1))
+        .screen()
     }
 
-    @ViewBuilder private var zoomBadge: some View {
-        if let zoom {
-            Menu {
-                ForEach([1.0, 2.0, 4.0], id: \.self) { z in
-                    Button("\(Int(z * 100))%") { self.zoom = z }
-                }
-                Button("Fit") { self.zoom = nil }
-            } label: {
-                MonoLabel(text: "\(Int(zoom * 100))%", size: 9.5, tracking: 0.08, ink: .white)
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(Capsule().fill(Color.black.opacity(0.6)))
-        }
-    }
-
-    /// The status row's look, as a borderless mono button that opens the same picker as the toolbar.
-    private var lookButton: some View {
+    /// The look in use, on the same key as the Library's, opening the same picker.
+    private var lookKey: some View {
         let look = model.activeLook
-        let text = model.activeUserLookName.map { "LOOK " + $0 } ?? look.monoName
-        return Button { showLooks = true } label: {
-            HStack(spacing: 4) {
-                MonoLabel(text: text, size: 9.5, tracking: 0.08,
-                          ink: look.notice == nil ? Theme.Text.tertiary : Theme.Status.warning)
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .semibold))
-                    .foregroundStyle(Theme.Text.tertiary)
-            }
-            .contentShape(Rectangle())
+        return HWWordKey(title: model.activeUserLookName ?? look.name, icon: .look, help: look.notice ?? "Choose a look. Changes playback only.", height: 32) {
+            showLooks = true
         }
-        .buttonStyle(.plain)
-        .hint(look.notice ?? "Look: \(look.name). Click to choose another; playback only.")
+        .frame(maxWidth: 220, alignment: .leading)
         .popover(isPresented: $showLooks, arrowEdge: .top) {
             LookPicker(model: model, showsManage: false) { showLooks = false }.hwPopover()
         }
     }
+}
 
-    private func playerButton(_ glyph: String, help: String, disabled: Bool = false,
-                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: glyph)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(disabled ? Theme.Text.tertiary : Theme.Text.primary)
-                .frame(width: 32, height: 30)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.Surface.field))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
+/// REVIEW and DEVELOP, in lamps. Develop is dark for a clip it cannot grade, and says why. The right end says
+/// whether the clip has been developed.
+private struct ViewerTabs: View {
+    @ObservedObject var develop: DevelopState
+    let tab: ExpandedPlayerSheet.Tab
+    let develops: Bool
+    let reason: String
+    let choose: (ExpandedPlayerSheet.Tab) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            stop(.review, "REVIEW", enabled: true, help: Hint(title: "Review", detail: "Rating, label, Pick and Reject, tags and a note"))
+            stop(.develop, "DEVELOP", enabled: develops,
+                 help: Hint(title: "Develop", detail: develops ? "White balance, tone and colour for this clip" : reason))
+            Spacer(minLength: 0)
+            if develops {
+                Text(develop.grade.isDefault ? "As shot" : "Edited")
+                    .font(Theme.Typography.mono(10.5))
+                    .foregroundStyle(develop.grade.isDefault ? HW.lampDim : HW.accent)
+            }
+        }
+        .padding(.leading, 5)
+        .padding(.trailing, 11)
+        .frame(height: 40)
+        .screen()
+    }
+
+    private func stop(_ which: ExpandedPlayerSheet.Tab, _ word: String, enabled: Bool, help: Hint) -> some View {
+        let on = tab == which
+        return Button { choose(which) } label: {
+            VStack(spacing: 5) {
+                DotText(text: word, pitch: 2, colour: on ? HW.lamp : HW.lampDim, ghosts: false)
+                Rectangle().fill(on ? HW.lamp : HW.lampTrack.opacity(0.5)).frame(height: 2)
+            }
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
+        .disabled(!enabled)
         .hint(help)
+        .accessibilityLabel(word.capitalized)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 

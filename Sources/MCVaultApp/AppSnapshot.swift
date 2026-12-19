@@ -289,7 +289,7 @@ enum AppSnapshot {
         case .settings: CGSize(width: 620, height: 1080)
         case .send: CGSize(width: 648, height: 720)
         case .mounted: CGSize(width: 620, height: 560)
-        case .expanded: CGSize(width: 1297, height: 800)
+        case .expanded: CGSize(width: 1298, height: 800)
         case .looks: CGSize(width: 648, height: 600)
         case .hints: CGSize(width: 330, height: 330)
         case .export: CGSize(width: 380, height: 420)

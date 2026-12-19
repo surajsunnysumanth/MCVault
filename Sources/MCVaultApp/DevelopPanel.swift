@@ -294,138 +294,112 @@ struct DevelopPanel: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     @ObservedObject var develop: DevelopState
-    /// False under the expanded viewer's tabs, which already say "Develop" and whether it is edited.
-    var titled = true
 
     var body: some View {
         let g = develop.grade
         let asShotK = develop.colour?.asShot.temperature ?? 6500
         let asShotTint = develop.colour?.asShot.tint ?? 0
-        VStack(alignment: .leading, spacing: 0) {
-            if titled {
-                HStack {
-                    MonoLabel(text: "Develop", size: 10, tracking: 0.12, ink: Theme.Text.secondary)
-                    Spacer()
-                    MonoLabel(text: g.isDefault ? "As shot" : "Edited", size: 9.5, tracking: 0.1,
-                              ink: g.isDefault ? Theme.Text.tertiary : Theme.Text.primary)
-                }
-                .padding(.bottom, 6)
-            }
-
+        let noColour = develop.colour == nil && develop.input == nil
+        VStack(alignment: .leading, spacing: 10) {
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    section("White balance") {
-                        smallButton("Pick grey", glyph: "eyedropper", on: develop.picking,
-                                    help: "Then click something white or grey in the picture, and the colour is set so that it has no tint") {
-                            develop.setPicking(!develop.picking)
+                VStack(alignment: .leading, spacing: 16) {
+                    group("White balance") {
+                        HWKey(icon: .dropper, name: "Pick grey",
+                              help: "Then click something white or grey in the picture, and the colour is set so that it has no tint",
+                              on: develop.picking, iconSize: 15, width: 32, height: 24) { develop.setPicking(!develop.picking) }
+                        HWKey(icon: .auto, name: "Auto white balance",
+                              help: "Set temperature and tint from what looks grey in this frame. A starting point: adjust it from there",
+                              iconSize: 15, width: 32, height: 24) { develop.autoWhite() }
+                    } rows: {
+                        row("Temperature", value: g.temperature ?? asShotK, range: 2000 ... 12000, origin: asShotK, step: 50,
+                            ends: (HW.time, HW.amber), text: { String(format: "%.0f K", $0) }, isDefault: g.temperature == nil,
+                            reset: { develop.update { $0.temperature = nil } }) { v in develop.update { $0.temperature = v } }
+                        row("Tint", value: g.tint ?? asShotTint, range: -150 ... 150, origin: asShotTint, step: 1,
+                            ends: (HW.pick, Color(nsColor: Theme.color("#ff6fd0"))),
+                            text: { String(format: "%+.0f", $0) }, isDefault: g.tint == nil,
+                            reset: { develop.update { $0.tint = nil } }) { v in develop.update { $0.tint = v } }
+                    } note: {
+                        if let p = develop.problem, p.tool == .white { warning(p.text) }
+                        Text(develop.input != nil
+                             ? "Recorded in the phone's white balance: temperature shifts from a nominal 6500 K, not a raw value."
+                             : develop.colour == nil
+                             ? "No camera profile in this clip: temperature shifts from a nominal 6500 K."
+                             : String(format: "As shot %.0f K, tint %+.0f. A raw white balance: exact in a DNG export.",
+                                      asShotK, asShotTint))
+                    }
+
+                    group("Light") {
+                        HWKey(icon: .auto, name: "Auto exposure",
+                              help: "Set Exposure from how bright this frame is. A starting point: adjust it from there",
+                              iconSize: 15, width: 32, height: 24) { develop.autoExposure() }
+                    } rows: {
+                        basePicker(g)
+                        slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
+                        slider("Contrast", \.contrast)
+                        slider("Highlights", \.highlights)
+                        slider("Shadows", \.shadows)
+                        slider("Whites", \.whites)
+                        slider("Blacks", \.blacks)
+                    } note: {
+                        if let p = develop.problem, p.tool == .exposure { warning(p.text) }
+                        Text("Highlights, Shadows and Clarity work region by region, like Lightroom's: "
+                             + "texture inside a sky or a shadow keeps its contrast.")
+                    }
+
+                    group("Presence") {} rows: {
+                        slider("Clarity", \.clarity)
+                        slider("Vibrance", \.vibrance)
+                        slider("Saturation", \.saturation)
+                        if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
+                            row("Look: \(name)", value: g.lookStrength * 100, range: 0 ... 100, origin: 100, step: 1,
+                                text: { String(format: "%.0f%%", $0) }, isDefault: g.lookStrength == 1,
+                                reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
                         }
-                        smallButton("Auto", help: "Set temperature and tint from what looks grey in this frame. A starting point: adjust it from there") {
-                            develop.autoWhite()
-                        }
-                    }
-                    if let p = develop.problem, p.tool == .white { warning(p.text) }
-                    row("Temperature", value: g.temperature ?? asShotK, range: 2000 ... 12000, step: 50,
-                        text: { String(format: "%.0f K", $0) }, isDefault: g.temperature == nil,
-                        reset: { develop.update { $0.temperature = nil } }) { v in develop.update { $0.temperature = v } }
-                    row("Tint", value: g.tint ?? asShotTint, range: -150 ... 150, step: 1,
-                        text: { String(format: "%+.0f", $0) }, isDefault: g.tint == nil,
-                        reset: { develop.update { $0.tint = nil } }) { v in develop.update { $0.tint = v } }
-                    note(develop.input != nil
-                         ? "Recorded in the phone's white balance: temperature shifts from a nominal 6500 K, not a raw value."
-                         : develop.colour == nil
-                         ? "No camera profile in this clip: temperature shifts from a nominal 6500 K."
-                         : String(format: "As shot %.0f K, tint %+.0f. A raw white balance: exact in a DNG export.",
-                                  asShotK, asShotTint))
+                        toggle(g.base == .raw ? "Neutralise clipped colour" : "Neutralise when pulled down",
+                               Binding(get: { g.neutraliseClipped > 0 },
+                                       set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } }))
+                            .disabled(noColour)
+                            .hint(develop.input != nil
+                                  ? "Takes the purple cast out of blown skies and lamps. DirectLog keeps no sensor data, so it goes by colour: turn it off for a bright magenta light"
+                                  : g.base == .raw
+                                  ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
+                                  : "Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
+                    } note: {}
 
-                    section("Light") {
-                        smallButton("Auto", help: "Set Exposure from how bright this frame is. A starting point: adjust it from there") {
-                            develop.autoExposure()
-                        }
-                    }
-                    if let p = develop.problem, p.tool == .exposure { warning(p.text) }
-                    basePicker(g)
-                    slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
-                    slider("Contrast", \.contrast)
-                    slider("Highlights", \.highlights)
-                    slider("Shadows", \.shadows)
-                    slider("Whites", \.whites)
-                    slider("Blacks", \.blacks)
-
-                    note("Highlights, Shadows and Clarity work region by region, like Lightroom's: "
-                         + "texture inside a sky or a shadow keeps its contrast.")
-
-                    section("Presence")
-                    slider("Clarity", \.clarity)
-                    slider("Vibrance", \.vibrance)
-                    slider("Saturation", \.saturation)
-
-                    section("Clipped highlights")
-                    Toggle(isOn: Binding(get: { g.neutraliseClipped > 0 },
-                                         set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } })) {
-                        Text(g.base == .raw ? "Neutralise clipped colour" : "Neutralise when pulled down")
-                            .font(Theme.Typography.system(Theme.Typography.caption))
-                            .foregroundStyle(develop.colour == nil && develop.input == nil ? Theme.Text.tertiary : Theme.Text.secondary)
-                    }
-                    .toggleStyle(HWSwitchStyle())
-                    .disabled(develop.colour == nil && develop.input == nil)
-                    .hint(develop.input != nil
-                          ? "Takes the purple cast out of blown skies and lamps. DirectLog keeps no sensor data, so it goes by colour: turn it off for a bright magenta light"
-                          : g.base == .raw
-                          ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
-                          : "Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
-
-                    if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
-                        section("Look · \(name)")
-                        row("Strength", value: g.lookStrength * 100, range: 0 ... 100, step: 1,
-                            text: { String(format: "%.0f%%", $0) }, isDefault: g.lookStrength == 1,
-                            reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
+                    group("Copy and paste") {} rows: {
+                        toggle("Paste white balance too", $develop.pasteWhiteBalance)
+                            .hint("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
+                    } note: {
+                        Text(develop.clipboard != nil ? "Copied from \(develop.clipboardSource)."
+                             : "Copy this grade, then paste it on another clip here, or on a selection in the library.")
                     }
 
-                    section("Copy and paste")
-                    if let source = develop.clipboard.map({ _ in develop.clipboardSource }) {
-                        note("Copied from \(source).")
-                    } else {
-                        note("Copy this grade, then paste it here on another clip or on a selection in the library "
-                             + "(right-click, or ⇧⌘V).")
-                    }
-                    Toggle(isOn: $develop.pasteWhiteBalance) {
-                        Text("Paste white balance too")
-                            .font(Theme.Typography.system(Theme.Typography.caption))
-                            .foregroundStyle(Theme.Text.secondary)
-                    }
-                    .toggleStyle(HWSwitchStyle())
-                    .padding(.top, 4)
-                    .hint("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
-
-                    if let log = develop.input {
-                        section("Log movie")
-                        note("Graded from the \(log.transferName) file as recorded. There is no raw data left for a DNG still.")
-                    } else {
-                        section("DNG still")
-                        note("A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
-                             + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
-                    }
+                    Text(develop.input.map { "Graded from the \($0.transferName) file as recorded. There is no raw data left for a DNG still." }
+                         ?? "A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
+                         + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
+                        .font(Theme.Typography.system(11.5))
+                        .foregroundStyle(HW.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
                 }
                 .padding(.bottom, 8)
             }
 
-            HStack(spacing: 8) {
-                ApertureButton(title: "Copy", glyph: "doc.on.doc", dim: g.isDefault,
-                               help: "Copy this clip's grade (⇧⌘C)") { model.copyGrade(from: clip) }
-                ApertureButton(title: "Paste", glyph: "doc.on.clipboard", dim: develop.clipboard == nil,
-                               help: "Paste the copied grade onto this clip (⇧⌘V)") { model.pasteGrade(to: [clip.id]) }
-            }
-            .padding(.top, 10)
-            HStack(spacing: 8) {
-                ApertureButton(title: "Before", glyph: develop.showBefore ? "eye.slash" : "eye",
-                               on: develop.showBefore, dim: false,
-                               help: "Show the clip as the library shows it ungraded: the standard look (click again to return)") {
+            HStack(spacing: 6) {
+                HWKey(icon: .gcopy, name: "Copy grade", short: "Copy", keys: "⇧⌘C",
+                      help: g.isDefault ? "Nothing to copy: this clip is as shot" : "Copy this clip's grade", height: 34, named: true) { model.copyGrade(from: clip) }
+                    .disabled(g.isDefault)
+                HWKey(icon: .gpaste, name: "Paste grade", short: "Paste", keys: "⇧⌘V",
+                      help: develop.clipboard == nil ? "Copy a grade first" : "Paste the copied grade onto this clip", height: 34, named: true) { model.pasteGrade(to: [clip.id]) }
+                    .disabled(develop.clipboard == nil)
+                HWKey(icon: .split, name: develop.showBefore ? "Show the grade" : "Show before", short: "Before",
+                      help: "The clip as the library shows it ungraded. Click again to return", on: develop.showBefore, height: 34, named: true) {
                     develop.showBefore.toggle()
                 }
-                ApertureButton(title: "Reset", glyph: "arrow.counterclockwise", dim: g.isDefault,
-                               help: "Back to as shot") { develop.reset() }
+                HWKey(icon: .reset, name: "Reset", short: "Reset",
+                      help: g.isDefault ? "Nothing to reset: this clip is as shot" : "Back to as shot", height: 34, named: true) { develop.reset() }
+                    .disabled(g.isDefault)
             }
-            .padding(.top, 8)
         }
     }
 
@@ -433,95 +407,76 @@ struct DevelopPanel: View {
     /// white. Standard: Resolve's conversion, clipping 2.5 stops over grey.
     private func basePicker(_ g: Grade) -> some View {
         HStack {
-            Text("Base")
-                .font(Theme.Typography.system(Theme.Typography.caption))
-                .foregroundStyle(Theme.Text.secondary)
+            Text("Base").font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink)
             Spacer()
             ApertureSegmented(options: [(Grade.Base.raw, "Raw"), (Grade.Base.standard, "Standard")],
                               selection: Binding(get: { g.base }, set: { b in develop.update { $0.base = b } }),
-                              height: 24, segmentWidth: 72)
+                              height: 26, segmentWidth: 72)
         }
-        .padding(.vertical, 3)
+        .padding(.bottom, 4)
         .hint("Raw: highlights roll off gently, so everything the camera recorded stays visible. "
               + "Standard: Apple Log to Rec.709 as Resolve shows it, clipping 2.5 stops over grey")
     }
 
-    private func section(_ title: String) -> some View { section(title) { EmptyView() } }
-
-    private func section<Tools: View>(_ title: String, @ViewBuilder tools: () -> Tools) -> some View {
-        HStack(spacing: 6) {
-            MonoLabel(text: title, size: 9, tracking: 0.12, ink: Theme.Text.tertiary)
-            Spacer(minLength: 0)
-            tools()
-        }
-        .padding(.top, 14)
-        .padding(.bottom, 4)
-    }
-
-    private func smallButton(_ title: String, glyph: String? = nil, on: Bool = false, help: String,
-                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                if let glyph { Image(systemName: glyph).font(.system(size: 9.5)) }
-                Text(title).font(Theme.Typography.system(10.5))
+    /// A named screen of controls, its own keys beside the name.
+    private func group<Tools: View, Rows: View, Note: View>(_ title: String, @ViewBuilder tools: () -> Tools,
+                                                            @ViewBuilder rows: () -> Rows,
+                                                            @ViewBuilder note: () -> Note) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 5) {
+                Text(title).font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                tools()
             }
-            .foregroundStyle(on ? Theme.Surface.sheet : Theme.Text.primary)
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? Theme.Text.primary : Theme.Surface.field))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
+            .padding(.leading, 4)
+            VStack(spacing: 6) { rows() }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 10)
+                .screen()
+            VStack(alignment: .leading, spacing: 4) { note() }
+                .font(Theme.Typography.system(11.5))
+                .foregroundStyle(HW.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
         }
-        .buttonStyle(.plain)
-        .hint(help)
     }
 
-    private func warning(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.Typography.system(10.5))
-            .foregroundStyle(Theme.Status.warning)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 4)
+    private func toggle(_ title: String, _ on: Binding<Bool>) -> some View {
+        HStack {
+            Text(title).font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink).accessibilityHidden(true)
+            Spacer(minLength: 6)
+            Toggle(title, isOn: on).toggleStyle(HWSwitchStyle()).labelsHidden()
+        }
+        .frame(minHeight: 24)
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(Theme.Typography.system(10.5))
-            .foregroundStyle(Theme.Text.tertiary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 2)
-    }
+    private func warning(_ text: String) -> some View { Text(text).foregroundStyle(HW.amber) }
 
     private func slider(_ label: String, _ key: WritableKeyPath<Grade, Double>,
                         range: ClosedRange<Double> = Grade.toneRange, step: Double = 1,
                         format: String = "%+.0f") -> some View {
         let v = develop.grade[keyPath: key]
-        return row(label, value: v, range: range, step: step,
+        return row(label, value: v, range: range, origin: 0, step: step,
                    text: { $0 == 0 ? "0" : String(format: format, $0) }, isDefault: v == 0,
                    reset: { develop.update { $0[keyPath: key] = 0 } }) { new in develop.update { $0[keyPath: key] = new } }
     }
 
-    private func row(_ label: String, value: Double, range: ClosedRange<Double>, step: Double,
-                     text: @escaping (Double) -> String, isDefault: Bool, reset: @escaping () -> Void,
+    private func row(_ label: String, value: Double, range: ClosedRange<Double>, origin: Double, step: Double,
+                     ends: (Color, Color)? = nil, text: (Double) -> String, isDefault: Bool, reset: @escaping () -> Void,
                      set: @escaping (Double) -> Void) -> some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 2) {
             HStack {
-                Text(label)
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .onTapGesture(count: 2, perform: reset)
-                Spacer()
-                Text(text(value))
-                    .font(Theme.Typography.mono(11))
-                    .foregroundStyle(isDefault ? Theme.Text.tertiary : Theme.Text.primary)
-                    .onTapGesture(count: 2, perform: reset)
+                Text(label).font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink).lineLimit(1)
+                Spacer(minLength: 6)
+                DotText(text: text(value), pitch: 1.6, colour: isDefault ? HW.lampDim : HW.lamp, ghosts: false)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2, perform: reset)
             .hint("Double-click to reset")
-            Slider(value: Binding(get: { min(range.upperBound, max(range.lowerBound, value)) },
-                                  set: { set(($0 / step).rounded() * step) }),
-                   in: range)
-                .controlSize(.small)
+            .accessibilityHidden(true)
+            LampSlider(label: label, value: value, range: range, origin: origin, step: step, text: text(value),
+                       ends: ends, reset: reset, set: set)
         }
-        .padding(.vertical, 2)
     }
 }

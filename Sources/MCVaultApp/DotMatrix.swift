@@ -417,6 +417,101 @@ struct DotRuler: View {
     }
 }
 
+// MARK: - Sliders
+
+/// A value as a bar of lamps, lit from where it rests to where it is set, with a white handle. Press or drag
+/// anywhere along it; a double-click puts it back.
+struct LampSlider: View {
+    let label: String
+    let value: Double
+    let range: ClosedRange<Double>
+    /// Where the value rests: the bar is lit from here.
+    let origin: Double
+    let step: Double
+    /// What the value reads, for VoiceOver.
+    let text: String
+    /// What each end does to the picture, where that is a colour.
+    var ends: (Color, Color)?
+    let reset: () -> Void
+    let set: (Double) -> Void
+    @State private var ignoring = false
+    @State private var dragging = false
+    @State private var lastPress = (at: Date.distantPast, x: CGFloat.zero)
+    @Environment(\.isEnabled) private var enabled
+    private static let pitch: CGFloat = 3.2, handle: CGFloat = 5
+
+    private func share(_ v: Double) -> Double {
+        min(1, max(0, (v - range.lowerBound) / (range.upperBound - range.lowerBound)))
+    }
+
+    var body: some View {
+        GeometryReader { g in
+            Canvas { context, size in draw(&context, size) }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { d in
+                        if !dragging {
+                            dragging = true
+                            let x = d.startLocation.x
+                            if Date().timeIntervalSince(lastPress.at) < NSEvent.doubleClickInterval, abs(x - lastPress.x) < 5 {
+                                ignoring = true
+                                reset()
+                            }
+                            lastPress = (Date(), x)
+                        }
+                        guard !ignoring else { return }
+                        let at = min(1, max(0, (d.location.x - Self.handle / 2) / max(1, g.size.width - Self.handle)))
+                        let v = range.lowerBound + at * (range.upperBound - range.lowerBound)
+                        set(min(range.upperBound, max(range.lowerBound, (v / step).rounded() * step)))
+                    }
+                    .onEnded { _ in dragging = false; ignoring = false })
+        }
+        .frame(height: 20)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue(text)
+        .accessibilityAdjustableAction { direction in
+            let by = max(step, (range.upperBound - range.lowerBound) / 100)
+            set(min(range.upperBound, max(range.lowerBound, value + (direction == .increment ? by : -by))))
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, _ size: CGSize) {
+        let n = Int(size.width / Self.pitch)
+        guard n > 2 else { return }
+        let head = share(value) * Double(n - 1), rest = share(origin) * Double(n - 1)
+        let lit = Int(min(head, rest).rounded()) ... Int(max(head, rest).rounded())
+        let moved = abs(value - origin) > step / 2
+        func column(_ x: Int) -> [(Int, Int)] { (0 ..< 2).map { (x, $0) } }
+        var board = DotBoard(pitch: Self.pitch)
+        if let ends {
+            for x in 0 ..< n {
+                let f = Double(x) / Double(n - 1) * 2 - 1
+                board.fill((f < 0 ? ends.0 : ends.1).opacity((moved && lit.contains(x) ? 0.5 : 0.14) + 0.5 * abs(f)),
+                           radius: 0.38, column(x))
+            }
+        } else {
+            board.fill(HW.lampTrack, radius: 0.34, (0 ..< n).flatMap(column))
+            if moved { board.fill(HW.lamp, radius: 0.42, lit.flatMap(column)) }
+        }
+        // A mark over the resting place, so "nothing done" can be found again by eye.
+        let restX = CGFloat(share(origin)) * (size.width - Self.handle) + Self.handle / 2
+        context.fill(Path(CGRect(x: restX - 0.5, y: 1, width: 1, height: 4)), with: .color(HW.lampDim))
+        context.drawLayer { layer in
+            layer.translateBy(x: 0, y: size.height / 2 - Self.pitch)
+            board.draw(in: &layer)
+        }
+        let x = CGFloat(share(value)) * (size.width - Self.handle)
+        let bar = Path(roundedRect: CGRect(x: x, y: 2, width: Self.handle, height: size.height - 4), cornerRadius: 2)
+        context.fill(Path(CGRect(x: x - 2, y: 2, width: Self.handle + 4, height: size.height - 4)), with: .color(HW.screen))
+        context.drawLayer { layer in
+            layer.addFilter(.shadow(color: .white.opacity(dragging ? 0.8 : 0.35), radius: dragging ? 5 : 3))
+            layer.fill(bar, with: .color(HW.lamp))
+        }
+    }
+}
+
 // MARK: - The view picker
 
 /// GRID, LIST, CAL: the word, a divider and a picture of the view. The lit part of the divider slides.
