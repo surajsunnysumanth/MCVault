@@ -6,12 +6,12 @@ import MCRAWCore
 /// The grade compiles to one cube (`GradeCube`) and plays as the chain's look on the Metal path, the same
 /// renderer and table the Develop viewer will use, so a still from here is what the app will show.
 ///
-///   grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T] [--contrast C]
+///   grade <clip.mcraw|DirectLog .mov|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T] [--contrast C]
 ///         [--highlights H] [--shadows S] [--neutralise 0..1] [--look file.cube [--look-output g24|709a|asis]]
 ///         [--strength 0..1] [--size 33|65] [--native] [--out file.png] [--compare] [--stored] [--save] [--reset]
 enum GradeCommand {
     static let usage = """
-        grade <clip.mcraw|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T]
+        grade <clip.mcraw|DirectLog .mov|clipId> [--frame N] [--exposure EV] [--temperature K] [--tint T]
               [--contrast C] [--highlights H] [--shadows S] [--whites W] [--blacks B]
               [--saturation S] [--vibrance V] [--clarity C] [--base raw|standard] [--neutralise 0..1]
               [--look file.cube [--look-output g24|709a|asis]] [--strength 0..1]
@@ -49,31 +49,28 @@ enum GradeCommand {
             known = try catalog.find(where: "path = '\(path.replacingOccurrences(of: "'", with: "''"))'", limit: 1).first
         }
         guard FileManager.default.fileExists(atPath: path) else { throw Failure("missing: \(path)") }
-        guard path.lowercased().hasSuffix(".mcraw") else {
-            throw Failure("grade reads MotionCam .mcraw clips; DirectLog joins in phase 2b")
-        }
+        let input = try logInput(path: path, known: known)
         let geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int)
         if let k = known {
-            geo = (k.width, k.height, k.fps ?? 24, k.numFrames, try catalog.appliedRotation(for: k.id))
+            geo = (k.width, k.height, k.fps ?? 24, k.numFrames, catalog.playbackRotation(for: k))
         } else {
-            let p = try LiveFrameSource.probe(path: path)
-            geo = (p.width, p.height, p.fps, p.frames, 0)
+            geo = try probe(path: path, input: input)
         }
 
         if args.contains("--reset") {
             guard let k = known else { throw Failure("--reset needs a catalogued clip") }
-            try catalog.setGrade(nil, fingerprint: k.fingerprint)
+            try catalog.setGrade(nil, fingerprint: k.gradeKey)
             print("grade removed for \(URL(fileURLWithPath: path).lastPathComponent)")
             return
         }
 
-        let colour = CameraColour.load(url: URL(fileURLWithPath: path))
+        let colour = input == nil ? CameraColour.load(url: URL(fileURLWithPath: path)) : nil
 
         // The grade: the stored one if asked, then each flag on top.
         var grade = Grade()
         if args.contains("--stored") {
             guard let k = known else { throw Failure("--stored needs a catalogued clip") }
-            grade = try catalog.grade(fingerprint: k.fingerprint) ?? Grade()
+            grade = try catalog.grade(fingerprint: k.gradeKey) ?? Grade()
         }
         try applyFlags(args, to: &grade)
         let asked = grade
@@ -101,8 +98,8 @@ enum GradeCommand {
         // `--global`: the pointwise reference, Highlights and Shadows as curves and no Clarity.
         let global = args.contains("--global")
         let (cube, local) = global
-            ? (GradeCube.build(grade: grade, colour: colour, look: lookCube, size: size), nil)
-            : GradeRender.make(grade: grade, colour: colour, look: lookCube, size: size)
+            ? (GradeCube.build(grade: grade, colour: colour, look: lookCube, size: size, input: input), nil)
+            : GradeRender.make(grade: grade, colour: colour, look: lookCube, size: size, input: input)
         let buildMs = Date().timeIntervalSince(t0) * 1000
 
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-grade-\(UUID().uuidString)")
@@ -137,7 +134,7 @@ enum GradeCommand {
                      grade.base.rawValue, grade.clarity,
                      global ? "global tone (reference)" : (local == nil ? "no local stage" : "local stage on the GPU")))
 
-        let after = try render(path: path, geo: geo, frame: frame, look: graded, maxWidth: maxWidth)
+        let after = try render(path: path, geo: geo, frame: frame, look: graded, maxWidth: maxWidth, input: input)
         let out = URL(fileURLWithPath: NSString(string: arg("--out") ?? "grade-\(name)-f\(frame).png").expandingTildeInPath)
         try LookCheck.writePNG(after.image, to: out)
         let wh = LookCheck.whites(after.image)
@@ -146,7 +143,7 @@ enum GradeCommand {
         print("wrote:  \(out.path)")
 
         if args.contains("--compare") {
-            let before = try render(path: path, geo: geo, frame: frame, look: .standard, maxWidth: maxWidth)
+            let before = try render(path: path, geo: geo, frame: frame, look: .standard, maxWidth: maxWidth, input: input)
             let pair = sideBySide(before.image, after.image)
             let compare = out.deletingPathExtension().path + "-compare.png"
             try LookCheck.writePNG(pair, to: URL(fileURLWithPath: compare))
@@ -160,7 +157,7 @@ enum GradeCommand {
             guard let k = known else { throw Failure("--save needs a catalogued clip") }
             var stored = grade
             if lookCube == nil, args.contains("--stored") == false { stored.lookID = nil }
-            try catalog.setGrade(stored, fingerprint: k.fingerprint)
+            try catalog.setGrade(stored, fingerprint: k.gradeKey)
             print(stored.isDefault ? "saved:  default grade (nothing stored)" : "saved:  grade stored for this recording")
         }
     }
@@ -186,6 +183,27 @@ enum GradeCommand {
         }
     }
 
+    typealias Geometry = (w: Int, h: Int, fps: Double, frames: Int, rotation: Int)
+
+    /// The log a DirectLog movie was recorded in; nil for a raw clip. Anything else cannot be graded.
+    static func logInput(path: String, known: Clip?) throws -> DirectLogCST.Profile? {
+        if path.lowercased().hasSuffix(".mcraw") { return nil }
+        let name = (path as NSString).lastPathComponent
+        guard let p = known.map(\.logProfile) ?? DirectLogCST.profile(filename: name, colorSpace: nil, transfer: nil) else {
+            throw Failure("\(name) is neither MotionCam raw nor DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log")
+        }
+        return p
+    }
+
+    static func probe(path: String, input: DirectLogCST.Profile?) throws -> Geometry {
+        if input != nil {
+            let f = try DirectLog.probe(url: URL(fileURLWithPath: path))
+            return (f.width, f.height, f.fps ?? 24, f.frames, f.rotation)
+        }
+        let p = try LiveFrameSource.probe(path: path)
+        return (p.width, p.height, p.fps, p.frames, 0)
+    }
+
     struct Failure: Error, CustomStringConvertible {
         let description: String
         init(_ d: String) { description = d }
@@ -203,7 +221,7 @@ enum GradeCommand {
 
     /// One frame through `LiveFrameSource` on the Metal path, seeking straight to it.
     static func render(path: String, geo: (w: Int, h: Int, fps: Double, frames: Int, rotation: Int), frame: Int,
-                       look: ResolvedLook, maxWidth: Int) throws -> (image: LookCheck.Image, ran: LiveFrameSource.Renderer) {
+                       look: ResolvedLook, maxWidth: Int, input: DirectLogCST.Profile? = nil) throws -> (image: LookCheck.Image, ran: LiveFrameSource.Renderer) {
         let src = LiveFrameSource()
         src.renderer = .metal
         let lock = NSLock()
@@ -219,7 +237,7 @@ enum GradeCommand {
         src.onEnd = { lock.lock(); done = true; lock.unlock() }
         src.onError = { m in lock.lock(); done = true; lock.unlock(); FileHandle.standardError.write(Data("live: \(m)\n".utf8)) }
         try src.start(path: path, width: geo.w, height: geo.h, fps: geo.fps, rotationDegrees: geo.rotation,
-                      maxWidth: maxWidth, frameCount: 0, look: look, startFrame: frame)
+                      maxWidth: maxWidth, frameCount: 0, look: look, startFrame: frame, input: input)
         let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
             lock.lock(); let finished = done; lock.unlock()

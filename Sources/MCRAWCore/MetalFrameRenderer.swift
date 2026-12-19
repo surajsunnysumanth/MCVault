@@ -112,13 +112,37 @@ public final class MetalFrameRenderer {
     private var baseBlur: MTLTexture?
     private var blur: MPSImageGaussianBlur?
     private let baseGeometry: BaseParams
+    /// What the planes hold: the engine's Y'CbCr Apple Log (nil), or a DirectLog movie's G, B, R in this log.
+    public let input: DirectLogCST.Profile?
+    private var inputParams: InputParams
+
+    /// Matches `InputP`.
+    private struct InputParams {
+        var toBT: simd_float3x3, fromBT: simd_float3x3
+        var planar: UInt32, kind: UInt32
+        var cut: Float, a: Float, b: Float, c: Float, d: Float, e: Float, f: Float, pad: Float = 0
+
+        init(_ input: DirectLogCST.Profile?) {
+            func f32(_ m: simd_double3x3) -> simd_float3x3 {
+                simd_float3x3(SIMD3<Float>(m.columns.0), SIMD3<Float>(m.columns.1), SIMD3<Float>(m.columns.2))
+            }
+            let m = input?.matrixToBT2020 ?? matrix_identity_double3x3
+            toBT = f32(m)
+            fromBT = f32(m.inverse)
+            planar = input == nil ? 0 : 1
+            let k = input?.curve.shaderConstants
+            kind = k == nil ? 0 : 1
+            cut = Float(k?.cut ?? 0); a = Float(k?.a ?? 0); b = Float(k?.b ?? 0); c = Float(k?.c ?? 1)
+            d = Float(k?.d ?? 0); e = Float(k?.e ?? 1); f = Float(k?.f ?? 0)
+        }
+    }
 
     /// Matches `LocalP` in the shader: a float3x3 (three padded columns) then twelve 32-bit words.
     private struct LocalParams {
         var toCamera: simd_float3x3
         var neutralise: Float, clarity: Float, low: Float, high: Float
         var baseScaleX: Float, baseScaleY: Float, edge: Float, clarityGain: Float
-        var count: UInt32, enabled: UInt32, pad0: UInt32 = 0, pad1: UInt32 = 0
+        var count: UInt32, enabled: UInt32, byColour: UInt32 = 0, pad1: UInt32 = 0
     }
 
     /// Matches `BaseP`: the base image is `width`×`height` blocks of `block` source pixels, read every `step`.
@@ -166,7 +190,7 @@ public final class MetalFrameRenderer {
         paramsLock.lock()
         lut = buffer
         params.lutSize = UInt32(table.size)
-        self.analytic = analytic
+        self.analytic = analytic && input == nil
         params.recovery = analytic ? Float(requestedRecovery) : 0
         (self.local, localParams, localTable) = stage
         paramsLock.unlock()
@@ -185,6 +209,7 @@ public final class MetalFrameRenderer {
         }
         p.toCamera = l.toCamera
         p.neutralise = l.neutralise
+        p.byColour = l.byColour ? 1 : 0
         p.clarity = l.clarity
         p.low = l.low
         p.high = l.high
@@ -207,7 +232,7 @@ public final class MetalFrameRenderer {
     /// From a parsed table (normally `LookTableCache`'s, so a seek does not re-read the file).
     public init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
                 table: CubeFile, analytic: Bool, recovery: Double = 0, output: Output = .display8,
-                local: LocalTone? = nil) throws {
+                local: LocalTone? = nil, input: DirectLogCST.Profile? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Err.noDevice }
         guard let queue = device.makeCommandQueue() else { throw Err.alloc("command queue") }
         let rot = ((rotation % 360) + 360) % 360
@@ -219,8 +244,10 @@ public final class MetalFrameRenderer {
         self.outWidth = outWidth
         self.outHeight = outHeight
         self.rotation = rot
-        self.analytic = analytic
+        self.analytic = analytic && input == nil
         self.output = output
+        self.input = input
+        inputParams = InputParams(input)
         pipeline = try Self.pipeline(for: device, output: output)
         lut = try Self.buffer(for: table, device: device)
 
@@ -345,6 +372,7 @@ public final class MetalFrameRenderer {
             ce.setTexture(raw, index: 3)
             var g = baseGeometry
             ce.setBytes(&g, length: MemoryLayout<BaseParams>.stride, index: 0)
+            ce.setBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 1)
             let tg = MTLSize(width: 16, height: 16, depth: 1)
             ce.dispatchThreadgroups(MTLSize(width: (Int(g.width) + 15) / 16, height: (Int(g.height) + 15) / 16, depth: 1),
                                     threadsPerThreadgroup: tg)
@@ -362,6 +390,7 @@ public final class MetalFrameRenderer {
         enc.setFragmentBuffer(table, offset: 0, index: 1)
         enc.setFragmentBytes(&lp, length: MemoryLayout<LocalParams>.stride, index: 2)
         enc.setFragmentBuffer(ltab, offset: 0, index: 3)
+        enc.setFragmentBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 4)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cb.commit()
@@ -471,11 +500,17 @@ public final class MetalFrameRenderer {
         float3x3 toCam;
         float neutral, clarity, lo, hi;
         float baseSX, baseSY, edge, clarityGain;
-        uint n, enabled, pad0, pad1;
+        uint n, enabled, byColour, pad1;
     };
 
     struct BaseP {
         uint srcW, srcH, block, step, width, height;
+    };
+
+    struct InputP {
+        float3x3 toBT, fromBT;
+        uint planar, kind;
+        float cut, a, b, c, d, e, f, pad;
     };
 
     constant float3 kLuma = float3(0.2627, 0.6780, 0.0593);
@@ -505,12 +540,31 @@ public final class MetalFrameRenderer {
         return select(low, gamma * log2(max(x + beta, 1e-9)) + delta, x >= 0.01);
     }
 
+    // A plane sample (0…1 of 16 bits) -> R'G'B' in the source's own log. Movie planes arrive G, B, R with
+    // video white on code 65280 (`MovieDecode.whiteCode`).
+    static float3 sourceRGB(float3 s, constant InputP& I) {
+        return I.planar != 0 ? s.zxy * (65535.0 / 65280.0) : decodeRGB(s * 65535.0);
+    }
+
+    static float3 toScene(float3 v, constant InputP& I) {
+        if (I.kind == 0) return appleToLinear(v);
+        float knee = I.e * I.cut + I.f;
+        return I.toBT * select((v - I.f) / I.e, (exp10((v - I.d) / I.c) - I.b) / I.a, v >= knee);
+    }
+
+    static float3 fromScene(float3 lin, constant InputP& I) {
+        if (I.kind == 0) return linearToApple(lin);
+        float3 x = I.fromBT * lin;
+        return select(I.e * x + I.f, I.c * log10(max(I.a * x + I.b, 1e-9)) + I.d, x > I.cut);
+    }
+
     // Log2 luminance averaged over one block of source pixels: the local stage's base, before the blur.
     kernel void mcv_base(texture2d<float, access::read> yT [[texture(0)]],
                          texture2d<float, access::read> cbT [[texture(1)]],
                          texture2d<float, access::read> crT [[texture(2)]],
                          texture2d<float, access::write> outT [[texture(3)]],
                          constant BaseP& B [[buffer(0)]],
+                         constant InputP& I [[buffer(1)]],
                          uint2 gid [[thread_position_in_grid]]) {
         if (gid.x >= B.width || gid.y >= B.height) return;
         uint x0 = gid.x * B.block, y0 = gid.y * B.block;
@@ -521,8 +575,8 @@ public final class MetalFrameRenderer {
         for (uint y = ys; y < y1; y += B.step) {
             for (uint x = xs; x < x1; x += B.step) {
                 uint2 c = uint2(x, y);
-                float3 code = float3(yT.read(c).r, cbT.read(c).r, crT.read(c).r) * 65535.0;
-                float3 lin = appleToLinear(clamp(decodeRGB(code), 0.0, 1.0));
+                float3 s = float3(yT.read(c).r, cbT.read(c).r, crT.read(c).r);
+                float3 lin = toScene(clamp(sourceRGB(s, I), 0.0, 1.0), I);
                 acc += max(log2(max(dot(kLuma, lin), 1e-9)), kLog2Floor);
                 n += 1.0;
             }
@@ -537,11 +591,19 @@ public final class MetalFrameRenderer {
     }
 
     // LocalTone.apply, on the cube's input: neutralise clipped areas, then the neighbourhood's gain.
-    static float3 localTone(float3 v, constant LocalP& L, const device float2* t, float base) {
-        float3 lin = appleToLinear(v);
+    static float3 localTone(float3 v, constant LocalP& L, const device float2* t, float base,
+                            constant InputP& I) {
+        float3 lin = toScene(v, I);
         if (L.neutral > 0.0) {
-            float3 cam = L.toCam * lin;
-            float w = smoothstep(0.8, 1.0, max(cam.x, max(cam.y, cam.z))) * L.neutral;
+            float w;
+            if (L.byColour != 0) {
+                float peak = max(lin.x, max(lin.y, lin.z));
+                w = peak > 0.8 ? smoothstep(0.8, 1.2, peak) * smoothstep(0.02, 0.15, (min(lin.x, lin.z) - lin.y) / peak) : 0.0;
+            } else {
+                float3 cam = L.toCam * lin;
+                w = smoothstep(0.8, 1.0, max(cam.x, max(cam.y, cam.z)));
+            }
+            w *= L.neutral;
             lin += (dot(kLuma, lin) - lin) * w;
         }
         float p = max(log2(max(dot(kLuma, lin), 1e-9)), kLog2Floor);
@@ -553,7 +615,7 @@ public final class MetalFrameRenderer {
             float detail = clamp(d, -2.5, 2.5) * exp(-d * d / (8.0 * e * e));
             stops += L.clarity * L.clarityGain * detail * localAt(t, L, base).y;
         }
-        return clamp(linearToApple(lin * exp2(stops)), 0.0, 1.0);
+        return clamp(fromScene(lin * exp2(stops), I), 0.0, 1.0);
     }
 
     vertex float4 mcv_fullscreen(uint vid [[vertex_id]]) {
@@ -623,7 +685,8 @@ public final class MetalFrameRenderer {
                                  constant Params& P [[buffer(0)]],
                                  const device float4* lut [[buffer(1)]],
                                  constant LocalP& L [[buffer(2)]],
-                                 const device float2* ltab [[buffer(3)]]) {
+                                 const device float2* ltab [[buffer(3)]],
+                                 constant InputP& I [[buffer(4)]]) {
         // This output pixel's footprint in the upright (rotated) source, in source pixels. Exact
         // integers at native size, so each output pixel reads exactly one source sample.
         float2 o = floor(pos.xy);
@@ -665,6 +728,7 @@ public final class MetalFrameRenderer {
         // 65535 (measured: luma gain 18.631 vs 18.703 per 12-bit code, chroma the same ratio). The cube
         // was graded through that, so it is part of the look; without it the GPU ran ~1 level bright.
         rgb *= 255.0 / 256.0;
+        if (I.planar != 0) rgb = sourceRGB(acc / max(wsum, 1e-6), I);
         float3 look;
         if (P.recovery > 0.0) {
             look = standardLook(max(rgb, 0.0), P.knee);    // unclipped: values past 1.0 reach the shoulder
@@ -673,7 +737,7 @@ public final class MetalFrameRenderer {
             if (L.enabled != 0) {
                 constexpr sampler s(filter::linear, address::clamp_to_edge);
                 float2 centre = float2(0.5 * (s0 + s1), 0.5 * (t0 + t1));
-                v = localTone(v, L, ltab, baseT.sample(s, centre * float2(L.baseSX, L.baseSY)).r);
+                v = localTone(v, L, ltab, baseT.sample(s, centre * float2(L.baseSX, L.baseSY)).r, I);
             }
             look = tetrahedral(lut, P.lutSize, v);
         }

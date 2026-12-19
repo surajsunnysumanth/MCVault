@@ -418,7 +418,7 @@ final class LibraryModel: ObservableObject {
         activeLook = resolved
         lookNotice = resolved.notice
         if let why = resolved.notice { Self.log("look fallback: \(why)") }
-        if let id = previewClipId, let clip = clips.first(where: { $0.id == id }) {
+        if let id = previewClipId, let clip = allClips.first(where: { $0.id == id }) {
             livePreview?.look = develop.look(for: clip, fallback: resolved)
         } else {
             livePreview?.look = resolved
@@ -735,7 +735,8 @@ final class LibraryModel: ObservableObject {
         if clip.kind == .still { return }
         // A DirectLog movie needs no engine: the file already is a movie. It plays through the frame pipeline
         // (ffmpeg + the CST), the same one the phone column uses, so CineForm and APV show a picture here too.
-        if clip.kind == .movie {
+        // With a grade it plays like a raw clip instead, through the grade, so the two match.
+        if clip.kind == .movie, !(isGraded(clip) && clip.logProfile != nil) {
             if movieClip?.id == clip.id {
                 // Already loaded: the hero owns the player, so ⌘Y asks it to toggle rather than doing nothing.
                 movieToggleToken += 1
@@ -758,11 +759,11 @@ final class LibraryModel: ObservableObject {
             return
         }
         stopPreview()
-        let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
+        let rotation = catalog?.playbackRotation(for: clip)
         let live = LivePlayerController()
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation ?? 0,
-                  look: develop.look(for: clip, fallback: activeLook))
+                  look: develop.look(for: clip, fallback: activeLook), input: clip.logProfile)
         livePreview = live
         previewClipId = clip.id
         Self.log("preview(\(clip.id)) started, rotation \(rotation ?? 0), look=\(activeLook.userID ?? previewLook.storageValue)")
@@ -985,7 +986,7 @@ final class LibraryModel: ObservableObject {
     func refreshGraded() { gradedFingerprints = ((try? catalog?.gradedFingerprints()) ?? nil) ?? [] }
 
     func isGraded(_ clip: Clip) -> Bool {
-        clip.kind == .mcraw && !clip.fingerprint.isEmpty && gradedFingerprints.contains(clip.fingerprint)
+        !gradedFingerprints.isEmpty && gradedFingerprints.contains(clip.gradeKey) && clip.canDevelop
     }
     @Published private(set) var proxyBusy = false
     @Published private(set) var proxyProgress: Double = 0
@@ -2212,7 +2213,7 @@ final class LibraryModel: ObservableObject {
         // as the photograph. A raw clip whose file is gone shows its poster and says why.
         guard playable(clip) else { return }
         if movieClip?.id == clip.id { stopPreview() }   // the expanded viewer plays its own copy of a movie
-        let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
+        let rotation = catalog?.playbackRotation(for: clip)
         expandedPlayer = ExpandedPlayerRequest(clip: clip, rotation: rotation ?? 0)
     }
 

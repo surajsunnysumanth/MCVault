@@ -185,6 +185,7 @@ per the standing rule.
 | | **Done 11 December:** `CameraColour` (port of the decoder's white solve), `Grade`, `GradePipeline`, `GradeCube`, `Catalog` grades | 28 new tests, full suite green (399). Release build: 33³ in 3.1 ms, 65³ in 15.9 ms |
 | **2. `mcindex grade`** | Render a graded still or short MOV from the CLI | Before/after stills from the `20260101` demo footage |
 | **2b. DirectLog path** (D4) | AVFoundation frames into the grade cube, export via `AVAssetReader`, clipped-highlight check | Identity against today's DirectLog preview; export throughput; plateau measurement on DirectLog clips |
+| | **Done 19 December (test build):** DirectLog in LogC3, V-Log and Apple Log (D4 revised below), in the viewer, inline preview, graded posters, copy and paste, and export. ffmpeg decodes to 16-bit G, B, R planes, not AVFoundation, because MotionCam also records CineForm and APV; `MetalFrameRenderer` takes those planes, so player, scrubbing and export are the RAW ones. Grades are stored under the file's name and size | Demo frames re-encoded as LogC3 ProRes and graded both ways: 44 dB per pixel, 51–52 dB over 8×8 blocks against the RAW render. 4K export 35 fps HEVC, 37 fps ProRes 422 HQ. Frame-exact seeks. **Not yet run on a file recorded by the phone** |
 | **3. Develop mode** | Toolbar switch, viewer, filmstrip, panel, before/after, copy/paste/sync, presets | Offscreen snapshot of Develop with a known grade; the pixel under the viewer matches `mcindex grade` |
 | **4. Export** | Export sheet, 16-bit render target, `AVAssetWriter` writer, queue | Exported file's frame N equals `mcindex grade` frame N within 1/255 (8-bit) or 2/1023 (10-bit); audio length matches; Stop leaves no partial file |
 | | **Done 12 December (test build):** Develop in the expanded player (owner's call, in place of D6's separate mode); Whites, Blacks, Saturation, Vibrance; tone controls zoned on screen lightness; graded DNG stills (white balance and exposure as raw tags, the rest as Camera Raw settings); copy and paste of grades with undo; GRADED badges; graded export (Share / Edit / Archive, Original / 4K / 1080p) from the expanded player or a library selection, queued one clip at a time with Stop | Export faster than real time at 3648×2736 (25 fps ProRes and HEVC); 8×8 block means of exported frames within 1/255 of the preview (ProRes 4444 mean 0.4, max 1.0; HEVC 1080p mean 0.8); per-pixel scatter is codec noise, plus 4:2:2 / 4:2:0 colour at sharp edges; sound muxed (PCM for ProRes, AAC for Share) |
@@ -249,6 +250,7 @@ container metadata rather than fitting it.
 | **D2** | What is a grade keyed by? | **The recording (content fingerprint).** Copies share a grade, and moves and re-indexing keep it. |
 | **D3** | Does a Resolve send carry the grade? | **No.** Resolve and proxies stay on the raw path, and the proxy/raw toggle still matches. |
 | **D4** | What footage does v1 cover? | **MCRAW and DirectLog Apple Log.** DirectLog in other log spaces (LogC3, V-Log…) is refused in Develop, as Looks already refuse it. |
+| **D4 revised** (19 December) | Same question, once every real DirectLog file noted here proved to be LogC3 or V-Log | **LogC3, V-Log and Apple Log**, provided fidelity is kept. No Apple Log step: it ends at 12× diffuse white, LogC3 at 55× and V-Log at 46×. Tables are indexed by the file's own log and graded in scene-linear BT.2020. Other logs stay refused. |
 | **D5** | Which export presets? | **Share (HEVC 10-bit), Edit (ProRes 422 HQ), Archive (ProRes 4444)**, all Rec.709. No graded Apple Log export in v1. |
 | **D6** | How do you get into Develop? | **A Library \| Develop switch in the toolbar, same window.** The selection becomes the filmstrip. |
 | **D7** | How does Spektrafilm fit in? | **User-made Apple Log LUTs imported to the Look Library, plus a short guide.** Nothing bundled. |
@@ -266,6 +268,11 @@ DirectLog files are movies with the log encode already done on the phone, so the
   does, a fallback weight on the log values (near-ceiling, low-green) is needed. If not, the control is hidden
   for DirectLog.
 - **Identity test:** the default grade must reproduce today's DirectLog Apple Log preview.
+
+**As built:** neutralising goes by colour for DirectLog (brighter than diffuse white and magenta), because the
+file holds no sensor values. It was tuned on demo footage whose plateau came through the RAW decoder; whether the
+phone's own encode leaves one is still unmeasured. The Standard base matches a RAW clip of the same scene, not the
+library's plain Rec.709 conversion, which has no display gamma step and looks a little brighter.
 
 ## 6. Spektrafilm
 

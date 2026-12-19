@@ -160,12 +160,25 @@ public final class LiveFrameSource {
     /// Swap the look on a running source. True when Metal took it live; false when the caller has to restart
     /// the chain (ffmpeg, or no renderer up).
     @discardableResult
-    public func setLook(_ new: ResolvedLook) -> Bool {
+    public func setLook(_ asked: ResolvedLook) -> Bool {
+        let new = movieLook(asked)
         look = new
         guard let metal, activeRenderer == .metal, let url = new.cubeURL(),
               let table = try? LookTableCache.table(for: url) else { return false }
         do { try metal.setLook(table: table, analytic: new.analytic, local: new.local) } catch { return false }
         return true
+    }
+
+    /// Set by `start`: a DirectLog movie's log, decoded by ffmpeg; nil is a raw container through the engine.
+    public private(set) var input: DirectLogCST.Profile?
+    /// False skips fetching a movie's sound (a caller that has it already, or wants one frame).
+    public var wantsMovieSound = true
+
+    /// A movie can only play tables built for its own log. Standard and Log are Apple Log tables, so they
+    /// become the clip's plain conversion; a grade's table is already built for it.
+    private func movieLook(_ asked: ResolvedLook) -> ResolvedLook {
+        guard let input, asked.userID == nil else { return asked }
+        return ResolvedLook.directLog(input) ?? asked
     }
 
     /// Requested renderer; set before `start`. Defaults to ffmpeg so existing callers are unchanged.
@@ -206,6 +219,11 @@ public final class LiveFrameSource {
     private static let ffmpeg = "/opt/homebrew/bin/ffmpeg"
 
     public init() {}
+
+    private static func requireEngine() throws {
+        guard FileManager.default.isExecutableFile(atPath: mcraw4vulkan) else { throw Err.tool(mcraw4vulkan) }
+        guard FileManager.default.isExecutableFile(atPath: ffmpeg) else { throw Err.tool(ffmpeg) }
+    }
 
     public enum Err: Error, CustomStringConvertible {
         case tool(String), probe(String), spawn(String), dead
@@ -282,17 +300,18 @@ public final class LiveFrameSource {
     public func start(path: String, width: Int, height: Int, fps: Double,
                       rotationDegrees: Int, maxWidth: Int = LiveFrameSource.previewMaxWidth,
                       frameCount: Int = 0, log: Bool = false, look: ResolvedLook? = nil,
-                      startFrame: Int = 0) throws {
+                      startFrame: Int = 0, input: DirectLogCST.Profile? = nil) throws {
         stop()
         stopped = false
-        self.look = look ?? (log ? .log : .standard)
+        self.input = input
+        self.look = movieLook(look ?? (log ? .log : .standard))
         // A user look whose cube went missing or unreadable since it was resolved (deleted behind the app's
         // back between two seeks) plays Standard: a frame, never a failure card.
         lookFellBack = false
         if case .user = self.look.source,
            self.look.cubeURL().flatMap({ try? LookTableCache.table(for: $0) }) == nil {
             lastLog += "look cube unreadable; playing Standard\n"
-            self.look = .standard
+            self.look = movieLook(.standard)
             lookFellBack = true
         }
         // Frames before `startFrame` are decoded and discarded by the filter, so the first delivered
@@ -301,11 +320,11 @@ public final class LiveFrameSource {
         let seek = max(0, startFrame)
         frameIndex = seek
 
-        guard FileManager.default.isExecutableFile(atPath: Self.mcraw4vulkan) else {
-            throw Err.tool(Self.mcraw4vulkan)
-        }
-        guard FileManager.default.isExecutableFile(atPath: Self.ffmpeg) else {
-            throw Err.tool(Self.ffmpeg)
+        let movieTool = Tool.locate("ffmpeg")
+        if input != nil {
+            guard FileManager.default.isExecutableFile(atPath: movieTool) else { throw Err.tool("ffmpeg") }
+        } else {
+            try Self.requireEngine()
         }
 
         let rotated = ((rotationDegrees % 360) + 360) % 360
@@ -333,7 +352,8 @@ public final class LiveFrameSource {
         readSeconds = 0
         framesRead = 0
         framesDelivered = 0
-        if renderer == .metal {
+        // A movie's frames only exist on the GPU path: there is no second chain to fall back to.
+        if renderer == .metal || input != nil {
             do {
                 try startMetal(path: path, width: width, height: height, rotation: rotated,
                                outW: outW, outH: outH, frameCount: frameCount, seek: seek,
@@ -341,6 +361,7 @@ public final class LiveFrameSource {
                 activeRenderer = .metal
                 return
             } catch {
+                if input != nil { throw error }
                 // Falls through to the ffmpeg chain below: same geometry, same cube, slower.
                 lastLog = "metal unavailable (\(error)); using ffmpeg\n"
             }
@@ -447,16 +468,34 @@ public final class LiveFrameSource {
         let table: CubeFile
         do { table = try LookTableCache.table(for: lut) }
         catch { throw MetalFrameRenderer.Err.lut("\(lut.lastPathComponent): \(error)") }
-        let renderer = try MetalFrameRenderer(sourceWidth: width, sourceHeight: height,
+        // A movie is scaled by ffmpeg to the size asked for (still unrotated), so a small preview never
+        // moves full-size frames; the engine only delivers full frames.
+        let turned = rotation == 90 || rotation == 270
+        let inW = input == nil ? width : (turned ? outH : outW)
+        let inH = input == nil ? height : (turned ? outW : outH)
+        let renderer = try MetalFrameRenderer(sourceWidth: inW, sourceHeight: inH,
                                               outWidth: outW, outHeight: outH, rotation: rotation,
                                               table: table, analytic: look.analytic,
-                                              recovery: look.analytic ? highlightRecovery : 0, local: look.local)
+                                              recovery: look.analytic ? highlightRecovery : 0, local: look.local,
+                                              input: input)
         let slots = try (0 ..< Self.metalSlots).map { _ in try renderer.makeSlot() }
 
         let link = Pipe()
         let dump = Process()
-        dump.executableURL = URL(fileURLWithPath: Self.mcraw4vulkan)
-        dump.arguments = ["pipe", "--gpu", path]
+        // The engine streams from the top, so frames before the target are read and dropped. ffmpeg seeks.
+        let startedAt = seek
+        var seek = seek, frameCount = frameCount
+        if input != nil {
+            let left = frameCount > 0 ? max(1, frameCount - seek) : 0
+            dump.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
+            dump.arguments = MovieDecode.frameArguments(path: path, width: inW, height: inH,
+                                                        fps: geometry?.fps ?? 24, startFrame: seek, count: left)
+            seek = 0
+            frameCount = left
+        } else {
+            dump.executableURL = URL(fileURLWithPath: Self.mcraw4vulkan)
+            dump.arguments = ["pipe", "--gpu", path]
+        }
         dump.currentDirectoryURL = run.work
         dump.standardOutput = link
         // Captured, not discarded: this is where the engine says why it refused the container.
@@ -467,6 +506,9 @@ public final class LiveFrameSource {
         do { try dump.run() } catch { throw Err.spawn("\(error)") }
         self.dump = dump
         metal = renderer
+        if input != nil, wantsMovieSound, let onAudio { Self.fetchSound(path: path, onAudio: onAudio) }
+        let (skip, total) = (seek, frameCount)
+        let pastEnd = input != nil && startedAt > 0
 
         // The reader owns the handle: `stop()` drops the Process and with it the Pipe, and a FileHandle
         // closes its descriptor on dealloc. Reading a bare fd number after that could read another file.
@@ -483,7 +525,7 @@ public final class LiveFrameSource {
             guard let self else { return }
             var raw = 0
             var eof = false
-            while !self.stopped && (frameCount <= 0 || raw < frameCount) {
+            while !self.stopped && (total <= 0 || raw < total) {
                 free.wait()
                 let slot = slots[raw % slots.count]
                 let t0 = CFAbsoluteTimeGetCurrent()
@@ -494,7 +536,7 @@ public final class LiveFrameSource {
                 self.framesRead = raw
                 // Before `startFrame`: read and dropped, no GPU work. Only happens before the first
                 // delivered frame, so no slot is still on the GPU.
-                if raw <= seek { free.signal(); continue }
+                if raw <= skip { free.signal(); continue }
                 let pending: MetalFrameRenderer.Pending
                 do { pending = try renderer.render(slot) } catch {
                     let message = "\(error)"
@@ -518,14 +560,26 @@ public final class LiveFrameSource {
                 }
             }
             withExtendedLifetime((slots, handle)) {}
-            if (frameCount > 0 && raw >= frameCount) || (eof && !self.stopped) { run.decodedAll() }
+            if (total > 0 && raw >= total) || (eof && !self.stopped) { run.decodedAll() }
             // Not one frame off the pipe: the decoder refused the container. Say why, from its own
             // stderr, rather than letting the pane sit on an empty viewport with no explanation.
-            if eof && !self.stopped && raw == 0 {
+            // A movie asked for a frame past its last one (an older row counts frames the file lacks) has ended.
+            if eof && !self.stopped && raw == 0 && !pastEnd {
                 let why = DecoderFailure.explanation(stderr: Self.settled(tail))
                 deliver.async { failed = true; if !self.stopped { self.onError?(why) } }
             }
             deliver.async { if !self.stopped && !failed { self.onEnd?() } }
+        }
+    }
+
+    /// A movie's sound is in the file, so it is ready at once rather than when the decoder exits.
+    private static func fetchSound(path: String, onAudio: @escaping (PCMAudio) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-sound-\(UUID().uuidString).wav")
+            defer { try? FileManager.default.removeItem(at: url) }
+            guard MovieDecode.extractSound(path: path, bits: 16, stereo: true, to: url),
+                  let pcm = try? PCMAudio.load(url), pcm.frameCount > 0 else { return }
+            onAudio(pcm)
         }
     }
 

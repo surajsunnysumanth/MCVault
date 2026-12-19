@@ -80,10 +80,13 @@ public enum GradedExport {
         public var output: URL
         /// Stop after this many frames (tests); 0 is the whole clip, with its sound.
         public var frameLimit: Int
+        /// A DirectLog movie's log (`cube` and `local` built for it); nil is a raw container.
+        public var input: DirectLogCST.Profile?
 
         public init(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
                     cube: CubeFile, local: LocalTone? = nil, preset: Preset, size: Size = .original, output: URL,
-                    frameLimit: Int = 0) {
+                    frameLimit: Int = 0, input: DirectLogCST.Profile? = nil) {
+            self.input = input
             self.local = local
             self.path = path; self.width = width; self.height = height; self.fps = fps
             self.frameCount = frameCount; self.rotation = rotation; self.cube = cube; self.preset = preset
@@ -141,8 +144,10 @@ public enum GradedExport {
                            isCancelled: () -> Bool = { false }) throws -> Result {
         let t0 = Date()
         let fm = FileManager.default
-        let engine = LiveFrameSource.mcraw4vulkan
-        guard fm.isExecutableFile(atPath: engine) else { throw Failure.setup("mcraw4vulkan is not installed") }
+        let engine = r.input == nil ? LiveFrameSource.mcraw4vulkan : Tool.locate("ffmpeg")
+        guard fm.isExecutableFile(atPath: engine) else {
+            throw Failure.setup("\(r.input == nil ? "mcraw4vulkan" : "ffmpeg") is not installed")
+        }
         guard !fm.fileExists(atPath: r.output.path) else { throw Failure.setup("\(r.output.lastPathComponent) already exists") }
 
         let (outW, outH) = outputSize(width: r.width, height: r.height, rotation: r.rotation, size: r.size)
@@ -151,7 +156,7 @@ public enum GradedExport {
         do {
             renderer = try MetalFrameRenderer(sourceWidth: r.width, sourceHeight: r.height, outWidth: outW,
                                               outHeight: outH, rotation: r.rotation, table: r.cube,
-                                              analytic: false, output: .half16, local: r.local)
+                                              analytic: false, output: .half16, local: r.local, input: r.input)
             slots = try (0 ..< 2).map { _ in try renderer.makeSlot() }
         } catch { throw Failure.setup("\(error)") }
 
@@ -198,7 +203,8 @@ public enum GradedExport {
         // Decoder.
         let decoder = Process()
         decoder.executableURL = URL(fileURLWithPath: engine)
-        decoder.arguments = ["pipe", "--gpu", r.path]
+        decoder.arguments = r.input == nil ? ["pipe", "--gpu", r.path]
+            : MovieDecode.frameArguments(path: r.path, width: r.width, height: r.height, fps: fps, count: r.frameLimit)
         decoder.currentDirectoryURL = work   // its audio WAV lands here
         let link = Pipe()
         decoder.standardOutput = link
@@ -255,7 +261,12 @@ public enum GradedExport {
 
         // The decoder writes the clip's sound after its last frame: give it time, then take it if it came.
         var wav: URL?
-        if r.frameLimit <= 0 {
+        if r.frameLimit <= 0, r.input != nil {
+            let clean = work.appendingPathComponent("sound.wav")
+            if MovieDecode.extractSound(path: r.path, bits: 24, to: clean) {
+                wav = r.preset == .share ? ((try? aac(from: clean, in: work)) ?? clean) : clean
+            }
+        } else if r.frameLimit <= 0 {
             let deadline = Date().addingTimeInterval(60)
             while decoder.isRunning, Date() < deadline {
                 if isCancelled() { throw Failure.cancelled }

@@ -193,7 +193,7 @@ struct ClipContextMenu: View {
         Button("Reveal in Finder") { model.reveal(clip) }
         Divider()
         let ids = model.actionIds(for: clip)
-        if clip.kind == .mcraw {
+        if clip.canDevelop {
             Button("Copy Grade") { model.copyGrade(from: clip) }
                 .disabled(!model.hasGrade(clip))
         }
@@ -203,7 +203,7 @@ struct ClipContextMenu: View {
         if model.canUndoPasteGrade {
             Button("Undo Paste Grade") { model.undoPasteGrade() }
         }
-        if clip.kind == .mcraw {
+        if clip.canDevelop {
             Button(ids.count > 1 ? "Export \(ids.count) Graded Movies…" : "Export Graded Movie…") {
                 model.exportRequest = ExportRequest(ids: ids)
             }

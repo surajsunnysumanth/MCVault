@@ -59,9 +59,9 @@ file extension.
   Library and switch between the standard look and your own preview. Proxies and Resolve handoffs keep the
   standard picture; a look is only written into a file when you export a graded movie with it on. Looks stay on
   this Mac and are never bundled.
-- **Grade RAW clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
+- **Grade RAW and DirectLog clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
   never changed. Copy a grade to other clips, export a finished movie (HEVC or ProRes) with sound, or save a DNG
-  still that carries the grade.
+  still of a RAW clip that carries the grade.
 
 **Judge and sort it**
 
@@ -141,11 +141,12 @@ cd MCVault
 - Copying clips straight off a phone works with Android phones.
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
-  straight technical conversion, not a creative grade, so there is no tone mapping and no look beyond it.
+  straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
 - Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
   be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
-- Develop and graded exports are for MotionCam RAW clips. A grade is not carried into proxies or Send to Resolve.
+- Develop and graded exports are for MotionCam RAW, and for DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log.
+  A grade is not carried into proxies or Send to Resolve.
 - Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits

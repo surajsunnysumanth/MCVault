@@ -28,7 +28,7 @@ extension LibraryModel {
     static let exportPresetKey = "gradedExportPreset"
     static let exportSizeKey = "gradedExportSize"
 
-    /// Queues graded movies of `ids` (MotionCam raw clips only) with the remembered preset and size.
+    /// Queues graded movies of `ids` (MotionCam raw and DirectLog clips) with the remembered preset and size.
     func exportGraded(_ ids: [Int64]) {
         let defaults = UserDefaults.standard
         let preset = GradedExport.Preset(rawValue: defaults.string(forKey: Self.exportPresetKey) ?? "") ?? .share
@@ -36,9 +36,9 @@ extension LibraryModel {
         develop.flushSave()
         let byId = Dictionary(allClips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let chosen = ids.compactMap { byId[$0] }
-        let raw = chosen.filter { $0.kind == .mcraw && !isOffline($0) }
+        let raw = chosen.filter { $0.canDevelop && !isOffline($0) }
         guard !raw.isEmpty else {
-            notice = "Graded export makes movies of MotionCam raw clips that are online"
+            notice = "Graded export makes movies of MotionCam raw and DirectLog clips that are online"
             noticeIsProblem = true
             return
         }
@@ -51,7 +51,7 @@ extension LibraryModel {
             exportQueue.append(QueuedExport(clip: clip, preset: preset, size: size, look: lookCube, lookID: look.userID))
         }
         let skipped = chosen.count - raw.count
-        if skipped > 0 { notice = "\(skipped) clip\(skipped == 1 ? "" : "s") left out: not MotionCam raw, or offline" }
+        if skipped > 0 { notice = "\(skipped) clip\(skipped == 1 ? "" : "s") left out: not MotionCam raw or DirectLog, or offline" }
         runExportQueue()
     }
 
@@ -68,20 +68,23 @@ extension LibraryModel {
         exportStop.set(false)
         exportRun = ExportRun(name: (clip.path as NSString).lastPathComponent, done: 0, total: clip.numFrames,
                               queued: exportQueue.count)
-        var grade = ((try? catalog?.grade(fingerprint: clip.fingerprint)) ?? nil) ?? Grade()
+        var grade = ((try? catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
         grade.lookID = job.lookID
-        let rotation = (try? catalog?.appliedRotation(for: clip.id)) ?? 0
+        let catalog = self.catalog
         let stop = exportStop
         Self.log("export: \(clip.path) \(job.preset.rawValue) \(job.size.rawValue)")
         Task { @MainActor in
             let outcome: Result<GradedExport.Result, Error> = await Task.detached(priority: .userInitiated) {
-                let colour = CameraColour.load(url: URL(fileURLWithPath: clip.path))
-                let render = GradeRender.make(grade: grade, colour: colour, look: job.look, size: GradeCube.finalSize)
+                let input = clip.logProfile
+                let colour = input == nil ? CameraColour.load(url: URL(fileURLWithPath: clip.path)) : nil
+                let rotation = catalog?.playbackRotation(for: clip) ?? 0
+                let render = GradeRender.make(grade: grade, colour: colour, look: job.look, size: GradeCube.finalSize,
+                                               input: input)
                 let request = GradedExport.Request(
                     path: clip.path, width: clip.width, height: clip.height, fps: clip.fps ?? 24,
                     frameCount: clip.numFrames, rotation: rotation, cube: render.cube, local: render.local,
                     preset: job.preset, size: job.size,
-                    output: GradedExport.outputURL(forClip: clip.path))
+                    output: GradedExport.outputURL(forClip: clip.path), input: input)
                 var last = Date.distantPast
                 do {
                     return .success(try GradedExport.run(request, progress: { n in

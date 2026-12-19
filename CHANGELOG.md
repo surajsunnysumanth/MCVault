@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Develop and graded exports for DirectLog**: clips recorded in ARRI LogC3, Panasonic V-Log or Apple Log now get
+  the same sliders, Looks, copy and paste, graded thumbnails and movie export as RAW. Grading works on the file's
+  own log values, so highlights brighter than Apple Log can hold are kept.
+- **Fixed:** DirectLog frame counts now come from the file, so the timeline no longer runs past the last frame when
+  the sound is longer than the picture.
 - **Send to Resolve brings your review with it**: picks and rejects as flags, labels as clip colours, tags and
   ratings as keywords, and notes as comments. Anything already set on a clip in Resolve is kept.
 

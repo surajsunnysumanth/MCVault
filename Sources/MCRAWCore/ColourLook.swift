@@ -32,8 +32,12 @@ public enum StandardLook {
     /// `recovery` > 0 rolls highlights off (`HighlightRecovery`) on the linear values, before the OETF's
     /// clip at 1.0. At 0 the shoulder is not evaluated at all, so the approved transform is untouched.
     public static func apply(_ log: [Double], recovery: Double = 0) -> [Double] {
-        let lin = log.map(AppleLog.toLinear)
-        return bt2020To709.map { row in
+        display(linear: log.map(AppleLog.toLinear), recovery: recovery)
+    }
+
+    /// The same transform from scene-linear BT.2020, for a source that never was Apple Log (DirectLog).
+    public static func display(linear lin: [Double], recovery: Double = 0) -> [Double] {
+        bt2020To709.map { row in
             var v = max(0, row[0] * lin[0] + row[1] * lin[1] + row[2] * lin[2])
             if recovery > 0 { v = HighlightRecovery.shoulder(v, recovery: recovery) }
             return pow(pow(AppleLog.oetf(v), displayGamma), 1 / appleGamma)

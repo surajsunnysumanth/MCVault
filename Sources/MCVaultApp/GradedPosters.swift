@@ -1,7 +1,7 @@
 import Foundation
 import MCRAWCore
 
-/// Graded thumbnails (decision D1): a graded MotionCam clip's poster rendered through its grade, kept in
+/// Graded thumbnails (decision D1): a graded clip's poster (raw or DirectLog) rendered through its grade, kept in
 /// `posters/graded/` beside the original, which is never touched. Every `Poster` view asks here first, so
 /// the grid, the list, the calendar and the inspector all show the grade; View ▸ Show Grades in Thumbnails
 /// turns it off. Renders run one at a time in the background: one decoder, never two.
@@ -44,12 +44,12 @@ extension LibraryModel {
         guard let catalog else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: GradedPosters.directory, withIntermediateDirectories: true)
-        let clips = allClips.filter { $0.kind == .mcraw && !$0.fingerprint.isEmpty
-            && (fingerprints?.contains($0.fingerprint) ?? true) }
-        let grades = (try? catalog.grades(fingerprints: clips.map(\.fingerprint))) ?? [:]
+        let clips = allClips.filter { $0.canDevelop && !$0.gradeKey.isEmpty
+            && (fingerprints?.contains($0.gradeKey) ?? true) }
+        let grades = (try? catalog.grades(fingerprints: clips.map(\.gradeKey))) ?? [:]
         var changed: [Int64] = []
         for clip in clips {
-            guard let grade = grades[clip.fingerprint], !grade.isDefault else {
+            guard let grade = grades[clip.gradeKey], !grade.isDefault else {
                 if GradedPosters.ready[clip.id] != nil { GradedPosters.set(clip.id, nil); changed.append(clip.id) }
                 removeGradedPosters(of: clip.id, keeping: nil)
                 continue
@@ -88,18 +88,21 @@ extension LibraryModel {
         let lookCube = job.grade.lookID.flatMap { lookLibrary.look(id: $0) }
             .flatMap { ResolvedLook.resolve(.user($0.id), library: lookLibrary).cubeURL() }
             .flatMap { try? LookTableCache.table(for: $0) }
+        let catalog = self.catalog
         Task { @MainActor in
             let ok = await Task.detached(priority: .utility) { () -> Bool in
-                let colour = CameraColour.load(url: URL(fileURLWithPath: job.clip.path))
-                let (cube, local) = GradeRender.make(grade: job.grade, colour: colour, look: lookCube, size: GradeCube.draftSize)
+                let colour = job.clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: job.clip.path)) : nil
+                let (cube, local) = GradeRender.make(grade: job.grade, colour: colour, look: lookCube, size: GradeCube.draftSize,
+                                                    input: job.clip.logProfile)
                 let work = FileManager.default.temporaryDirectory
                     .appendingPathComponent("mcvault-gradedposter-\(UUID().uuidString).cube")
                 defer { try? FileManager.default.removeItem(at: work); LookTableCache.evict(work) }
                 guard (try? cube.text().write(to: work, atomically: true, encoding: .utf8)) != nil else { return false }
                 let c = job.clip
                 let request = PosterGenerator.Request(clipId: c.id, path: c.path, width: c.width, height: c.height,
-                                                      fps: c.fps ?? 24, rotation: job.rotation,
-                                                      frameCount: c.numFrames, kind: c.kind)
+                                                      fps: c.fps ?? 24,
+                                                      rotation: catalog?.playbackRotation(for: c) ?? job.rotation,
+                                                      frameCount: c.numFrames, kind: c.kind, input: c.logProfile)
                 let tmp = job.file.deletingLastPathComponent().appendingPathComponent(".\(job.file.lastPathComponent)")
                 guard case .written = PosterGenerator.render(request, to: tmp,
                                                              look: ResolvedLook(source: .user(id: "graded-poster", cube: work),

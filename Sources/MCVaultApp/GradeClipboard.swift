@@ -6,16 +6,16 @@ extension LibraryModel {
     /// The stored grade of a clip, or as shot. Develop's pending edit is saved first.
     func storedGrade(_ clip: Clip) -> Grade {
         if develop.clipId == clip.id { develop.flushSave() }
-        return ((try? catalog?.grade(fingerprint: clip.fingerprint)) ?? nil) ?? Grade()
+        return ((try? catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
     }
 
     /// Whether the right-clicked clip (or the open one) has a grade worth copying.
     func hasGrade(_ clip: Clip) -> Bool {
-        clip.kind == .mcraw && !storedGrade(clip).isDefault
+        clip.canDevelop && !storedGrade(clip).isDefault
     }
 
     func copyGrade(from clip: Clip) {
-        guard clip.kind == .mcraw else { return }
+        guard clip.canDevelop else { return }
         let g = storedGrade(clip)
         develop.copy(g, from: clip.label)
         notice = g.isDefault ? "Copied \(clip.label): as shot (pasting it clears a grade)" : "Copied the grade of \(clip.label)"
@@ -27,21 +27,21 @@ extension LibraryModel {
         return actionIds(for: clip)
     }
 
-    /// Pastes the copied grade onto `ids`. MotionCam raw clips only; others are counted and left alone.
+    /// Pastes the copied grade onto `ids`. MotionCam raw and DirectLog clips only; others are counted and left alone.
     func pasteGrade(to ids: [Int64]) {
         guard let source = develop.clipboard, let catalog else { return }
         develop.flushSave()
         let byId = Dictionary(allClips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let chosen = ids.compactMap { byId[$0] }
-        let raw = chosen.filter { $0.kind == .mcraw && !$0.fingerprint.isEmpty }
+        let raw = chosen.filter { $0.canDevelop && !$0.gradeKey.isEmpty }
         // Copies of one recording share a fingerprint, and so a grade: write each once.
         var seen = Set<String>()
         var before: [(String, Grade?)] = []
-        for clip in raw where seen.insert(clip.fingerprint).inserted {
-            let old = (try? catalog.grade(fingerprint: clip.fingerprint)) ?? nil
+        for clip in raw where seen.insert(clip.gradeKey).inserted {
+            let old = (try? catalog.grade(fingerprint: clip.gradeKey)) ?? nil
             let new = source.pasted(onto: old ?? Grade(), whiteBalance: develop.pasteWhiteBalance)
-            guard (try? catalog.setGrade(new, fingerprint: clip.fingerprint)) != nil else { continue }
-            before.append((clip.fingerprint, old))
+            guard (try? catalog.setGrade(new, fingerprint: clip.gradeKey)) != nil else { continue }
+            before.append((clip.gradeKey, old))
         }
         gradeUndo = before
         develop.reloadIfShowing(fingerprints: seen)
@@ -50,7 +50,7 @@ extension LibraryModel {
         let skipped = chosen.count - raw.count
         let wb = develop.pasteWhiteBalance ? "" : ", white balance kept"
         notice = raw.isEmpty
-            ? "Grades apply to MotionCam raw clips only"
+            ? "Grades apply to MotionCam raw and DirectLog clips only"
             : "Pasted the grade onto \(raw.count == 1 ? raw[0].label : "\(raw.count) clips")\(wb)"
               + (skipped > 0 ? " · \(skipped) other clip\(skipped == 1 ? "" : "s") left alone" : "")
         Self.log("pasteGrade: \(raw.count) clips, skipped \(skipped), wb \(develop.pasteWhiteBalance)")

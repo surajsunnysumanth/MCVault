@@ -24,6 +24,8 @@ final class DevelopState: ObservableObject {
     @Published var pasteWhiteBalance = false
 
     private var fingerprint = ""
+    /// The clip's own log when it is a DirectLog movie; its grade's table is built for that.
+    private(set) var input: DirectLogCST.Profile?
     private weak var model: LibraryModel?
     private var cubeURL: URL?
     private var counter = 0
@@ -43,9 +45,10 @@ final class DevelopState: ObservableObject {
         guard clip.id != clipId else { return }
         flushSave()
         clipId = clip.id
-        fingerprint = clip.fingerprint
+        fingerprint = clip.gradeKey
+        input = clip.logProfile
         showBefore = false
-        grade = ((try? model?.catalog?.grade(fingerprint: clip.fingerprint)) ?? nil) ?? Grade()
+        grade = ((try? model?.catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
         colour = clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: clip.path)) : nil
     }
 
@@ -53,10 +56,16 @@ final class DevelopState: ObservableObject {
     /// `inDevelop`: the player beside the Develop panel, which shows the grade's starting point (the raw
     /// base) even before anything is changed, so the first slider move does not jump.
     func look(for clip: Clip, fallback: ResolvedLook, inDevelop: Bool = false) -> ResolvedLook {
-        guard clip.kind == .mcraw else { return fallback }
+        guard clip.canDevelop else { return fallback }
         if clip.id != clipId { load(clip) }
-        guard !showBefore, inDevelop || !grade.isDefault else { return fallback }
-        return makeLook(fallback: fallback) ?? fallback
+        guard !showBefore, inDevelop || !grade.isDefault else { return plain(fallback) }
+        return makeLook(fallback: fallback) ?? plain(fallback)
+    }
+
+    /// The clip without its grade. The app's looks are Apple Log tables, wrong for a DirectLog movie's own
+    /// log, so a movie shows its plain conversion instead.
+    private func plain(_ fallback: ResolvedLook) -> ResolvedLook {
+        input.flatMap(ResolvedLook.directLog) ?? fallback
     }
 
     func copy(_ grade: Grade, from name: String) {
@@ -138,10 +147,10 @@ final class DevelopState: ObservableObject {
         lastPush = Date()
         let fallback = model.activeLook
         let size = final ? GradeCube.finalSize : GradeCube.draftSize
-        let developing = showBefore ? fallback : (makeLook(fallback: fallback, size: size) ?? fallback)
+        let developing = showBefore ? plain(fallback) : (makeLook(fallback: fallback, size: size) ?? plain(fallback))
         for player in targets {
             // The Develop player always shows the grade; the library's own preview only a stored one.
-            player.look = (player === sheetPlayer || !grade.isDefault) ? developing : fallback
+            player.look = (player === sheetPlayer || !grade.isDefault) ? developing : plain(fallback)
         }
         settleWork?.cancel()
         guard !final, !showBefore else { return }
@@ -160,7 +169,7 @@ final class DevelopState: ObservableObject {
         } else {
             g.lookID = nil
         }
-        let (cube, local) = GradeRender.make(grade: g, colour: colour, look: lookCube, size: size)
+        let (cube, local) = GradeRender.make(grade: g, colour: colour, look: lookCube, size: size, input: input)
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         counter += 1
@@ -239,7 +248,9 @@ struct DevelopPanel: View {
                     row("Tint", value: g.tint ?? asShotTint, range: -150 ... 150, step: 1,
                         text: { String(format: "%+.0f", $0) }, isDefault: g.tint == nil,
                         reset: { develop.update { $0.tint = nil } }) { v in develop.update { $0.tint = v } }
-                    note(develop.colour == nil
+                    note(develop.input != nil
+                         ? "Recorded in the phone's white balance: temperature shifts from a nominal 6500 K, not a raw value."
+                         : develop.colour == nil
                          ? "No camera profile in this clip: temperature shifts from a nominal 6500 K."
                          : String(format: "As shot %.0f K, tint %+.0f. A raw white balance: exact in a DNG export.",
                                   asShotK, asShotTint))
@@ -266,11 +277,13 @@ struct DevelopPanel: View {
                                          set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } })) {
                         Text(g.base == .raw ? "Neutralise clipped colour" : "Neutralise when pulled down")
                             .font(Theme.Typography.system(Theme.Typography.caption))
-                            .foregroundStyle(develop.colour == nil ? Theme.Text.tertiary : Theme.Text.secondary)
+                            .foregroundStyle(develop.colour == nil && develop.input == nil ? Theme.Text.tertiary : Theme.Text.secondary)
                     }
                     .toggleStyle(.checkbox)
-                    .disabled(develop.colour == nil)
-                    .help(g.base == .raw
+                    .disabled(develop.colour == nil && develop.input == nil)
+                    .help(develop.input != nil
+                          ? "Takes the purple cast out of blown skies and lamps. DirectLog keeps no sensor data, so it goes by colour: turn it off for a bright magenta light"
+                          : g.base == .raw
                           ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
                           : "Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
 
@@ -297,9 +310,14 @@ struct DevelopPanel: View {
                     .padding(.top, 4)
                     .help("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
 
-                    section("DNG still")
-                    note("A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
-                         + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
+                    if let log = develop.input {
+                        section("DirectLog")
+                        note("Graded from the \(log.transferName) file as recorded. There is no raw data left for a DNG still.")
+                    } else {
+                        section("DNG still")
+                        note("A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
+                             + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
+                    }
                 }
                 .padding(.bottom, 8)
             }
