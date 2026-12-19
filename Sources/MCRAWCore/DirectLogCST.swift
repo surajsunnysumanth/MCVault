@@ -30,6 +30,10 @@ public enum DirectLogCST {
         case appleLog
         /// Samsung Log, from the Blackmagic Camera app on Galaxy phones.
         case samsungLog
+        case arriLogC4
+        /// Sony records S-Log3 in either of two gamuts, so each is its own profile.
+        case sonySLog3
+        case sonySLog3Cine
 
         /// The transfer's full name, as `DirectLog.Recording` spells it.
         public var transferName: String {
@@ -38,6 +42,8 @@ public enum DirectLogCST {
             case .panasonicVLog: "Panasonic V-Log"
             case .appleLog: "Apple Log"
             case .samsungLog: "Samsung Log"
+            case .arriLogC4: "ARRI Log C4"
+            case .sonySLog3, .sonySLog3Cine: "Sony S-Log3"
             }
         }
 
@@ -47,6 +53,9 @@ public enum DirectLogCST {
             case .arriLogC3: "ARRI Wide Gamut 3"
             case .panasonicVLog: "Panasonic V-Gamut"
             case .appleLog, .samsungLog: "BT.2020"
+            case .arriLogC4: "ARRI Wide Gamut 4"
+            case .sonySLog3: "Sony S-Gamut3"
+            case .sonySLog3Cine: "Sony S-Gamut3.Cine"
             }
         }
 
@@ -59,6 +68,8 @@ public enum DirectLogCST {
             case .panasonicVLog: .vLog
             case .appleLog: .appleLog
             case .samsungLog: .samsungLog
+            case .arriLogC4: .logC4
+            case .sonySLog3, .sonySLog3Cine: .sLog3
             }
         }
 
@@ -67,6 +78,9 @@ public enum DirectLogCST {
             case .arriLogC3: .arriWideGamut3
             case .panasonicVLog: .vGamut
             case .appleLog, .samsungLog: .rec2020
+            case .arriLogC4: .arriWideGamut4
+            case .sonySLog3: .sGamut3
+            case .sonySLog3Cine: .sGamut3Cine
             }
         }
     }
@@ -112,6 +126,18 @@ public enum DirectLogCST {
             case nil, "BT.2020"?, "bt2020"?: return .samsungLog
             default: return nil
             }
+        case "ARRI Log C4":
+            switch colorSpace {
+            case nil, "ARRI Wide Gamut 4"?: return .arriLogC4
+            default: return nil
+            }
+        case "Sony S-Log3":
+            // Two gamuts are usual and neither is the default: a name that does not say which is left as recorded.
+            switch colorSpace {
+            case "Sony S-Gamut3"?: return .sonySLog3
+            case "Sony S-Gamut3.Cine"?: return .sonySLog3Cine
+            default: return nil
+            }
         default:
             return nil
         }
@@ -125,6 +151,8 @@ public enum DirectLogCST {
         case vLog
         case appleLog
         case samsungLog
+        case logC4
+        case sLog3
 
         /// ARRI Log C3 (SUP 3.x, EI 800), published constants.
         private static let c3: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)
@@ -138,6 +166,20 @@ public enum DirectLogCST {
         /// a second log, mirrored: `v = tc·log10(to - x) + td` at or below the cut.
         static let sl: (cut: Double, b: Double, c: Double, d: Double, tc: Double, to: Double, td: Double)
             = (0.01, 0.00036451, 0.25898495, 0.72050489, -0.20942, 0.016904, -0.24597)
+
+        private typealias Constants = (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)
+        /// Sony S-Log3, from Sony's formula in 10-bit codes: black 95, 18% grey 420, 90% white 598.
+        private static let s3: Constants = {
+            let cut = 0.01125, knee = 171.2102946929
+            return (cut, 1 / 0.19, 0.01 / 0.19, 261.5 / 1023, 420.0 / 1023, (knee - 95) / cut / 1023, 95.0 / 1023)
+        }()
+        /// ARRI Log C4, from ARRI's specification (log2 there, log10 here).
+        private static let c4: Constants = {
+            let a = (pow(2, 18.0) - 16) / 117.45, b = (1023.0 - 95) / 1023, c = 95.0 / 1023
+            let s = 7 * log(2.0) * pow(2, 7 - 14 * c / b) / (a * b)
+            let t = (pow(2, 14 * (-c / b) + 6) - 64) / a
+            return (t, a, 64, b / 14 / log10(2.0), c - 6 * b / 14, 1 / s, -t / s)
+        }()
 
         /// Encoded -> linear. Both curves are published in this direction; the encode is here so the
         /// published anchors (18 % grey) can be tested rather than re-derived.
@@ -159,6 +201,10 @@ public enum DirectLogCST {
                 let k = Self.sl
                 if v >= k.tc * log10(k.to - k.cut) + k.td { return pow(10, (v - k.d) / k.c) - k.b }
                 return k.to - pow(10, (v - k.td) / k.tc)
+            case .sLog3, .logC4:
+                let k = self == .sLog3 ? Self.s3 : Self.c4
+                if v >= k.e * k.cut + k.f { return (pow(10, (v - k.d) / k.c) - k.b) / k.a }
+                return (v - k.f) / k.e
             }
         }
 
@@ -179,6 +225,9 @@ public enum DirectLogCST {
                 let k = Self.sl
                 if x > k.cut { return k.c * log10(x + k.b) + k.d }
                 return k.tc * log10(k.to - x) + k.td
+            case .sLog3, .logC4:
+                let k = self == .sLog3 ? Self.s3 : Self.c4
+                return x > k.cut ? k.c * log10(k.a * x + k.b) + k.d : k.e * x + k.f
             }
         }
 
@@ -190,6 +239,9 @@ public enum DirectLogCST {
             case .logC3: let k = Self.c3; return (k.cut, k.a, k.b, k.c, k.d, k.e, k.f, 0)
             case .vLog: return (Self.vl.cut, 1, Self.vl.b, Self.vl.c, Self.vl.d, Self.vl.e, Self.vl.f, 0)
             case .samsungLog: let k = Self.sl; return (k.cut, 1, k.b, k.c, k.d, k.tc, k.td, k.to)
+            case .sLog3, .logC4:
+                let k = self == .sLog3 ? Self.s3 : Self.c4
+                return (k.cut, k.a, k.b, k.c, k.d, k.e, k.f, 0)
             case .appleLog: return nil
             }
         }
@@ -225,10 +277,18 @@ public enum DirectLogCST {
         /// Panasonic V-Gamut (V-Log white paper, D65).
         public static let vGamut = Primaries(red: (0.730, 0.280), green: (0.165, 0.840),
                                              blue: (0.100, -0.030), white: d65)
+        /// ARRI Wide Gamut 4 (Log C4 specification, D65).
+        public static let arriWideGamut4 = Primaries(red: (0.7347, 0.2653), green: (0.1424, 0.8576),
+                                                     blue: (0.0991, -0.0308), white: d65)
+        /// Sony S-Gamut3 and S-Gamut3.Cine (Sony's S-Log3 technical summary, D65).
+        public static let sGamut3 = Primaries(red: (0.730, 0.280), green: (0.140, 0.855),
+                                              blue: (0.100, -0.050), white: d65)
+        public static let sGamut3Cine = Primaries(red: (0.766, 0.275), green: (0.225, 0.800),
+                                                  blue: (0.089, -0.087), white: d65)
     }
 
     public enum Gamut: Sendable {
-        case rec709, rec2020, arriWideGamut3, vGamut
+        case rec709, rec2020, arriWideGamut3, vGamut, arriWideGamut4, sGamut3, sGamut3Cine
 
         var primaries: Primaries {
             switch self {
@@ -236,6 +296,9 @@ public enum DirectLogCST {
             case .rec2020: .rec2020
             case .arriWideGamut3: .arriWideGamut3
             case .vGamut: .vGamut
+            case .arriWideGamut4: .arriWideGamut4
+            case .sGamut3: .sGamut3
+            case .sGamut3Cine: .sGamut3Cine
             }
         }
     }

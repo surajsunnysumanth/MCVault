@@ -27,7 +27,7 @@ final class DirectLogGradeTests: XCTestCase {
         XCTAssertEqual(movie("260627_045609_VIDEO_23mm_AppleLog_BT2020.mov").logProfile, .appleLog)
         XCTAssertEqual(movie("260627_045609_VIDEO_23mm_Apple Log.mov").logProfile, .appleLog)
         XCTAssertNil(movie("260627_045609_VIDEO_23mm_Apple Log 2.mov").logProfile, "another gamut")
-        XCTAssertNil(movie("260627_045609_VIDEO_23mm_SLog3_SGamut3.mov").logProfile)
+        XCTAssertNil(movie("260627_045609_VIDEO_23mm_SLog3.mov").logProfile, "does not say which gamut")
         XCTAssertNil(movie("260627_045609_VIDEO_23mm_BT709_BT709.mov").logProfile)
         XCTAssertNil(movie("261129_172301_VIDEO_117mm_LogC3_ARRI-WG3.mov", stock: true).logProfile)
         var raw = clip("/x/a.mcraw"); raw.fingerprint = "abc"
