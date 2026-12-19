@@ -214,6 +214,8 @@ struct Toolbar: View {
         HStack(spacing: 16) {
             title(count: fit != .minimal)
                 .layoutPriority(fit == .minimal ? -1 : 0)
+            // A phone is read a folder at a time, so there is nothing to drill into there.
+            if model.selectedPhone == nil {
             ToolbarButton(help: "Show every clip beneath the selected folder, not just its direct contents") {
                 model.drillDown.toggle()
                 model.applyFilters()
@@ -232,8 +234,9 @@ struct Toolbar: View {
                 }
             }
             .fixedSize()
+            }
             Spacer(minLength: 0)
-            ModeDial(mode: $model.mode)
+            ModeDial(mode: $model.mode, calendar: model.selectedPhone == nil)
                 .fixedSize()
             Spacer(minLength: 0)
             SearchField(model: model, floor: fit == .full ? 220 : 150)
@@ -285,6 +288,9 @@ struct Toolbar: View {
         if model.selectedPhone != nil {
             // MotionCam's count; stock items in view are named apart, never added to it.
             let tally = PhoneGallery.tally(model.phoneVisibleClips)
+            if tally.motionCam == 0, tally.stock > 0 {
+                return Text("\(tally.stock)").foregroundStyle(Theme.Text.secondary) + Text(" STOCK")
+            }
             let stock = tally.stock > 0 ? Text(" · ") + Text("\(tally.stock)").foregroundStyle(Theme.Text.secondary) + Text(" STOCK")
                                         : Text("")
             return Text("\(tally.motionCam)").foregroundStyle(Theme.Text.secondary) + Text(" ON PHONE") + stock
@@ -639,18 +645,21 @@ struct BrowserCard: View {
 
     /// Nothing scrolls beneath the chrome on these, so the Smoke drops its blur (`.smoke.solid`).
     private var solidChrome: Bool {
-        model.mode == .calendar || isEmpty || model.pendingDrive != nil || model.selectedPhone != nil
+        if model.selectedPhone != nil { return model.phoneVisible.isEmpty }
+        return model.mode == .calendar || isEmpty || model.pendingDrive != nil
     }
     private var isEmpty: Bool { model.mode == .calendar ? model.dayScope.isEmpty : model.clips.isEmpty }
     private var library: Bool { model.pendingDrive == nil && model.selectedPhone == nil }
 
     var body: some View {
-        let banner = library && model.missingHere > 0
+        let phone = model.selectedPhone != nil && model.pendingDrive == nil
+        let banner = phone ? model.phoneWarning != nil : library && model.missingHere > 0
         let insets = ChromeInsets(top: BrowserMetrics.sheetTop + (banner ? BrowserMetrics.bannerHeight + 6 : 0),
                                   bottom: BrowserMetrics.sheetBottom)
         ZStack(alignment: .top) {
             // Black behind pictures and the month (`--matte`); the ledger sits on `--g0`.
-            (model.mode != .list && library && !isEmpty ? Theme.Surface.matte : Theme.Surface.page)
+            ((phone ? model.mode == .grid && !model.phoneVisible.isEmpty : model.mode != .list && library && !isEmpty)
+                ? Theme.Surface.matte : Theme.Surface.page)
             content
                 .environment(\.chromeInsets, insets)
             if library {
@@ -663,7 +672,7 @@ struct BrowserCard: View {
                         .padding(.top, BrowserMetrics.sheetTop)
                 }
             }
-            ActivityDock(model: model, pager: library && model.mode != .calendar ? pager : nil, solid: solidChrome)
+            ActivityDock(model: model, pager: phone || (library && model.mode != .calendar) ? pager : nil, solid: solidChrome)
                 .padding(.horizontal, BrowserMetrics.osdInset)
                 .padding(.bottom, BrowserMetrics.statusBottom)
                 .frame(maxHeight: .infinity, alignment: .bottom)
@@ -696,8 +705,7 @@ struct BrowserCard: View {
                        onRefresh: { model.catalogueDrive(drive) })
                 .padding(.bottom, BrowserMetrics.sheetBottom)
         } else if model.selectedPhone != nil {
-            PhoneBrowserView(model: model)
-                .padding(.bottom, BrowserMetrics.sheetBottom - BrowserMetrics.statusBottom)
+            PhoneBrowserView(model: model, pager: pager, solid: solidChrome)
         } else if isEmpty {
             // The calendar draws every clip but the Day filter's, so a picked day with nothing on it still
             // shows the month to pick another from.
@@ -711,69 +719,6 @@ struct BrowserCard: View {
             case .calendar: CalendarView(model: model)
             }
         }
-    }
-}
-
-/// The phone page's header (title, count, pager): the title block, the count beside it, and the controls
-/// at the far end, bottom-aligned, `spacing` apart. On one row while the title still gets `titleFloor`;
-/// a narrower box gives way a row at a time. Nothing is pushed out.
-struct HeaderRows: Layout {
-    var spacing: CGFloat
-    var rowGap: CGFloat
-    var titleFloor: CGFloat
-
-    private struct Plan { var frames: [CGRect]; var size: CGSize }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        plan(subviews, width: proposal.width).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, frame) in zip(subviews, plan(subviews, width: bounds.width).frames) {
-            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                       proposal: ProposedViewSize(frame.size))
-        }
-    }
-
-    private func plan(_ subviews: Subviews, width: CGFloat?) -> Plan {
-        guard subviews.count == 3 else { return Plan(frames: [], size: .zero) }
-        let ideal = subviews.map { $0.sizeThatFits(.unspecified) }
-        let (t, m, c) = (ideal[0], ideal[1], ideal[2])
-        let natural = t.width + spacing + m.width + spacing + c.width
-        let w = width.map { $0.isFinite ? $0 : natural } ?? natural
-        let full = max(w, c.width)
-        let titleMin = min(t.width, titleFloor)
-        var frames = Array(repeating: CGRect.zero, count: 3)
-        var y: CGFloat = 0
-
-        func row(_ leading: [(Int, CGFloat)], controls: Bool = false) {
-            let sized = leading.map { i, wd in
-                (i, CGSize(width: max(0, wd), height: subviews[i].sizeThatFits(ProposedViewSize(width: max(0, wd), height: nil)).height))
-            }
-            let h = max(sized.map(\.1.height).max() ?? 0, controls ? c.height : 0)
-            var x: CGFloat = 0
-            for (i, size) in sized {
-                frames[i] = CGRect(x: x, y: y + h - size.height, width: size.width, height: size.height)
-                x += size.width + spacing
-            }
-            if controls { frames[2] = CGRect(x: full - c.width, y: y + h - c.height, width: c.width, height: c.height) }
-            y += h + rowGap
-        }
-
-        if w >= titleMin + spacing + m.width + spacing + c.width {
-            row([(0, min(t.width, w - (2 * spacing + m.width + c.width))), (1, m.width)], controls: true)
-        } else if w >= titleMin + spacing + m.width {
-            row([(0, min(t.width, w - spacing - m.width)), (1, m.width)])
-            row([], controls: true)
-        } else if w >= m.width + spacing + c.width {
-            row([(0, min(t.width, w))])
-            row([(1, m.width)], controls: true)
-        } else {
-            row([(0, min(t.width, w))])
-            row([(1, min(m.width, w))])
-            row([], controls: true)
-        }
-        return Plan(frames: frames, size: CGSize(width: full, height: y - rowGap))
     }
 }
 
@@ -1035,6 +980,20 @@ enum PopupMenu {
 
     static func show(_ items: [(label: String, pick: () -> Void)]) { show([], then: items) }
 
+    /// Ticked choices, then plain items: which of the phone's cameras are listed, on a narrow strip.
+    static func show(checks: [(label: String, on: Bool, pick: () -> Void)], then items: [(label: String, pick: () -> Void)]) {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in checks {
+            let item = ClosureMenuItem(entry.label, entry.pick)
+            item.state = entry.on ? .on : .off
+            menu.addItem(item)
+        }
+        if !items.isEmpty { menu.addItem(.separator()) }
+        for entry in items { menu.addItem(ClosureMenuItem(entry.label, entry.pick)) }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
     private final class ClosureMenuItem: NSMenuItem {
         private let handler: () -> Void
 
@@ -1198,7 +1157,7 @@ struct ClipTable: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: []) {
-                    header
+                    LedgerHeader(columns: Self.columns, sortKey: model.sortKey, model: model)
                     ForEach(entries(groups)) { entry in
                         switch entry {
                         case .group(let g): groupHead(g)
@@ -1248,15 +1207,42 @@ struct ClipTable: View {
         .dropDestination(for: URL.self) { urls, _ in model.dropImport(urls) }
     }
 
-    // MARK: header
+    // MARK: headings
 
-    /// `.lhead`: mono 9.5, the sorted column in white with its arrow.
-    private var header: some View {
+    /// A shooting day's heading: its clips, frames and length, and what it was shot on.
+    private func groupHead(_ g: LedgerGroup) -> some View {
+        let clips = Array(g.clips)
+        let frames = clips.reduce(0) { $0 + $1.videoFrames }
+        let secs = clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }
+        let devices = Array(Set(clips.compactMap(\.deviceModel))).sorted()
+        let lenses = ShootingDays.lenses(clips)
+        let kinds = ClipFormat.order.filter { f in clips.contains { $0.format == f } }.map(ClipFormat.plural)
+        let right = (kinds + devices.prefix(2) + [lenses].compactMap { $0 }).joined(separator: " · ")
+        return LedgerDayHead(day: g.day,
+                             sums: "\(clips.count) clip\(clips.count == 1 ? "" : "s") · \(frames.formatted()) fr · "
+                                 + String(format: "%.1f s", secs),
+                             shotOn: right)
+    }
+
+    private var footer: some View {
+        LedgerFooter(text: "⌘A selects all \(model.clips.count.formatted()) · Esc deselects · Drag rows onto a volume or folder to move",
+                     sortKey: model.sortKey, ascending: model.sortAscending)
+    }
+}
+
+/// `.lhead`: mono 9.5, the sorted column in white with its arrow. The library's ledger and the phone's.
+struct LedgerHeader: View {
+    let columns: [ClipTable.Column]
+    /// The column the list is really sorted by.
+    let sortKey: SortKey
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
         HStack(spacing: 0) {
-            Text("#").frame(width: Self.indexWidth, alignment: .leading).padding(.leading, 4)
-            Color.clear.frame(width: Self.thumbWidth)
-            ForEach(Array(Self.columns.enumerated()), id: \.offset) { _, col in
-                let on = col.key != nil && model.sortKey == col.key
+            Text("#").frame(width: ClipTable.indexWidth, alignment: .leading).padding(.leading, 4)
+            Color.clear.frame(width: ClipTable.thumbWidth)
+            ForEach(Array(columns.enumerated()), id: \.offset) { _, col in
+                let on = col.key != nil && sortKey == col.key
                 let title = col.title.uppercased() + (on ? (model.sortAscending ? " ↑" : " ↓") : "")
                 Group {
                     if let key = col.key {
@@ -1269,7 +1255,7 @@ struct ClipTable: View {
                         .buttonStyle(.plain)
                         .help("Sort by \(col.title)")
                     } else {
-                        Text(title).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(title).frame(maxWidth: .infinity, alignment: col.trailing ? .trailing : .leading)
                     }
                 }
                 .padding(.horizontal, BrowserMetrics.cellPad)
@@ -1282,50 +1268,54 @@ struct ClipTable: View {
         .tracking(Theme.Typography.tracking(0.1, size: 9.5))
         .foregroundStyle(Theme.Text.tertiary)
         .lineLimit(1)
-        .frame(height: Self.headHeight)
+        .frame(height: ClipTable.headHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
     }
+}
 
-    /// `.lgroup`: the day in SF Pro Display with its mono sums, and what it was shot on at the far end.
-    private func groupHead(_ g: LedgerGroup) -> some View {
-        let clips = Array(g.clips)
-        let frames = clips.reduce(0) { $0 + $1.videoFrames }
-        let secs = clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }
-        let devices = Array(Set(clips.compactMap(\.deviceModel))).sorted()
-        let lenses = ShootingDays.lenses(clips)
-        let kinds = ClipFormat.order.filter { f in clips.contains { $0.format == f } }.map(ClipFormat.plural)
-        let right = (kinds + devices.prefix(2) + [lenses].compactMap { $0 }).joined(separator: " · ")
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if let day = g.day {
-                (Text(CalendarFormat.weekday.string(from: day) + " ")
-                 + Text(CalendarFormat.dayMonthYear.string(from: day)).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
-                    .font(Theme.Typography.display(13))
-                    .foregroundStyle(Theme.Text.primary)
-            } else {
-                (Text("Date ") + Text("—").foregroundStyle(Theme.Text.tertiary))
-                    .font(Theme.Typography.display(13))
-                    .foregroundStyle(Theme.Text.primary)
+/// `.lgroup`: the day in SF Pro Display with its mono sums, and what it was shot on at the far end.
+struct LedgerDayHead: View {
+    let day: Date?
+    let sums: String
+    let shotOn: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Group {
+                if let day {
+                    Text(CalendarFormat.weekday.string(from: day) + " ")
+                        + Text(CalendarFormat.dayMonthYear.string(from: day)).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium)
+                } else {
+                    Text("Date ") + Text("—").foregroundStyle(Theme.Text.tertiary)
+                }
             }
-            MonoLabel(text: "\(clips.count) clip\(clips.count == 1 ? "" : "s") · \(frames.formatted()) fr · "
-                      + String(format: "%.1f s", secs), size: 10, tracking: 0.08)
+            .font(Theme.Typography.display(13))
+            .foregroundStyle(Theme.Text.primary)
+            MonoLabel(text: sums, size: 10, tracking: 0.08)
             Spacer(minLength: 8)
-            MonoLabel(text: right, size: 10, tracking: 0.08)
+            MonoLabel(text: shotOn, size: 10, tracking: 0.08)
                 .truncationMode(.tail)
         }
         .lineLimit(1)
         .padding(.horizontal, 12)
         .padding(.top, 16)
-        .frame(height: Self.groupHeight, alignment: .top)
+        .frame(height: ClipTable.groupHeight, alignment: .top)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke) }
     }
+}
 
-    /// `.lfoot`
-    private var footer: some View {
+/// `.lfoot`: what the keys do, and the order the list is in.
+struct LedgerFooter: View {
+    let text: String
+    let sortKey: SortKey
+    let ascending: Bool
+
+    var body: some View {
         HStack {
-            Text("⌘A SELECTS ALL \(model.clips.count.formatted()) · ESC DESELECTS · DRAG ROWS ONTO A VOLUME OR FOLDER TO MOVE")
+            Text(text.uppercased())
                 .lineLimit(1).truncationMode(.tail)
             Spacer(minLength: Theme.Space.m)
-            Text("\(model.sortKey.label.uppercased()), \(model.sortKey.order(ascending: model.sortAscending).uppercased())")
+            Text("\(sortKey.label.uppercased()), \(sortKey.order(ascending: ascending).uppercased())")
                 .lineLimit(1).fixedSize()
         }
         .font(Theme.Typography.mono(10))
@@ -1530,7 +1520,7 @@ private struct ClipLedgerRow: View {
     }
 }
 
-private extension View {
+extension View {
     /// A ledger cell at its column's width and alignment.
     func cell(_ col: ClipTable.Column) -> some View {
         self

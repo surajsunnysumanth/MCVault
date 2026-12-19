@@ -445,6 +445,7 @@ extension LibraryModel {
             phoneStockError = nil
             phoneStockShown = true
             phoneHiddenRoots = []
+            phoneMedia = .all
         }
         selectedPhone = serial
         if changed, isPhoneStockEnabled(serial) { refreshPhoneStock(for: serial) }
@@ -687,16 +688,25 @@ extension LibraryModel {
     /// Folders first (by name), then clips in the app's current sort order, filtered by the toolbar's
     /// filter field. The recordings of every folder ticked in the source bar, and the stock source's items
     /// while it is ticked (`phoneStockIncluded`), sorted together.
-    var phoneVisible: [AndroidOffload.RemoteEntry] {
+    var phoneVisible: [AndroidOffload.RemoteEntry] { phoneRows(media: phoneMedia) }
+
+    private func phoneRows(media: PhoneGallery.Media) -> [AndroidOffload.RemoteEntry] {
         let sort: PhoneGallery.Sort = switch sortKey {
         case .shot: .shot
         case .size: .size
         default: .name
         }
         return PhoneGallery.arrange(phoneEntries, stock: phoneStockItemsHere, includeStock: phoneStockIncluded,
-                                    hidden: phoneShowingSources ? phoneHiddenRoots : [],
+                                    hidden: phoneShowingSources ? phoneHiddenRoots : [], media: media,
                                     query: search, sort: sort, ascending: sortAscending)
     }
+
+    /// What each choice of the Type filter would list, with the sources and search as they are.
+    var phoneMediaTally: PhoneGallery.Tally { PhoneGallery.tally(phoneRows(media: .all)) }
+
+    /// The list's sort as the phone page can honour it: by name, time or size; any other library column
+    /// falls back to the name.
+    var phoneSortKey: SortKey { sortKey == .shot || sortKey == .size ? sortKey : .file }
 
     /// Everything selectable in view: MotionCam recordings and, when included, stock items.
     var phoneVisibleClips: [AndroidOffload.RemoteEntry] { phoneVisible.filter(\.isClip) }
@@ -730,6 +740,30 @@ extension LibraryModel {
         if !command, !shift, let showing = phonePreviewRemote, showing != entry.path {
             previewPhone(entry)
         }
+    }
+
+    /// One arrow keystroke on the phone page: through the sheet's rows as drawn, or a row at a time in the
+    /// list. A preview open on another clip is closed rather than moved along: every clip it moved to would
+    /// be another pull over USB. True when the keystroke was used.
+    func movePhoneCursor(_ direction: JustifiedRows.Direction, extend: Bool) -> Bool {
+        let clips = phoneVisibleClips
+        guard !clips.isEmpty else { return false }
+        if mode != .grid, direction == .left || direction == .right { return false }
+        var next = 0
+        if let current = phoneFocus.flatMap({ path in clips.firstIndex { $0.path == path } }) {
+            if mode == .grid {
+                let g = GridGeometry.shared
+                guard g.ids == clips.map({ phoneId($0.path) }) else { return false }
+                next = JustifiedRows.step(from: current, direction, rows: g.rows, aspects: g.aspects, gap: g.gap)
+            } else {
+                next = max(0, min(clips.count - 1, current + (direction == .down ? 1 : -1)))
+            }
+        }
+        let showing = phonePreviewPending?.path ?? phonePreviewRemote
+        if showing != nil, showing != clips[next].path { closePhonePreview() }
+        phoneClick(clips[next], shift: extend)
+        scrollRequest = phoneId(clips[next].path)
+        return true
     }
 
     /// The clip the right column describes: the one last clicked, whether or not it is playing.
@@ -1654,153 +1688,7 @@ struct PhoneRow: View {
     }
 }
 
-// MARK: - Browser
-//
-// The phone screen's card and column are in PhoneOffload.swift; the contact sheet (Grid) is here.
-
-/// The phone's contact sheet: the folder's clips as the library grid's 3:4 tiles (Grid.swift), at the
-/// same tile size. A phone clip has no header yet, so the caption is its name and its size and date;
-/// "New" and "On disk" sit where the library tile has its duration and lens.
-struct PhoneGrid: View {
-    @ObservedObject var model: LibraryModel
-
-    var body: some View {
-        let small = model.tileWidth < GridMetrics.smallBelow
-        let gap = small ? GridMetrics.smallGap : GridMetrics.gap
-        GeometryReader { outer in
-            let fit = GridMetrics.columns(width: outer.size.width - 2 * GridMetrics.side,
-                                          target: model.tileWidth, gap: gap)
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: fit.count),
-                          spacing: gap) {
-                    ForEach(model.phoneVisible, id: \.path) { e in
-                        if e.isDirectory { folderTile(e, small: small) } else { PhoneTile(entry: e, model: model, small: small) }
-                    }
-                }
-                .padding(.horizontal, GridMetrics.side)
-                .padding(.top, GridMetrics.top)
-                .padding(.bottom, GridMetrics.bottom)
-            }
-            .scrollIndicators(.never)
-        }
-    }
-
-    /// A folder: the tile's shape on `--field`, the folder glyph in `--text` and its name.
-    private func folderTile(_ e: AndroidOffload.RemoteEntry, small: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: small ? GridMetrics.smallRadius : GridMetrics.radius,
-                                     style: .continuous)
-        return VStack(spacing: Theme.Space.xs) {
-            Image(systemName: "folder")
-                .font(.system(size: small ? 26 : 34, weight: .light))
-                .foregroundStyle(Theme.Accent.text)
-            Text(e.name)
-                .font(Theme.Typography.mono(small ? Theme.Typography.micro : Theme.Typography.caption))
-                .foregroundStyle(Theme.Text.primary)
-                .lineLimit(2).multilineTextAlignment(.center)
-                .padding(.horizontal, GridMetrics.pad)
-            if model.phoneShowingCombined, let source = model.phoneSourceLabel(for: e.path) {
-                PhoneSourceTag(text: source, small: small)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .aspectRatio(GridMetrics.aspect, contentMode: .fit)
-        .background(shape.fill(Theme.Surface.field))
-        .overlay(shape.strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-        .contentShape(shape)
-        .onTapGesture { model.openPhoneFolder(e.path) }
-        .help("Open \(e.name)")
-    }
-}
-
-/// One phone clip as a tile.
-private struct PhoneTile: View {
-    let entry: AndroidOffload.RemoteEntry
-    @ObservedObject var model: LibraryModel
-    let small: Bool
-    @State private var landscape = false
-    @State private var hovering = false
-
-    private var fetching: Bool { model.phonePreviewFetching == entry.name }
-    /// Hover, a real fetch in flight, or `--hover` in a snapshot: the states that show the pill.
-    private var previewShown: Bool {
-        hovering || fetching || (AppSnapshot.hoveredPhoneTile.map(entry.name.contains) ?? false)
-    }
-
-    var body: some View {
-        let selected = model.phoneSelection.contains(model.phoneId(entry.path))
-        let isNew = model.selectedPhone.flatMap { model.phoneNew[$0] }?.paths.contains(entry.path) == true
-        let onDisk = model.localClipId(for: entry) != nil
-        // In the combined view, which folder the clip is in: first in the caption, or a corner pill where the
-        // small tile has no caption.
-        // A stock item says where it is from (`STOCK`) and what it is (`MOVIE`/`STILL`) in the same quiet
-        // pills; the folder tags are MotionCam's.
-        let stock = entry.stock
-        let source = stock != nil ? nil : (model.phoneShowingCombined ? model.phoneSourceLabel(for: entry.path) : nil)
-        let when = stock.map { $0.captureDate.map(LibraryModel.dateFmt.string(from:)) ?? "undated" }
-            ?? LibraryModel.dateFmt.string(from: entry.date)
-        let detail = [stock.map { _ in "STOCK" }, source, model.bytes(entry.size), when]
-            .compactMap { $0 }.joined(separator: " · ")
-        ArtTile(small: small, selected: selected, landscape: landscape,
-                title: small ? ClipTile.shortName(entry.name) : entry.name,
-                detail: small ? nil : detail) {
-            PhoneThumb(entry: entry, model: model, large: true) { size in landscape = size.width > size.height }
-        } lead: {
-            if isNew { ArtPill(text: "New", small: small) }
-            if let stock {
-                ArtPill(text: stock.kind == .still ? "STILL" : "MOVIE", small: small)
-                    .help(stock.kind == .still ? "A photograph from the phone’s camera app"
-                                               : "A video from the phone’s camera app")
-            }
-            if landscape { OrientationGlyph() }
-        } trail: {
-            if small, let source { ArtPill(text: source, small: true).help("In \(source) on the phone") }
-            if stock != nil {
-                ArtPill(text: "STOCK", small: small)
-                    .help("Stock camera · \(StockCamera.ownerLabel(stock?.ownerPackage))")
-            }
-            if onDisk { ArtPill(text: "On disk", small: small).help("Already in the library") }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { model.phoneClick(entry, command: NSEvent.modifierFlags.contains(.command),
-                                         shift: NSEvent.modifierFlags.contains(.shift)) }
-        // The list rows have had a double-click since they were written; the tiles did not, so the same
-        // gesture did nothing here. Both now preview: one click selects, two clicks play.
-        .simultaneousGesture(TapGesture(count: 2).onEnded { model.previewPhone(entry) })
-        // The affordance the tile can actually be hit: a word, over the middle of the artwork, on hover —
-        // and left up, greyed and unclickable, while the copy is being fetched.
-        .overlay { previewPill }
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.1), value: hovering)
-        .help(entry.isStock ? "\(entry.name) — stock camera · double-click or hover to preview"
-                            : "\(entry.name) — double-click or hover to preview")
-    }
-
-    /// Centred rather than in a corner: in a 108 pt tile the corners belong to the badges, and a
-    /// circular 11 pt glyph there was a target the owner could not hit (and nobody was told about).
-    @ViewBuilder private var previewPill: some View {
-        if previewShown {
-            Button { model.previewPhone(entry) } label: {
-                HStack(spacing: small ? 3 : 5) {
-                    if fetching {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: "play.fill").font(.system(size: small ? 7 : 8, weight: .bold))
-                    }
-                    Text(fetching ? "Fetching…" : "Preview")
-                        .font(.system(size: small ? 9 : 10.5, weight: .semibold))
-                }
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, small ? 8 : 11)
-                .padding(.vertical, small ? 3 : 5)
-                .background(Capsule().fill(Color.black.opacity(0.66)))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(fetching)
-            .help("Preview this clip — fetches a temporary copy; the phone keeps the original")
-        }
-    }
-}
+// MARK: - Pictures
 
 /// What a phone clip looks like: the library's poster when the clip is already on disk (the same picture
 /// the library grid shows), else the frame ffmpeg took of its preview copy, else a sidecar preview the
@@ -1808,8 +1696,10 @@ private struct PhoneTile: View {
 struct PhoneThumb: View {
     let entry: AndroidOffload.RemoteEntry
     @ObservedObject var model: LibraryModel
-    /// The contact sheet's tile: letterboxed on `--art`. Otherwise the table's small fill-cropped thumb.
+    /// The inspector's picture: letterboxed on `--art`. Otherwise it fills a frame cut to its own aspect.
     var large = false
+    /// The ledger's thumbnail, where the placeholder is a small glyph.
+    var small = false
     /// Called with the picture's size once there is one; the contact sheet uses it to tell landscape.
     var onLoad: ((CGSize) -> Void)? = nil
     @State private var sidecarImage: NSImage?
@@ -1818,25 +1708,20 @@ struct PhoneThumb: View {
     var body: some View {
         Group {
             if let id = model.localClipId(for: entry), model.posterExists(id) {
-                Poster(id: id, version: model.posterVersion, fit: large, matte: large ? .clear : Theme.Surface.field, onLoad: onLoad)
-                    .background(large ? Theme.Surface.art : Theme.Surface.page)
+                Poster(id: id, version: model.posterVersion, fit: large, matte: Theme.Surface.art, onLoad: onLoad)
             } else if let image = thumbImage ?? sidecarImage {
                 ZStack {
-                    large ? Theme.Surface.art : Theme.Surface.page
+                    Theme.Surface.art
                     Image(nsImage: image).resizable().aspectRatio(contentMode: large ? .fit : .fill)
                 }
             } else {
+                // Nothing to show yet: a dark slate rather than the sheet's own black, so the frame has an edge.
                 ZStack {
-                    if large {
-                        // No picture to show: the tile's caption already gives the name, size and date.
-                        Theme.Surface.art
-                        Image(systemName: entry.isStill ? "photo" : "film").font(.system(size: 18, weight: .light))
-                            .foregroundStyle(Theme.Surface.artMeta)
-                    } else {
-                        Theme.Surface.field
-                        Image(systemName: entry.isStill ? "photo" : "iphone").font(.system(size: 10))
-                            .foregroundStyle(Theme.Text.tertiary.opacity(0.6))
-                    }
+                    // The sheet is dark in both appearances, and its labels are white.
+                    if large { Theme.Surface.art } else if small { Theme.Surface.field } else { Color(white: 0.13) }
+                    Image(systemName: entry.isStill ? "photo" : "film")
+                        .font(.system(size: small ? 10 : 18, weight: .light))
+                        .foregroundStyle(small ? Theme.Text.tertiary : Theme.Surface.artMeta)
                 }
             }
         }

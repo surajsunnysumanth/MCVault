@@ -31,9 +31,10 @@ struct CullingKeyMonitor: ViewModifier {
     private func handle(_ event: NSEvent) -> Bool {
         // A ⌘, ⌃ or ⌥ chord belongs to the menus, whatever letter it carries.
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        // Nothing may be up that expects its own keyboard: sheets, the phone page, a batch in flight.
+        if model.selectedPhone != nil { return handlePhone(event) }
+        // Nothing may be up that expects its own keyboard: sheets, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
-              !model.showSettings, !model.showProxy, !model.showLookLibrary, model.selectedPhone == nil,
+              !model.showSettings, !model.showProxy, !model.showLookLibrary,
               // A drive page has no grid under it; X, P and U would flag clips the person cannot see.
               model.pendingDrive == nil,
               model.moveProgress == nil, !model.offloadRunning else { return false }
@@ -59,6 +60,17 @@ struct CullingKeyMonitor: ViewModifier {
         let resolved: Culling.Action = (action == .reject && event.modifierFlags.contains(.shift)) ? .pick : action
         model.flagAndAdvance(resolved)
         return true
+    }
+
+    /// On the phone page the arrows move the cursor as they do in the library; the culling letters mean nothing
+    /// there, since a file is only flagged once it is catalogued.
+    private func handlePhone(_ event: NSEvent) -> Bool {
+        guard let direction = Self.direction(event.keyCode),
+              model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
+              !model.showSettings, !model.showProxy, !model.showLookLibrary,
+              let key = NSApp.keyWindow, key === NSApp.mainWindow, key.sheetParent == nil, key.attachedSheet == nil,
+              !(key.firstResponder is NSText) else { return false }
+        return model.movePhoneCursor(direction, extend: event.modifierFlags.contains(.shift))
     }
 
     /// ← → ↓ ↑ by key code, so a keyboard layout cannot remap them.

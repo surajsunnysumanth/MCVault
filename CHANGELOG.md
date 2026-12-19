@@ -7,8 +7,11 @@
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.
 - **Offload for the phone's own camera roll**: stock videos and stills can now be offloaded like other clips. Each is
   deleted from the phone only after a fresh copy matches its size and MD5, and every batch writes a receipt.
-- **Choosing what the phone page shows** is now a row of checkboxes, one per camera, each on its own. ⌥-click one
-  to see only that camera.
+- **The phone page now works like the library**: the same filter strip, contact sheet with every picture at its true
+  shape, list grouped by shooting day, page controls and arrow keys. Copy and Offload stay pinned at the foot of
+  the side panel.
+- **Show only videos or only photos** on the phone with the new Type filter. Each camera has its own tick box
+  beside it; ⌥-click one to see only that camera.
 - **Develop and graded exports for DirectLog**: clips recorded in ARRI LogC3, Panasonic V-Log or Apple Log now get
   the same sliders, Looks, copy and paste, graded thumbnails and movie export as RAW. Grading works on the file's
   own log values, so highlights brighter than Apple Log can hold are kept.

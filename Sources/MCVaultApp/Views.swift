@@ -145,7 +145,6 @@ struct LibraryView: View {
         if model.selectedPhone != nil {
             // On the phone the column is the batch: Mode, Destination, the switches, In flight.
             PhoneOffloadColumn(model: model)
-                .padding(Theme.Layout.pageGutter)
         } else if model.mode == .calendar {
             // In Calendar the column is the day's instrument panel, not a clip's.
             DayDetailColumn(model: model)

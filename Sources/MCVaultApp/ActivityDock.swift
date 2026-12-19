@@ -102,6 +102,10 @@ struct ActivityDock: View {
         if model.selectedPhone != nil {
             // MotionCam's figure, as it always was; the stock source in view is its own clause.
             let tally = PhoneGallery.tally(model.phoneVisibleClips)
+            // Photos alone, or the camera roll alone: no "0 ON PHONE" in front of it.
+            if tally.motionCam == 0, tally.stock > 0 {
+                return strong("\(tally.stock)") + Text(" STOCK · \(model.bytes(tally.stockBytes).uppercased())")
+            }
             let stock = tally.stock > 0 ? Text(" · ") + strong("\(tally.stock)") + Text(" STOCK") : Text("")
             return strong("\(tally.motionCam)") + Text(" ON PHONE · \(model.bytes(tally.motionCamBytes).uppercased())") + stock
         }

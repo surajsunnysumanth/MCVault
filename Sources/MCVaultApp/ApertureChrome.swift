@@ -180,6 +180,52 @@ struct OSDButton: View {
     }
 }
 
+/// A tick box in the strip: one of the phone's cameras, listed or not. The box is the state, so it never reads
+/// as a tab. ⌥-click or the right-click menu shows that one alone.
+struct OSDCheck: View {
+    let name: String
+    let on: Bool
+    var count: Int?
+    var loading = false
+    var failed = false
+    var help = ""
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                Text(name.uppercased())
+                    .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                if loading {
+                    Spinner(size: 8, line: 1.2)
+                } else if failed {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(Theme.Status.warning)
+                } else if let count {
+                    Text(count.formatted()).foregroundStyle(Theme.Text.tertiary)
+                }
+            }
+            .font(Theme.Typography.mono(10.5))
+            .tracking(Theme.Typography.tracking(Theme.Typography.osdTracking, size: 10.5))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hover ? Color.white.opacity(0.07) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(help)
+        .accessibilityLabel("Show \(name)")
+        .accessibilityValue(on ? "on" : "off")
+    }
+}
+
 /// `.osd .div`, `.status .div`
 struct OSDDivider: View {
     var height: CGFloat = 16
@@ -423,16 +469,19 @@ struct SendButton: View {
 /// `.dial`: GRID · LIST · CAL engraved on a tick scale, with a white notch that slides under the live one.
 struct ModeDial: View {
     @Binding var mode: ViewMode
+    /// The phone page has no calendar: the dial loses that stop there, and reads List, which is what it shows.
+    var calendar = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let order: [ViewMode] = [.grid, .list, .calendar]
+    private var order: [ViewMode] { calendar ? [.grid, .list, .calendar] : [.grid, .list] }
     private static func label(_ m: ViewMode) -> String {
         switch m { case .grid: "GRID"; case .list: "LIST"; case .calendar: "CAL" }
     }
 
     var body: some View {
         let slot: CGFloat = 60
-        let index = CGFloat(Self.order.firstIndex(of: mode) ?? 0)
+        let mode = !calendar && self.mode == .calendar ? ViewMode.list : self.mode
+        let index = CGFloat(order.firstIndex(of: mode) ?? 0)
         HStack(spacing: 10) {
             MonoLabel(text: "View", size: 9.5, tracking: 0.1)
             ZStack(alignment: .topLeading) {
@@ -447,8 +496,8 @@ struct ModeDial: View {
                     ctx.fill(Path(CGRect(x: 4, y: y, width: size.width - 8, height: 1)), with: .color(Theme.Control.scale))
                 }
                 HStack(spacing: 0) {
-                    ForEach(Self.order, id: \.self) { m in
-                        Button { mode = m } label: {
+                    ForEach(order, id: \.self) { m in
+                        Button { self.mode = m } label: {
                             Text(Self.label(m))
                                 .font(Theme.Typography.mono(10.5))
                                 .tracking(Theme.Typography.tracking(0.1, size: 10.5))
@@ -472,7 +521,7 @@ struct ModeDial: View {
                 .offset(x: index * slot + slot / 2 - 5, y: 28)
                 .animation(reduceMotion ? nil : .timingCurve(0.3, 0.7, 0.2, 1, duration: 0.22), value: mode)
             }
-            .frame(width: slot * 3, height: 36)
+            .frame(width: slot * CGFloat(order.count), height: 36)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Browser view")
