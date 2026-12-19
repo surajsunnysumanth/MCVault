@@ -400,137 +400,9 @@ struct OutlineButton: View {
     }
 }
 
-/// `.primary`: Send to Resolve — the one orange button. Labelled with *how* it will send. With nothing to
-/// send, or while busy, it goes graphite: never a dim orange.
-struct SendButton: View {
-    let title: String
-    let routing: String
-    var enabled = true
-    let help: String
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        Button {
-            LibraryModel.log("click: send — \(help)")
-            action()
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 13, weight: .semibold))
-                Text(title)
-                    .font(Theme.Typography.system(13.5, weight: Theme.Typography.weightSemibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                Spacer(minLength: 8)
-                // A three-route mix ("1 DNG · 1 MOVIE · 2 STILLS") is the longest routing; it closes up its
-                // separators before it truncates, so every route stays named at the inspector's width.
-                ViewThatFits(in: .horizontal) {
-                    routingText(routing)
-                    routingText(routing.replacingOccurrences(of: " · ", with: "·"))
-                        .minimumScaleFactor(0.75)
-                }
-            }
-            .foregroundStyle(enabled ? Theme.Signal.ink : Theme.Text.tertiary)
-            .padding(.leading, 16)
-            .padding(.trailing, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
-            .background {
-                if enabled {
-                    shape.fill(hover ? Theme.Signal.text : Theme.Signal.fill)
-                        .shadow(color: Theme.Signal.glow, radius: 14, y: 10)
-                } else {
-                    shape.fill(Theme.Surface.field)
-                }
-            }
-            .overlay(shape.strokeBorder(enabled ? Color.white.opacity(0.18) : Theme.Surface.hairline,
-                                        lineWidth: Theme.Layout.stroke))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .allowsHitTesting(enabled)
-        .onHover { hover = $0 && enabled }
-        .help(help)
-    }
-
-    private func routingText(_ text: String) -> some View {
-        Text(text.uppercased())
-            .font(Theme.Typography.mono(10, weight: Theme.Typography.weightMedium))
-            .tracking(Theme.Typography.tracking(0.08, size: 10))
-            .opacity(0.7)
-            .lineLimit(1)
-    }
-}
-
 // MARK: Mode dial
 
 /// `.dial`: GRID · LIST · CAL engraved on a tick scale, with a white notch that slides under the live one.
-struct ModeDial: View {
-    @Binding var mode: ViewMode
-    /// The phone page has no calendar: the dial loses that stop there, and reads List, which is what it shows.
-    var calendar = true
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var order: [ViewMode] { calendar ? [.grid, .list, .calendar] : [.grid, .list] }
-    private static func label(_ m: ViewMode) -> String {
-        switch m { case .grid: "GRID"; case .list: "LIST"; case .calendar: "CAL" }
-    }
-
-    var body: some View {
-        let slot: CGFloat = 60
-        let mode = !calendar && self.mode == .calendar ? ViewMode.list : self.mode
-        let index = CGFloat(order.firstIndex(of: mode) ?? 0)
-        HStack(spacing: 10) {
-            MonoLabel(text: "View", size: 9.5, tracking: 0.1)
-            ZStack(alignment: .topLeading) {
-                // `.scale`: a tick every 8 pt on a hairline.
-                Canvas { ctx, size in
-                    let y = size.height - 9
-                    var x: CGFloat = 4
-                    while x <= size.width - 4 {
-                        ctx.fill(Path(CGRect(x: x, y: y - 5, width: 1, height: 5)), with: .color(Theme.Control.scale))
-                        x += 8
-                    }
-                    ctx.fill(Path(CGRect(x: 4, y: y, width: size.width - 8, height: 1)), with: .color(Theme.Control.scale))
-                }
-                HStack(spacing: 0) {
-                    ForEach(order, id: \.self) { m in
-                        Button { self.mode = m } label: {
-                            Text(Self.label(m))
-                                .font(Theme.Typography.mono(10.5))
-                                .tracking(Theme.Typography.tracking(0.1, size: 10.5))
-                                .foregroundStyle(m == mode ? Theme.Text.primary : Theme.Text.tertiary)
-                                .frame(width: slot, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(m.rawValue)
-                        .accessibilityAddTraits(m == mode ? .isSelected : [])
-                    }
-                }
-                .padding(.top, 3)
-                // `.notch`: a white triangle under the live position.
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: 7)); p.addLine(to: CGPoint(x: 5, y: 0)); p.addLine(to: CGPoint(x: 10, y: 7))
-                    p.closeSubpath()
-                }
-                .fill(Theme.Text.primary)
-                .frame(width: 10, height: 7)
-                .offset(x: index * slot + slot / 2 - 5, y: 28)
-                .animation(reduceMotion ? nil : .timingCurve(0.3, 0.7, 0.2, 1, duration: 0.22), value: mode)
-            }
-            .frame(width: slot * CGFloat(order.count), height: 36)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Browser view")
-    }
-}
-
-// MARK: Status-capsule size slider
-
-/// `.size input`: the row-height slider in the status capsule: a 2 pt track and a white 10 pt thumb.
 struct SizeSlider: View {
     @Binding var value: CGFloat
     let range: ClosedRange<CGFloat>
@@ -629,7 +501,7 @@ struct SheetButtonStyle: ButtonStyle {
             switch kind {
             case .plain: return pressed ? Theme.Surface.hover : Color(nsColor: Theme.color("#34363b"))
             case .defaultWhite: return pressed ? Color(nsColor: Theme.color("#d9dbdf")) : Color(nsColor: Theme.color("#f3f4f6"))
-            case .send: return pressed ? Theme.Signal.pressed : Theme.Signal.fill
+            case .send: return pressed ? HW.mainLow : HW.main
             case .destructive: return pressed ? Color(nsColor: Theme.color("#c0263f")) : Theme.Status.error
             }
         }()
@@ -638,7 +510,7 @@ struct SheetButtonStyle: ButtonStyle {
             switch kind {
             case .plain: return Theme.Text.primary
             case .defaultWhite: return Color(nsColor: Theme.color("#0c0d0e"))
-            case .send: return Theme.Signal.ink
+            case .send: return HW.mainInk
             case .destructive: return .white
             }
         }()
@@ -656,7 +528,7 @@ struct SheetButtonStyle: ButtonStyle {
                 Rectangle().fill(Color.white.opacity(kind == .plain ? 0.08 : 0.25)).frame(height: 1)
                     .padding(.horizontal, 6).padding(.top, 1)
             }
-            .shadow(color: kind == .send && enabled ? Theme.Signal.glow.opacity(0.7) : .clear, radius: 10, y: 8)
+            .shadow(color: kind == .send && enabled ? Color.clear.opacity(0.7) : .clear, radius: 10, y: 8)
             .contentShape(shape)
     }
 }

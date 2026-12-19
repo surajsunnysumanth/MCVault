@@ -55,7 +55,7 @@ enum InspectorMetrics {
     static let starGap: CGFloat = 3
     static let reviewRow: CGFloat = 24
     /// `.labels button{12px;border-radius:3px}`
-    static let label: CGFloat = 12
+    static let label: CGFloat = 18
     static let labelGap: CGFloat = 8
     static let labelRing: CGFloat = 2
     static let flagHeight: CGFloat = 32
@@ -82,13 +82,13 @@ enum InspectorMetrics {
     static let warnPadH: CGFloat = 12
     static let warnRadius: CGFloat = 8
     /// `.vf{height:240px}`: the viewfinder, idle or playing.
-    static let playerHeight: CGFloat = 240
+    static let playerHeight: CGFloat = 190
     static let timelineHeight: CGFloat = 22
     /// `.barrel{height:46px}`, `.transport{height:48px}`
     static let barrelHeight: CGFloat = 46
     static let transportHeight: CGFloat = 48
     /// `.ititle{padding:16px 20px 14px}`, `.data`/`.blk{padding:… 20px}`
-    static let side: CGFloat = 20
+    static let side: CGFloat = 14
 }
 
 // MARK: - Inspector
@@ -165,10 +165,9 @@ enum InspectorScroll {
     /// The scroll view's own frame, reported beside the blocks.
     static let viewport = "viewport"
     static let review = "review"
-    static let organise = "organise"
     static let details = "details"
     /// The blocks in the order they stand.
-    static let order = [review, organise, details]
+    static let order = [review, details]
 
     /// The block to bring up, or nil when nothing is hidden below. A block counts as hidden while its top
     /// is in the last 60 pt of the viewport or past it — a heading peeking over the dock is not "seen".
@@ -181,7 +180,6 @@ enum InspectorScroll {
     static func label(_ target: String) -> String {
         switch target {
         case review: "Review"
-        case organise: "Organise"
         case details: "Details"
         default: "More"
         }
@@ -642,57 +640,64 @@ private struct OfflineNotice: View {
 
 // MARK: - One clip
 
+/// The frame on show, so the dot timecode can follow the player without redrawing the rest of the panel.
+final class PlayClock: ObservableObject {
+    @Published var frame = 0
+}
+
+private struct ClockReadouts: View {
+    @ObservedObject var clock: PlayClock
+    let items: [Readouts.Item]
+    let fps: Double
+
+    var body: some View {
+        DotReadouts(items: items, timecode: InspectorFormat.timecode(frame: clock.frame, fps: fps))
+    }
+}
+
 private struct ClipPanel: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     let offline: [String]
+    @StateObject private var clock = PlayClock()
 
     var body: some View {
         let loaded = model.previewClipId == clip.id ? model.livePreview : nil
         let movie = model.movieClip?.id == clip.id ? clip : nil
+        let one = InspectorBulk(count: 1, clips: [clip])
         VStack(alignment: .leading, spacing: 0) {
             if clip.kind == .still {
                 // A photograph: the picture at the player's height, and nothing that implies a timeline.
                 StillHero(clip: clip, model: model, offline: !offline.isEmpty)
             } else if let movie {
                 // A DirectLog clip has its own player: nothing is decoded, so it shares no state with the raw one.
-                MovieHero(clip: movie, model: model)
-                    .padding(.bottom, 12)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
+                MovieHero(clip: movie, model: model, clock: clock)
             } else if let live = loaded {
-                LiveInstrument(clip: clip, model: model, live: live)
+                LiveInstrument(clip: clip, model: model, live: live, clock: clock)
             } else {
                 IdleInstrument(clip: clip, model: model, offline: !offline.isEmpty)
             }
-            // The clip's tools sit on the instrument they act on — under the transport, above the name —
-            // so rotate, the expanded player, a DNG of this frame and a proxy are never a scroll away.
-            ToolStrip(clip: clip, model: model, bulk: InspectorBulk(count: 1, clips: [clip]),
-                      offline: !offline.isEmpty, loaded: loaded != nil || movie != nil)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 12)
-            title
-            if !offline.isEmpty {
-                OfflineNotice(volumes: offline, bulk: InspectorBulk(count: 1, clips: [clip]), offlineCount: 1)
-                    .padding(.horizontal, InspectorMetrics.side)
-                    .padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 10) {
+                title
+                if !offline.isEmpty {
+                    OfflineNotice(volumes: offline, bulk: one, offlineCount: 1)
+                }
+                if clip.kind == .still { DotReadouts(items: readouts) }
+                else { ClockReadouts(clock: clock, items: readouts, fps: clip.fps ?? 24) }
+                Route(clips: [clip], model: model)
+                ReviewBlock(clip: clip, model: model, bulk: one, headed: false)
+                    .inspectorSection(InspectorScroll.review)
+                ToolKeys(clip: clip, model: model, bulk: one, offline: !offline.isEmpty)
+                details
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .well()
+                    .inspectorSection(InspectorScroll.details)
             }
-            Readouts(items: readouts)
-                .padding(.horizontal, InspectorMetrics.side)
-            // What a person does to the clip comes before what the header says about it.
-            ReviewBlock(clip: clip, model: model, bulk: InspectorBulk(count: 1, clips: [clip]))
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 18)
-                .inspectorSection(InspectorScroll.review)
-            OrganiseBlock(clip: clip, model: model, bulk: InspectorBulk(count: 1, clips: [clip]),
-                          offline: !offline.isEmpty)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 16)
-                .inspectorSection(InspectorScroll.organise)
-            details
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 18)
-                .inspectorSection(InspectorScroll.details)
+            .padding(.horizontal, InspectorMetrics.side)
+            .padding(.top, 10)
         }
+        .onChange(of: clip.id) { clock.frame = 0 }
     }
 
     /// `.ititle`: the stem in SF Pro Display with the extension quieter; a long name (a DirectLog file)
@@ -717,7 +722,6 @@ private struct ClipPanel: View {
                             .lineSpacing(4)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.top, 5)
                 } else {
                     (Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
                         .font(Theme.Typography.display(24))
@@ -741,16 +745,13 @@ private struct ClipPanel: View {
                 .padding(.top, 2)
             }
         }
-        .padding(.horizontal, InspectorMetrics.side)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
     }
 
-    /// `.readouts`: FPS · ISO · LENS (or SAMPLING, or TRANSFER) · DURATION.
+    /// FPS · ISO · LENS (or SAMPLING, or TRANSFER) · DURATION.
     private var readouts: [Readouts.Item] {
         let fps = Readouts.Item(value: clip.fps.map { String(format: "%.2f", $0) } ?? "—", label: "FPS",
                                 tone: clip.fps == nil ? .mute : .normal)
-        let dur = Readouts.Item(value: InspectorFormat.duration(clip), label: "Duration")
+        let dur = Readouts.Item(value: clip.durationS.map { String(format: "%.1f", $0) } ?? "—", label: "Seconds")
         func item(_ v: String?, _ label: String) -> Readouts.Item {
             Readouts.Item(value: v ?? "—", label: label, tone: v == nil ? .mute : .normal)
         }
@@ -764,7 +765,7 @@ private struct ClipPanel: View {
                     item(InspectorFormat.sampling(clip)?.replacingOccurrences(of: " sampling", with: ""), "Sampling"), dur]
         case .mcraw:
             return [fps, item(clip.iso.map(String.init), "ISO"),
-                    item(clip.lensMM.map { String(format: "%.0fmm", $0) }, "Lens"), dur]
+                    item(clip.lensMM.map { String(format: "%.0f", $0) }, "Lens mm"), dur]
         case .stockMovie:
             // An ordinary movie: its codec where DirectLog shows its transfer, and frames only when known.
             return [fps, item(clip.codec?.uppercased(), "Codec"),
@@ -772,7 +773,7 @@ private struct ClipPanel: View {
         case .still:
             // One picture: what it is and how big, never a rate, a frame count or a length.
             return [item(clip.codec?.uppercased(), "Type"), item(InspectorFormat.megapixels(clip), "MP"),
-                    item(model.bytes(clip.fileSize), "Size")]
+                    item(String(format: "%.1f", Double(clip.fileSize) / 1_000_000), "Size MB")]
         }
     }
 
@@ -786,7 +787,6 @@ private struct ClipPanel: View {
     private var stockDetails: some View {
         let still = clip.kind == .still
         return VStack(alignment: .leading, spacing: 0) {
-            BlockHead(title: "Details")
             DataRow(key: "Shot", value: InspectorFormat.shot(clip))
             DataRow(key: "Source", value: still ? "Stock camera · still" : "Stock camera · movie")
             DataRow(key: "App", value: clip.stockOwnerLabel ?? "Unknown app",
@@ -814,9 +814,6 @@ private struct ClipPanel: View {
         let mount = model.mount(for: clip)
         let fps = clip.fps ?? 24
         return VStack(alignment: .leading, spacing: 0) {
-            // Headed like Review and Organise above it: the ledger is a block of its own now, not the tail
-            // of the readouts.
-            BlockHead(title: "Details")
             if clip.kind == .mcraw, let why = model.lookNotice {
                 ApertureNotice(text: Text(why))
                     .padding(.bottom, 8)
@@ -937,7 +934,7 @@ struct Viewfinder<Picture: View>: View {
 
 /// The viewfinder's four corners for a clip at a frame.
 @MainActor
-private func viewfinderCorners(_ clip: Clip, frame: Int) -> (tl: String, tr: String, bl: String, br: String) {
+func viewfinderCorners(_ clip: Clip, frame: Int) -> (tl: String, tr: String, bl: String, br: String) {
     let fps = clip.fps ?? 24
     return (InspectorFormat.formatLine(clip),
             clip.fps.map { String(format: "%.2f FPS", $0) } ?? "— FPS",
@@ -945,181 +942,137 @@ private func viewfinderCorners(_ clip: Clip, frame: Int) -> (tl: String, tr: Str
             clip.iso.map { "ISO \($0)" } ?? "\(clip.numFrames) FR")
 }
 
-/// `.barrel .ruler`: an engraved frame scale — a tick every few frames, a major tick and a label each
-/// second — generated from the clip's frame count and fps, with the orange playhead. Dragging it scrubs a
-/// loaded clip; the seek fires on release, because a seek re-decodes from the start.
-private struct LensBarrel: View {
-    let frames: Int
-    let fps: Double
-    let position: Int
-    /// nil when nothing is loaded: the ruler is a readout, not a control.
-    var seek: ((Int) -> Void)? = nil
-    @State private var drag: Int?
+/// Under the viewfinder: play (light blue, the colour of time), stop and sound; then LOG or 709, and Open
+/// Large at the far end. Round keys run the clip.
+struct Transport: View {
+    let playing: Bool
+    var ended = false
+    let loaded: Bool
+    let enabled: Bool
+    let clip: Clip
+    @ObservedObject var model: LibraryModel
+    let playHelp: String
+    let muted: Bool
+    let onMute: () -> Void
+    let onPlay: () -> Void
 
     var body: some View {
-        let n = max(1, frames)
-        let shown = drag ?? position
-        GeometryReader { g in
-            let w = g.size.width
-            ZStack(alignment: .topLeading) {
-                Canvas { ctx, size in
-                    let base = max(1, Int(fps.rounded()))
-                    // A tick every 4 frames, thinned until ticks stand at least 3 pt apart.
-                    var step = 4
-                    while CGFloat(step) / CGFloat(n) * size.width < 3 { step *= 2 }
-                    // A labelled major tick every second, thinned until labels stand 26 pt apart.
-                    var major = base
-                    while CGFloat(major) / CGFloat(n) * size.width < 26 { major *= 2 }
-                    var f = 0
-                    while f <= n {
-                        let x = CGFloat(f) / CGFloat(n) * size.width
-                        let isMajor = f % major == 0
-                        let h: CGFloat = isMajor ? 12 : 6
-                        ctx.fill(Path(CGRect(x: x, y: size.height - 12 - h, width: 1, height: h)),
-                                 with: .color(isMajor ? Theme.Control.tickMajor : Theme.Control.tick))
-                        if isMajor {
-                            let label = ctx.resolve(Text("\(f / base)s").font(Theme.Typography.mono(9))
-                                .foregroundStyle(Theme.Text.tertiary))
-                            // Centred under its tick, but kept inside the barrel at either end.
-                            let half = label.measure(in: size).width / 2
-                            ctx.draw(label, at: CGPoint(x: min(max(x, half), size.width - half), y: size.height),
-                                     anchor: .bottom)
-                        }
-                        f += step
-                    }
-                }
-                // `.ph`: the playhead, orange — one of the three things orange is for.
-                let x = CGFloat(min(shown, n)) / CGFloat(n) * w
-                ZStack(alignment: .top) {
-                    Rectangle().fill(Theme.Signal.fill).frame(width: 2, height: g.size.height - 6)
-                        .shadow(color: .black.opacity(0.4), radius: 0.5)
-                    Path { p in
-                        p.move(to: .zero); p.addLine(to: CGPoint(x: 10, y: 0)); p.addLine(to: CGPoint(x: 5, y: 6))
-                        p.closeSubpath()
-                    }
-                    .fill(Theme.Signal.fill)
-                    .frame(width: 10, height: 6)
-                    .offset(y: -2)
-                }
-                .offset(x: x - 1, y: -4)
-            }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { d in
-                    guard seek != nil else { return }
-                    drag = Int((min(max(d.location.x / w, 0), 1) * CGFloat(n - 1)).rounded())
-                }
-                .onEnded { _ in
-                    if let target = drag { seek?(target) }
-                    drag = nil
-                })
+        HStack(spacing: 8) {
+            HWKey(icon: playing ? .pause : ended ? .refresh : .play, name: playing ? "Pause" : "Play", help: playHelp,
+                  tone: .time, cap: .round, iconSize: 16, action: onPlay)
+                .disabled(!enabled)
+            HWKey(icon: .stop, name: "Stop", help: loaded ? "Close the player and go back to the still"
+                      : "Nothing is loaded until you press play", cap: .round, iconSize: 14) { model.stopPreview() }
+                .disabled(!loaded)
+            HWKey(icon: .sound, name: muted ? "Sound is off" : "Sound is on",
+                  help: muted ? "Sound is off for previews. Click to hear the clip's audio"
+                              : "Previews play their sound. Click to mute", cap: .round, on: muted, iconSize: 16, action: onMute)
+                .opacity(muted ? 0.6 : 1)
+            Spacer(minLength: 2)
+            // A stock movie was not recorded in a log curve, and some log curves have no transform here: then
+            // there is nothing to switch to.
+            if !clip.isStock, clip.kind != .movie || DirectLogCST.profile(
+                filename: (clip.path as NSString).lastPathComponent, colorSpace: clip.colorSpace, transfer: clip.transfer) != nil { LogSwitch(model: model, movie: clip.kind == .movie) }
+            EnlargeKey(clip: clip, model: model)
         }
-        .frame(height: 30)
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, InspectorMetrics.side)
-        .padding(.top, 8)
-        .frame(height: InspectorMetrics.barrelHeight, alignment: .top)
-        .background(LinearGradient(colors: [Theme.dynamic(light: "#ececee", dark: "#111214"), Theme.Surface.card],
-                                   startPoint: .top, endPoint: .bottom))
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
-        .help(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub; the frame loads on release")
+        .padding(.top, 10)
     }
 }
 
-/// `.transport`: play (white disc), stop, the timecode readout, the LOG / 709 look, and sound.
-private struct Transport: View {
-    let playing: Bool
-    let loaded: Bool
-    let dim: Bool
-    let frame: Int
+/// The expanded viewer, the same key in the same place for every kind of clip.
+struct EnlargeKey: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
-    /// The LOG | 709 switch. Off for a stock-camera movie: it was not recorded in a log curve, so there is
-    /// no flat image and no CST to switch between.
-    let showLook: Bool
-    let playHelp: String
-    let onPlay: () -> Void
-    @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     var body: some View {
-        let fps = clip.fps ?? 24
-        HStack(spacing: 6) {
-            Button(action: onPlay) {
-                // `.play`: a white disc in the dark appearance; the graphite accent inverts in the light one.
-                Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.Surface.page)
-                    .offset(x: playing ? 0 : 1)
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(Theme.Text.primary))
-                    .opacity(dim ? 0.25 : 1)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(playHelp)
-            stepButton("stop.fill", enabled: loaded, help: loaded ? "Close the player and go back to the still"
-                                                                 : "Nothing is loaded until you press play") {
-                model.stopPreview()
-            }
-            (Text(InspectorFormat.timecode(frame: frame, fps: fps))
-             + Text(" / " + InspectorFormat.timecode(frame: clip.numFrames, fps: fps)).foregroundStyle(Theme.Text.tertiary))
-                .font(Theme.Typography.mono(10.5))
-                .foregroundStyle(Theme.Text.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .padding(.leading, 4)
-            Spacer(minLength: 2)
-            if showLook { lut.fixedSize() }
-            stepButton(muted ? "speaker.slash" : "speaker.wave.2", enabled: true,
-                       help: muted ? "Sound is off for previews. Click to hear the clip's audio"
-                                   : "Previews play their sound. Click to mute") {
-                muted.toggle()
-            }
-            .onChange(of: muted) { _, new in model.livePreview?.isMuted = new }
+        HWKey(icon: .enlarge, name: "Open large",
+              help: "Open large to review and cull: ‹ › step through the clips, P / X flag, zoom to 100%", width: 38) {
+            model.openPlayerWindow(clip)
         }
-        .padding(.horizontal, 18)
-        .frame(height: InspectorMetrics.transportHeight)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
+        .disabled(model.isOffline(clip))
     }
+}
 
-    /// `.lut`: LOG | 709 — the flat image as recorded, or the developed look a "Ready to post" proxy bakes.
-    /// While a user look plays neither is lit; the look itself is named in the data and the toolbar (a third
-    /// segment here was tried and cost the timecode its total at the default inspector width).
-    private var lut: some View {
+/// LOG or 709: the flat image as recorded, or the developed look a "Ready to post" proxy bakes. While a user
+/// look plays neither is lit; the look is named in the details and on the header's key.
+private struct LogSwitch: View {
+    @ObservedObject var model: LibraryModel
+    /// A movie has its own player, which keeps the same choice separately.
+    let movie: Bool
+
+    var body: some View {
         HStack(spacing: 0) {
-            ForEach([PreviewLook.log, .standard], id: \.self) { which in
-                let on = model.previewLook == which
-                let log = which == .log
-                Button { if !on { model.previewLook = which } } label: {
-                    Text(log ? "LOG" : "709")
-                        .font(Theme.Typography.mono(10))
-                        .tracking(Theme.Typography.tracking(0.08, size: 10))
-                        .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
-                        .padding(.horizontal, 7)
-                        .frame(height: 20)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(on ? Theme.Surface.hover : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(log ? "LOG: the flat image, as recorded" : "REC709: the developed look a “Ready to post” proxy bakes")
+            choice("LOG", on: movie ? model.showLog : model.previewLook == .log, help: "LOG: the flat image, as recorded") {
+                if movie { model.showLog = true } else { model.previewLook = .log }
+            }
+            choice("709", on: movie ? !model.showLog : model.previewLook == .standard,
+                   help: "REC709: the developed look a “Ready to post” proxy bakes") {
+                if movie { model.showLog = false } else { model.previewLook = .standard }
             }
         }
-        .padding(2)
-        .fieldWell(radius: 6)
+        .padding(3)
+        .well()
     }
 
-    private func stepButton(_ glyph: String, enabled: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: glyph)
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.Text.secondary)
-                .frame(width: 26, height: 26)
+    private func choice(_ title: String, on: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button { if !on { action() } } label: {
+            Text(title)
+                .font(Theme.Typography.mono(11))
+                .foregroundStyle(on ? HW.screen : HW.ink2)
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? HW.lamp : .clear))
                 .contentShape(Rectangle())
-                .opacity(enabled ? 1 : 0.3)
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
         .help(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Where the clips are, as stops on their drives' lines.
+private struct Route: View {
+    let clips: [Clip]
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let clip = clips.first, clips.count == 1 {
+                let others = model.places.others(clip.id), away = model.isOffline(clip)
+                stop(clip.volume, text: model.displayVolume(clip.volume))
+                ForEach(others, id: \.self) { other in
+                    HStack(spacing: 0) {
+                        Rectangle().fill(model.lineColour(clip.volume))
+                        Rectangle().fill(model.lineColour(other))
+                    }
+                    .frame(minWidth: 12, maxWidth: 60)
+                    .frame(height: 4)
+                    stop(other, text: model.displayVolume(other))
+                }
+                Spacer(minLength: 0)
+                if away || others.isEmpty {
+                    Text(away ? "Not connected" : "Only copy").foregroundStyle(away ? HW.amber : HW.ink2)
+                }
+            } else {
+                let counts = Dictionary(grouping: clips, by: \.volume).mapValues(\.count).sorted { ($0.value, $1.key) > ($1.value, $0.key) }
+                ForEach(counts, id: \.key) { volume, n in stop(volume, text: "\(n) on \(model.displayVolume(volume))") }
+                Spacer(minLength: 0)
+            }
+        }
+        .font(Theme.Typography.system(12))
+        .foregroundStyle(HW.ink)
+        .lineLimit(1)
+        .frame(minHeight: 16)
+    }
+
+    private func stop(_ volume: String, text: String) -> some View {
+        HStack(spacing: 8) {
+            LineDot(colour: model.lineColour(volume), hollow: model.isOffline(volume), size: 11)
+                .overlay { if !model.isOffline(volume) { Circle().stroke(.white, lineWidth: 2).frame(width: 13, height: 13) } }
+            Text(text)
+        }
     }
 }
 
@@ -1128,6 +1081,13 @@ private struct IdleInstrument: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     let offline: Bool
+    @AppStorage(LivePlayerController.mutedKey) private var muted = false
+
+    private var ruler: some View {
+        DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: 0)
+            .padding(.horizontal, InspectorMetrics.side)
+            .padding(.top, 10)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1160,12 +1120,11 @@ private struct IdleInstrument: View {
                 }
             }
             .onTapGesture(count: 2) { if !offline { model.preview(clip) } }
-            LensBarrel(frames: clip.numFrames, fps: clip.fps ?? 24, position: 0)
-            Transport(playing: false, loaded: false, dim: offline || clip.kind == .mlv, frame: 0, clip: clip,
-                      model: model, showLook: !clip.isStock,
+            ruler
+            Transport(playing: false, loaded: false, enabled: !offline && clip.kind != .mlv, clip: clip, model: model,
                       playHelp: offline ? "\(clip.volume) is not connected"
                           : clip.kind == .mlv ? "MLV plays in Resolve — mount it as a DNG sequence first"
-                          : "Play this clip here (⌘Y)") {
+                          : "Play this clip here (⌘Y)", muted: muted, onMute: { muted.toggle() }) {
                 model.preview(clip)
             }
         }
@@ -1181,6 +1140,18 @@ private struct StillHero: View {
     let offline: Bool
 
     var body: some View {
+        VStack(spacing: 0) {
+            picture
+            HStack {
+                Spacer(minLength: 0)
+                EnlargeKey(clip: clip, model: model)
+            }
+            .padding(.horizontal, InspectorMetrics.side)
+            .padding(.top, 10)
+        }
+    }
+
+    private var picture: some View {
         ZStack {
             Color.black
             Poster(id: clip.id, version: model.posterVersion, fit: true, matte: .black)
@@ -1227,6 +1198,8 @@ private struct LiveInstrument: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     @ObservedObject var live: LivePlayerController
+    let clock: PlayClock
+    @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1249,28 +1222,30 @@ private struct LiveInstrument: View {
                     }
                 }
             }
-            LensBarrel(frames: clip.numFrames, fps: clip.fps ?? 24, position: live.currentFrame) { frame in
-                live.seek(to: frame)
-            }
-            Transport(playing: live.isPlaying, loaded: true, dim: false, frame: live.currentFrame, clip: clip,
-                      model: model, showLook: !clip.isStock,
-                      playHelp: live.isPlaying ? "Pause on this frame (⌘Y)" : "Play from this frame (⌘Y)") {
+            DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: live.currentFrame, seek: { live.seek(to: $0) })
+                .padding(.horizontal, InspectorMetrics.side)
+                .padding(.top, 10)
+            Transport(playing: live.isPlaying, loaded: true, enabled: true, clip: clip, model: model,
+                      playHelp: live.isPlaying ? "Pause on this frame (⌘Y)" : "Play from this frame (⌘Y)",
+                      muted: muted, onMute: { muted.toggle() }) {
                 model.preview(clip)
             }
         }
+        .onChange(of: muted) { _, new in model.livePreview?.isMuted = new }
+        .onChange(of: live.currentFrame, initial: true) { clock.frame = live.currentFrame }
+        .onDisappear { clock.frame = 0 }
     }
 }
 
-// MARK: - Tools, review, organise
+// MARK: - Tools and review
 
-/// The clip tools that are not the transport: rotate the poster, capture a DNG, open the full-size window,
-/// make a proxy. In bulk: play the focused clip, rotate every poster, make proxies.
-private struct ToolStrip: View {
+/// What can be done to the clip. Dark keys adjust it; pale keys make or move files, with red on the one that
+/// takes the original away and green on the one that leaves it.
+private struct ToolKeys: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     let bulk: InspectorBulk
     let offline: Bool
-    let loaded: Bool
 
     /// Why the raw-only tools are not available for this clip, in its own terms.
     private var noRawReason: String? {
@@ -1283,82 +1258,43 @@ private struct ToolStrip: View {
         }
     }
 
+    private var noProxyReason: String? {
+        guard !bulk.isBulk, !clip.hasRawFrames else { return nil }
+        return clip.kind == .still ? "A photograph has no frames to make a proxy of"
+            : clip.isStock ? "A stock camera file is already edit-ready — there is no proxy to bake"
+            : clip.format == .blackmagic ? "A Blackmagic Camera file is already edit-ready — there is no proxy to bake"
+            : "A DirectLog file is already edit-ready — there is no proxy to bake"
+    }
+
     var body: some View {
-        if !bulk.isBulk, clip.kind == .still {
-            // A still keeps what applies to a picture: turning its poster and opening it large. No DNG
-            // still or proxy, because each of those is about frames it does not have.
-            HStack(spacing: 6) {
-                ApertureButton(title: "Left", glyph: "arrow.counterclockwise", help: "Rotate poster left (⌘[)") {
-                    model.rotateSelection(turns: -1)
-                }
-                ApertureButton(title: "Right", glyph: "arrow.clockwise", help: "Rotate poster right (⌘])") {
-                    model.rotateSelection(turns: 1)
-                }
-                expand
+        let busy = model.moveProgress != nil, n = bulk.count, many = bulk.isBulk
+        let what = many ? "these \(n) clips" : "this clip"
+        HStack(spacing: 8) {
+            HWKey(icon: .rotateLeft, name: many ? "Rotate the \(n) posters left" : "Rotate poster left", short: "Left", keys: "⌘[") {
+                model.rotateSelection(turns: -1)
             }
-        } else {
-            tools
-        }
-    }
-
-    private var tools: some View {
-        let movie = !clip.hasRawFrames
-        let leftHelp = bulk.isBulk ? "Rotate the \(bulk.count) posters a quarter turn left (⌘[)" : "Rotate poster left (⌘[)"
-        let rightHelp = bulk.isBulk ? "Rotate the \(bulk.count) posters a quarter turn right (⌘])" : "Rotate poster right (⌘])"
-        return VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                ApertureButton(title: "Left", glyph: "arrow.counterclockwise",
-                               help: leftHelp) {
-                    model.rotateSelection(turns: -1)
-                }
-                ApertureButton(title: "Right", glyph: "arrow.clockwise",
-                               help: rightHelp) {
-                    model.rotateSelection(turns: 1)
-                }
-                if bulk.isBulk {
-                    proxy
-                } else {
-                    expand
-                }
+            HWKey(icon: .rotateRight, name: many ? "Rotate the \(n) posters right" : "Rotate poster right", short: "Right", keys: "⌘]") {
+                model.rotateSelection(turns: 1)
             }
-            HStack(spacing: 6) {
-                if bulk.isBulk {
-                    // ⌘Y plays the focused clip — the one last clicked — so the button says that. Its own row:
-                    // it is the one tool here that does not act on the whole selection, and at the narrow
-                    // inspector it would otherwise lose its name beside the rotate buttons.
-                    ApertureButton(title: loaded ? "Playing" : "Play focused", glyph: "play.fill", keys: "⌘Y",
-                                   dim: offline || loaded, help: "Play the focused clip here, in the inspector") {
-                        model.preview(clip)
-                    }
-                } else {
-                    // Raw-only actions on a DirectLog clip: no sensor frame survives capture, so a DNG export and a
-                    // "matches the raw" proxy have nothing to work from, and the expanded player is the raw player's.
-                    ApertureButton(title: "DNG still", glyph: "camera", dim: offline || movie,
-                                   help: noRawReason ?? "Capture this frame as a full-frame DNG") { model.exportDNG(clip) }
-                    proxy
-                }
+            HWKey(icon: .still, name: "Save a DNG still", short: "Still",
+                  help: many ? "Choose one clip to save a still from it" : noRawReason ?? "Capture this frame as a full-frame DNG",
+                  tone: .pale) { model.exportDNG(clip) }
+                .disabled(many || offline || noRawReason != nil)
+            HWKey(icon: .proxy, name: "Make proxies", short: "Proxy", keys: "⇧⌘P",
+                  help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .pale) {
+                model.showProxy = true
             }
-        }
-    }
-
-    /// The expanded viewer, the same button in the same place for every kind of clip.
-    private var expand: some View {
-        ApertureButton(glyph: "arrow.up.left.and.arrow.down.right", dim: offline,
-                       help: "Open large to review and cull: ‹ › step through the clips, P / X flag, zoom to 100%") {
-            model.openPlayerWindow(clip)
-        }
-    }
-
-    private var proxy: some View {
-        let movie = !clip.hasRawFrames
-        let readyHelp = clip.isStock ? "A stock camera file is already edit-ready — there is no proxy to bake"
-                       : clip.format == .blackmagic ? "A Blackmagic Camera file is already edit-ready — there is no proxy to bake"
-                                     : "A DirectLog file is already edit-ready — there is no proxy to bake"
-        return ApertureButton(title: "Proxy", glyph: "film.stack", dim: !bulk.isBulk && movie,
-                              help: bulk.isBulk ? "Build proxies for these \(bulk.count) clips (⇧⌘P)"
-                                  : movie ? readyHelp
-                                  : "Make a proxy — ready to post, or matching the raw (⇧⌘P)") {
-            model.showProxy = true
+            .disabled(noProxyReason != nil)
+            HWKey(icon: .move, name: "Move to a folder", short: "Move", keys: "⇧⌘M",
+                  help: busy ? "A file operation is already running" : "Move \(what) to another folder or volume", tone: .pale) {
+                model.chooseMoveDestination(for: model.actionIds(for: clip))
+            }
+            .disabled(offline || busy)
+            HWKey(icon: .copy, name: "Copy to a folder", short: "Copy", keys: "⇧⌘D",
+                  help: busy ? "A file operation is already running" : "Copy \(what) to another folder or volume", tone: .pale) {
+                model.chooseCopyDestination(for: model.actionIds(for: clip))
+            }
+            .disabled(offline || busy)
         }
     }
 }
@@ -1407,21 +1343,26 @@ struct ReviewBlock: View {
             }
             .frame(height: InspectorMetrics.reviewRow)
 
+            if bulk.isBulk, shared(\.rating) == nil || shared(\.label) == nil {
+                Text("These clips have different ratings or labels.")
+                    .font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
+                    .padding(.top, 4)
+            }
+
             // Culling flags, separate from stars: a pick is "keep this", a reject is "drop it".
-            HStack(spacing: InspectorMetrics.rowGap) {
-                ApertureButton(title: bulk.isBulk ? "Pick \(bulk.count)" : "Pick", glyph: flag == 1 ? "flag.fill" : "flag",
-                               keys: "P", on: flag == 1, tint: flag == 1 ? Theme.Status.ok : nil,
-                               help: flag == 1 ? "Picked — click to clear" : "Pick — keep this clip (P)") {
+            HStack(spacing: 8) {
+                HWKey(icon: .flag, name: bulk.isBulk ? "Pick \(bulk.count) clips" : "Pick", keys: "P",
+                      help: flag == 1 ? "Picked: click to clear" : "Pick: keep \(bulk.isBulk ? "these clips" : "this clip")",
+                      tone: .pick, on: flag == 1, iconSize: 17, showsKeys: true) {
                     model.setFlag(flag == 1 ? 0 : 1)
                 }
-                ApertureButton(title: bulk.isBulk ? "Reject \(bulk.count)" : "Reject",
-                               glyph: flag == -1 ? "xmark.circle.fill" : "xmark.circle",
-                               keys: "X", on: flag == -1, tint: flag == -1 ? Theme.Status.error : nil,
-                               help: flag == -1 ? "Rejected — click to clear" : "Reject — mark for dropping (X)") {
+                HWKey(icon: .reject, name: bulk.isBulk ? "Reject \(bulk.count) clips" : "Reject", keys: "X",
+                      help: flag == -1 ? "Rejected: click to clear" : "Reject: mark for dropping",
+                      tone: .reject, on: flag == -1, iconSize: 14, showsKeys: true) {
                     model.setFlag(flag == -1 ? 0 : -1)
                 }
             }
-            .padding(.top, 12)
+            .padding(.top, 9)
 
             let tags = currentTags
             if !tags.isEmpty {
@@ -1432,13 +1373,26 @@ struct ReviewBlock: View {
             }
 
             HStack(spacing: InspectorMetrics.rowGap) {
-                OutlineButton(title: bulk.isBulk ? "Add tag to \(bulk.count)…" : "Add tag…", glyph: "tag",
-                              help: bulk.isBulk ? "Tag all \(bulk.count) clips" : "Tag this clip") {
+                Button {
                     let vocabulary = model.tagCounts.prefix(24).map { entry in
                         (label: "\(entry.tag)  (\(entry.count))", pick: { model.addTag(entry.tag) })
                     }
                     PopupMenu.show(Array(vocabulary), then: [(label: "New Tag…", pick: { showNewTag = true })])
+                } label: {
+                    HStack(spacing: 8) {
+                        HWIconView(icon: .tag, size: 14, plain: true)
+                        Text(bulk.isBulk ? "Tag \(bulk.count) clips" : "Tag").lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .font(Theme.Typography.system(13))
+                    .foregroundStyle(HW.ink2)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .well()
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(bulk.isBulk ? "Tag all \(bulk.count) clips" : "Tag this clip")
                 if !bulk.isBulk { notes }
             }
             .padding(.top, 8)
@@ -1478,13 +1432,15 @@ struct ReviewBlock: View {
                     model.setRating(rating == star ? 0 : star)
                 } label: {
                     Image(systemName: "star.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(star <= rating ? Theme.Text.primary : Theme.Control.starOff)
+                        .font(.system(size: 15))
+                        .foregroundStyle(star <= rating ? Color.white : Theme.Control.starOff)
                         .frame(width: InspectorMetrics.star, height: InspectorMetrics.star)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(rating == star ? "Clear the rating" : "\(star) star\(star == 1 ? "" : "s") (\(star))")
+                .accessibilityLabel("\(star) star\(star == 1 ? "" : "s")")
+                .accessibilityAddTraits(star <= rating ? .isSelected : [])
             }
         }
     }
@@ -1497,21 +1453,19 @@ struct ReviewBlock: View {
                 Button {
                     model.setLabel(on ? nil : entry.name)
                 } label: {
-                    RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .fill(entry.colour.opacity(on ? 1 : 0.35))
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(entry.colour)
+                        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(.black, lineWidth: 1))
                         .frame(width: InspectorMetrics.label, height: InspectorMetrics.label)
-                        .padding(on ? 3 : 0)
                         .overlay {
-                            if on {
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(entry.colour, lineWidth: 1)
-                            }
+                            if on { RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(.white, lineWidth: 2).padding(-3) }
                         }
-                        .padding(on ? -3 : 0)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(on ? "\(entry.name.capitalized) — click to clear" : entry.name.capitalized)
+                .accessibilityLabel("\(entry.name.capitalized) label")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
     }
@@ -1550,54 +1504,17 @@ struct ReviewBlock: View {
     /// "Add a note…": the note itself, saved as it is typed.
     private var notes: some View {
         HStack(spacing: 8) {
-            Image(systemName: "doc.text")
-                .font(.system(size: 11.5))
-                .foregroundStyle(Theme.Text.tertiary)
+            HWIconView(icon: .note, size: 14, plain: true).foregroundStyle(HW.ink2)
             TextField("", text: Binding(get: { clip.notes ?? "" }, set: { model.setNotes($0) }),
-                      prompt: Text("Add a note…").foregroundStyle(Theme.Text.tertiary))
+                      prompt: Text("Note").foregroundStyle(HW.ink2))
                 .textFieldStyle(.plain)
                 .foregroundStyle(Theme.Text.primary)
         }
-        .font(Theme.Typography.system(12))
+        .font(Theme.Typography.system(13))
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
-        .frame(height: 28)
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-    }
-}
-
-/// `ORGANISE`: Move and Copy, with their shortcuts.
-private struct OrganiseBlock: View {
-    let clip: Clip
-    @ObservedObject var model: LibraryModel
-    let bulk: InspectorBulk
-    let offline: Bool
-
-    var body: some View {
-        let busy = model.moveProgress != nil
-        VStack(alignment: .leading, spacing: 0) {
-            BlockHead(title: "Organise", note: clip.kind == .mlv || bulk.clips.contains { $0.kind == .mlv }
-                      ? "MLV filed under a dated folder" : nil)
-            HStack(spacing: 8) {
-                ApertureButton(title: bulk.isBulk ? "Move \(bulk.count) to…" : "Move to…", glyph: "arrow.right.to.line",
-                               keys: "⇧⌘M", dim: offline || busy,
-                               help: busy ? "A move is already running" : "Move to another folder or volume (⇧⌘M)") {
-                    guard !busy else { return }
-                    model.chooseMoveDestination(for: model.actionIds(for: clip))
-                }
-                ApertureButton(title: bulk.isBulk ? "Copy \(bulk.count) to…" : "Copy to…", glyph: "plus.square.on.square",
-                               keys: "⇧⌘D", dim: offline || busy,
-                               help: busy ? "A file operation is already running" : "Copy to another folder or volume (⇧⌘D)") {
-                    guard !busy else { return }
-                    model.chooseCopyDestination(for: model.actionIds(for: clip))
-                }
-            }
-            if bulk.isBulk {
-                MonoLabel(text: "Or drag the selection onto a volume or folder", size: 9.5, tracking: 0.08)
-                    .padding(.top, 8)
-            }
-        }
+        .frame(height: 30)
+        .well()
     }
 }
 
@@ -1620,11 +1537,18 @@ private struct BulkPanel: View {
         let kinds = ClipFormat.order.filter { f in clips.contains { $0.format == f } }
         VStack(alignment: .leading, spacing: 0) {
             SelectionSheet(clips: clips, model: model, formats: kinds.count, count: bulk.count)
-            // The selection's tools under its contact sheet, as one clip's sit under its viewfinder.
-            ToolStrip(clip: clip, model: model, bulk: bulk, offline: !offline.isEmpty,
-                      loaded: model.previewClipId == clip.id || model.movieClip?.id == clip.id)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 12)
+            // ⌘Y plays the focused clip, the one last clicked: the one key here that is not for the whole selection.
+            HStack(spacing: 8) {
+                let loaded = model.previewClipId == clip.id || model.movieClip?.id == clip.id
+                HWKey(icon: .play, name: "Play the focused clip", keys: "⌘Y", tone: .time, cap: .round, iconSize: 16) {
+                    model.preview(clip)
+                }
+                .disabled(!offline.isEmpty || loaded || clip.kind == .still || clip.kind == .mlv)
+                Spacer(minLength: 0)
+                EnlargeKey(clip: clip, model: model)
+            }
+            .padding(.horizontal, InspectorMetrics.side)
+            .padding(.top, 10)
             // `.ititle`: "7 clips of 9 shown".
             VStack(alignment: .leading, spacing: 7) {
                 (Text("\(bulk.count) clips ")
@@ -1639,8 +1563,8 @@ private struct BulkPanel: View {
                           size: 10, tracking: 0.1)
             }
             .padding(.horizontal, InspectorMetrics.side)
-            .padding(.top, 16)
-            .padding(.bottom, 14)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
 
             if !offline.isEmpty {
                 OfflineNotice(volumes: offline, bulk: bulk, offlineCount: clips.filter { model.isOffline($0) }.count)
@@ -1648,29 +1572,24 @@ private struct BulkPanel: View {
                     .padding(.bottom, 12)
             }
 
-            Readouts(items: [
-                .init(value: "\(bulk.count)", label: "Clips"),
-                .init(value: frames.formatted(), label: "Frames"),
-                .init(value: String(format: "%.1f s", secs), label: "Duration"),
-                .init(value: fpsSet.count > 1 ? "MIXED" : (fpsSet.first ?? "—"), label: "FPS",
-                      tone: fpsSet.count > 1 ? .warn : (fpsSet.isEmpty ? .mute : .normal)),
-            ])
+            VStack(alignment: .leading, spacing: 10) {
+                DotReadouts(items: [
+                    .init(value: "\(bulk.count)", label: "Clips"),
+                    .init(value: "\(frames)", label: "Frames"),
+                    .init(value: String(format: "%.1f", secs), label: "Seconds"),
+                    .init(value: fpsSet.count > 1 ? "MIXED" : (fpsSet.first ?? "—"), label: "FPS",
+                          tone: fpsSet.count > 1 ? .warn : (fpsSet.isEmpty ? .mute : .normal)),
+                ])
+                Route(clips: clips, model: model)
+                ReviewBlock(clip: clip, model: model, bulk: bulk, headed: false)
+                    .inspectorSection(InspectorScroll.review)
+                ToolKeys(clip: clip, model: model, bulk: bulk, offline: !offline.isEmpty)
+                Text("Actions here apply to all \(bulk.count) clips. You can also drag them onto a location or folder.")
+                    .font(Theme.Typography.system(12))
+                    .foregroundStyle(HW.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             .padding(.horizontal, InspectorMetrics.side)
-
-            MonoLabel(text: "Actions here apply to all \(bulk.count) clips", size: 9.5,
-                      tracking: 0.08, ink: Theme.Status.warning)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 10)
-
-            ReviewBlock(clip: clip, model: model, bulk: bulk)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 18)
-                .inspectorSection(InspectorScroll.review)
-
-            OrganiseBlock(clip: clip, model: model, bulk: bulk, offline: !offline.isEmpty)
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 16)
-                .inspectorSection(InspectorScroll.organise)
 
             formatTable(kinds)
                 .padding(.horizontal, InspectorMetrics.side)
@@ -1687,7 +1606,7 @@ private struct BulkPanel: View {
     private func formatTable(_ kinds: [MediaFormat]) -> some View {
         let clips = bulk.clips
         let routing = ClipFormat.sendSummary(clips)
-        let widths: [CGFloat] = [46, 32, 50, 44, 72]
+        let widths: [CGFloat] = [42, 36, 42, 36, 64]
         return VStack(alignment: .leading, spacing: 0) {
             BlockHead(title: "By format", note: routing)
             HStack(spacing: 8) {
@@ -1765,7 +1684,7 @@ private struct SelectionSheet: View {
         let shown = Array(clips.prefix(24))
         let ratios = shown.map { Double(aspects.aspect(for: $0)) }
         GeometryReader { g in
-            let maxW = Double(g.size.width - 24), maxH = 200.0
+            let maxW = Double(g.size.width - 24), maxH = 166.0
             let layout: (rows: [JustifiedRows.Row], width: Double) = {
                 var w = maxW
                 var rows = JustifiedRows.layout(aspects: ratios, width: w, target: 80, gap: 3, fillLast: 0.5)
@@ -1863,8 +1782,7 @@ struct DNGNoticeBar: View {
     }
 }
 
-/// `.actions`: pinned at the foot of the panel. Send to Resolve — the orange one, labelled with how it will
-/// send — then Mount (or Unmount) and Reveal.
+/// Pinned at the foot of the panel: the main key, and what the last DNG still left.
 private struct ActionsDock: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
@@ -1873,76 +1791,30 @@ private struct ActionsDock: View {
     let onSend: ([Clip]) -> Void
 
     var body: some View {
-        let all = bulk.isBulk ? bulk.clips : [clip]
-        // Every format has a route now: raw as DNG sequences, DirectLog and stock video as movies, stock
-        // photos as stills. The button names the routes it will take.
-        let clips = all.filter(ClipFormat.sendable)
+        // Every format has a route: raw as DNG sequences, DirectLog and stock video as movies, photos as stills.
+        let clips = (bulk.isBulk ? bulk.clips : [clip]).filter(ClipFormat.sendable)
         let busy = model.resolveSending || model.mountingCount > 0 || model.unmountingCount > 0
         let counts = ClipFormat.sendCounts(clips)
-        let routing = ClipFormat.sendRouting(clips, bulk: bulk.isBulk)
-        let title = model.resolveSending ? "Sending to Resolve…"
-            : clips.count > 1 ? "Send \(clips.count) to Resolve…" : "Send to Resolve…"
         let help: String = {
             if offline { return "The disk is not connected" }
             var parts: [String] = []
             if counts.dng > 0 { parts.append("DNG sequences are mounted and sized") }
             if counts.movie > 0 { parts.append("movies are imported as they are") }
             if counts.still > 0 { parts.append("stills are imported as stills, not DNG sequences") }
-            return "Open \(clips.count == 1 ? "this in" : "these in") Resolve: " + parts.joined(separator: ", ")
+            return "Send \(clips.count == 1 ? "this clip" : "these \(clips.count) clips") to Resolve: " + parts.joined(separator: ", ")
         }()
-        // The clip tools live under the preview now (ClipPanel, BulkPanel); the dock is only the hand-off.
         VStack(spacing: 8) {
             if let dng = model.dngNotice, dng.clipID == clip.id {
                 DNGNoticeBar(notice: dng) { model.dngNotice = nil }
             }
-            SendButton(title: title, routing: routing,
-                       enabled: !(offline || busy || clips.isEmpty),
-                       help: help) {
+            SendKey(count: clips.count, sending: model.resolveSending, enabled: !(offline || busy || clips.isEmpty), help: help) {
                 onSend(clips)
-            }
-            HStack(spacing: 8) {
-                if all.contains(where: \.hasRawFrames) {
-                    mountButton(offline: offline)
-                }
-                ApertureButton(title: bulk.isBulk ? "Reveal \(bulk.count)" : "Reveal", glyph: "folder", dim: offline,
-                               help: bulk.isBulk ? "Reveal the \(bulk.count) clips in Finder" : "Reveal in Finder") {
-                    if bulk.isBulk { for c in model.selectedClips { model.reveal(c) } } else { model.reveal(clip) }
-                }
-                .frame(width: all.contains(where: \.hasRawFrames) ? 112 : nil)
             }
         }
         .padding(.horizontal, InspectorMetrics.side)
-        .padding(.top, 16)
-        .padding(.bottom, 18)
-        .background(Theme.Surface.card)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
-    }
-
-    private func mountButton(offline: Bool) -> some View {
-        let clips = bulk.isBulk ? bulk.clips : [clip]
-        let raw = clips.filter(\.hasRawFrames)
-        let n = raw.count
-        let mounted = raw.allSatisfy { model.mount(for: $0) != nil }
-        let busy = model.mountingCount > 0 || model.unmountingCount > 0
-        let isMLV = raw.allSatisfy { $0.kind == .mlv }
-        let title: String
-        if model.unmountingCount > 0 { title = "Unmounting…" }
-        else if busy { title = "Mounting…" }
-        else if mounted {
-            title = bulk.isBulk ? "Unmount \(n) DNG" : (isMLV ? "Unmount MLV mount" : "Unmount DNG sequence")
-        } else {
-            title = bulk.isBulk ? "Mount \(n) as DNG…" : (isMLV ? "Mount as DNG…" : "Mount DNG sequence")
-        }
-        return ApertureButton(title: title, glyph: mounted ? "eject" : "square.stack.3d.up", on: mounted,
-                              dim: offline || busy,
-                              help: mounted
-                                  ? (isMLV ? "Unmount the MLV folder serving this clip" : "Unmount the DNG sequence")
-                                  : (isMLV ? "Serve this MLV clip to Resolve as a DNG sequence"
-                                     : bulk.isBulk ? "Mount the \(n) selected clips as DNG sequences"
-                                                   : "Mount this clip as a virtual DNG sequence")) {
-            guard !busy, !offline else { return }
-            if mounted { model.unmountSelection() } else { model.mountSelection() }
-        }
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) { BodyRule() }
     }
 }
 

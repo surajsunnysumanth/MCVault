@@ -9,10 +9,11 @@ import MCRAWCore
 struct MCVaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = LibraryModel()
+    @AppStorage(HWKey.namesKey) private var keyNames = false
 
     /// `--snapshot <path>` writes a PNG and quits before any window reaches the screen: a change has to
     /// be *seen*, and opening a window would scramble the user's tiling layout. With `--view` it renders
-    /// the real app offscreen (`AppSnapshot`); without, the sidebar's hand-built states (`SidebarSnapshot`).
+    /// the real app offscreen (`AppSnapshot`).
     init() {
         let argv = CommandLine.arguments
         guard let i = argv.firstIndex(of: "--snapshot"), i + 1 < argv.count else {
@@ -22,7 +23,8 @@ struct MCVaultApp: App {
         NSApplication.shared.setActivationPolicy(.prohibited)
         MainActor.assumeIsolated {
             if argv.contains("--view") { AppSnapshot.run(to: argv[i + 1], argv: argv) }
-            SidebarSnapshot.run(to: argv[i + 1])
+            FileHandle.standardError.write(Data("snapshot: --view is required\n".utf8))
+            exit(2)
         }
     }
 
@@ -163,6 +165,7 @@ struct MCVaultApp: App {
                 Button("Undo Grade Change") { model.undoPasteGrade() }
                     .disabled(!model.canUndoPasteGrade)
                 Toggle("Show Grades in Thumbnails", isOn: $model.gradedThumbnails)
+                Toggle("Show Names Under Keys", isOn: $keyNames)
             }
         }
     }
@@ -179,7 +182,6 @@ struct AppRoot: View {
     static let minimumSize = CGSize(width: 1020, height: 620)
     static let defaultSize = CGSize(width: 1440, height: 900)
 
-    /// No `preferredColorScheme`: the window follows the system appearance, now that `Theme` has a light one.
     var body: some View {
         LibraryView(model: model)
             .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
@@ -195,6 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A retired setting is deleted here, not just ignored: leaving `HighlightRecovery` in defaults is
         // what made an earlier dead transform keep applying after its control was removed.
         UserDefaults.standard.removeObject(forKey: LivePlayerController.recoveryKey)
+        // The hardware look has one body, and it is dark: sheets, menus and panels follow it.
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         // Inside MCVault.app this is already the bundle icon; set explicitly so a run from
         // `swift run` still shows the app's own mark in the Dock and in About.
         if let icon = AppMark.icon { NSApp.applicationIconImage = icon }
@@ -300,6 +304,15 @@ final class LibraryModel: ObservableObject {
     @Published var filterMountedOnly = false
     /// nil = every clip, true = only clips with a proxy, false = only clips without one.
     @Published var filterProxy: Bool? = nil
+    /// Only here, or also on another drive (Places.swift).
+    @Published var filterCopies: CopyFilter? = nil
+    /// Which drives hold the same footage; rebuilt by `reload`.
+    @Published private(set) var places = ClipPlaces()
+    /// The drives with clips in the current view: their lines are lit.
+    @Published private(set) var drivesInView: Set<String> = []
+    /// How full each attached drive is, and the colour each drive was given.
+    @Published var driveSpace: [String: DriveSpace] = [:]
+    @Published var lineColours = LibraryModel.savedLineColours()
     /// Raw container or a DirectLog movie — the one facet that has to exist once a library holds both.
     /// The Media facet: format, which is kind and origin together, so stock video and stills are their own
     /// choices and never counted as DirectLog.
@@ -1092,6 +1105,8 @@ final class LibraryModel: ObservableObject {
     /// offline tile and the calendar's offline badge can be checked without pulling a disk. Nothing in
     /// the app calls it, and the next volume refresh undoes it.
     func simulateOffline(_ names: Set<String>) { offlineVolumes.formUnion(names) }
+    /// Snapshot only (`--online <volume>=<total GB>:<free GB>`): draws a made-up drive as attached.
+    func simulateOnline(_ name: String, _ space: DriveSpace) { offlineVolumes.remove(name); driveSpace[name] = space }
 
     func isOffline(_ clip: Clip) -> Bool { offlineVolumes.contains(clip.volume) }
 
@@ -1120,6 +1135,7 @@ final class LibraryModel: ObservableObject {
     func refreshVolumeState() {
         let known = Set(allClips.map(\.volume))
         offlineVolumes = VolumeCatalog.offline(in: known, mounted: VolumeCatalog.mountedNames())
+        refreshDriveSpace()
     }
 
     // MARK: - posters
@@ -1828,6 +1844,7 @@ final class LibraryModel: ObservableObject {
             refreshSavedViews()
             localByNameSize = Dictionary(allClips.map { ("\(($0.path as NSString).lastPathComponent)|\($0.fileSize)", $0.id) },
                                          uniquingKeysWith: { a, _ in a })
+            places = ClipPlaces(clips: allClips)
             handOverPhoneMarks()
             volumes = byVolume
                 .map { VolumeRow(name: $0.key, count: $0.value.0, bytes: $0.value.1) }
@@ -1841,6 +1858,8 @@ final class LibraryModel: ObservableObject {
         rebuildFolderTree()
         refreshMounts()
         scanForNewDrives()
+        assignLineColours()
+        refreshDriveSpace()
         applyFilters()
         generateMissingPosters()
     }
@@ -1949,6 +1968,9 @@ final class LibraryModel: ObservableObject {
         if filterMountedOnly {
             rows = rows.filter { isMounted($0) }
         }
+        if let copies = filterCopies {
+            rows = rows.filter { places.others($0.id).isEmpty == (copies == .only) }
+        }
 
         if !search.isEmpty {
             let q = search.lowercased()
@@ -1971,6 +1993,7 @@ final class LibraryModel: ObservableObject {
         }
 
         clips = sorted(rows)
+        drivesInView = Set(clips.lazy.map(\.volume))
         selectionState.reconcile(with: clips.map(\.id))
         if selectedPhone != nil {
             phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
@@ -2113,6 +2136,7 @@ final class LibraryModel: ObservableObject {
         var tag: String?
         var minRating = 0
         var flag: Int?
+        var copies: CopyFilter?
         var sortKey = SortKey.shot.rawValue
         var ascending = false
         var mode = ViewMode.list.rawValue
@@ -2122,7 +2146,7 @@ final class LibraryModel: ObservableObject {
         ViewState(volume: selectedVolume, folder: selectedFolder, drillDown: drillDown,
                   search: search, device: filterDevice, lens: filterLens, fps: filterFPS,
                   resolution: filterResolution, day: filterDay, tag: filterTag,
-                  minRating: filterMinRating, flag: filterFlag,
+                  minRating: filterMinRating, flag: filterFlag, copies: filterCopies,
                   sortKey: sortKey.rawValue, ascending: sortAscending, mode: mode.rawValue)
     }
 
@@ -2139,6 +2163,7 @@ final class LibraryModel: ObservableObject {
         filterTag = view.tag
         filterMinRating = view.minRating
         filterFlag = view.flag
+        filterCopies = view.copies
         sortKey = SortKey(rawValue: view.sortKey) ?? .shot
         sortAscending = view.ascending
         mode = ViewMode(rawValue: view.mode) ?? .list

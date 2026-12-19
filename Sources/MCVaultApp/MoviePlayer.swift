@@ -91,6 +91,7 @@ final class MovieSound: ObservableObject {
 struct MovieHero: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
+    let clock: PlayClock
     @StateObject private var player = MovieFrameStrip()
     @StateObject private var sound = MovieSound()
     @State private var scrubbing: Double?
@@ -98,13 +99,7 @@ struct MovieHero: View {
     @State private var rotation = 0
 
     /// The CST, for a DirectLog recording only. A stock-camera movie was not recorded in a log curve: it plays
-    /// as it is, with no LOG/REC709 switch, whatever its name or stream tags happen to say.
-    private var cst: DirectLogCST.Profile? {
-        guard !clip.isStock else { return nil }
-        return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
-                                    colorSpace: clip.colorSpace, transfer: clip.transfer)
-    }
-
+    /// as it is, whatever its name or stream tags happen to say.
     private var look: DirectLogCST.Profile? {
         guard !model.showLog, !clip.isStock else { return nil }
         return DirectLogCST.profile(filename: (clip.path as NSString).lastPathComponent,
@@ -114,10 +109,9 @@ struct MovieHero: View {
     private var fps: Double { clip.fps ?? 24 }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: InspectorMetrics.previewRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: InspectorMetrics.stripTop) {
-            ZStack {
-                Theme.Surface.art
+        let frame = Int(((scrubbing ?? player.position) * fps).rounded())
+        VStack(alignment: .leading, spacing: 0) {
+            Viewfinder(corners: viewfinderCorners(clip, frame: frame), guides: player.frame == nil) {
                 if let image = player.frame {
                     Image(nsImage: image)
                         .resizable()
@@ -129,16 +123,22 @@ struct MovieHero: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: InspectorMetrics.playerHeight)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Theme.Surface.edge, lineWidth: Theme.Layout.stroke))
-
-            // The picture runs edge to edge like the raw viewfinder; the controls keep the inspector's
-            // margin, or the timecode and the sound button are cut by the panel's edges.
-            rail.padding(.horizontal, InspectorMetrics.side)
-            transport.padding(.horizontal, InspectorMetrics.side)
+            DotRuler(frames: max(clip.numFrames, Int(duration * fps)), fps: fps, position: frame,
+                     scrub: { scrubbing = Double($0) / fps },
+                     seek: duration <= 0 ? nil : { frame in
+                         let target = Double(frame) / fps
+                         player.seek(to: target)
+                         sound.seek(to: target)
+                         if player.playing { sound.resume() }
+                         scrubbing = nil
+                     })
+                .padding(.horizontal, InspectorMetrics.side)
+                .padding(.top, 10)
+            Transport(playing: player.playing, ended: player.finished, loaded: true, enabled: true, clip: clip, model: model,
+                      playHelp: player.playing ? "Pause (⌘Y)" : player.finished ? "Play again (⌘Y)" : "Play from here (⌘Y)",
+                      muted: sound.isMuted, onMute: { sound.isMuted.toggle() }) { togglePlayback() }
         }
+        .onChange(of: frame, initial: true) { _, new in clock.frame = new }
         .onAppear {
             let url = URL(fileURLWithPath: clip.path)
             // The display matrix, from the file: a stock movie is read by AVFoundation, a DirectLog one by
@@ -158,6 +158,7 @@ struct MovieHero: View {
         .onDisappear {
             player.stop()
             sound.stop()
+            clock.frame = 0
         }
     }
 
@@ -168,83 +169,5 @@ struct MovieHero: View {
         } else {
             sound.pause()
         }
-    }
-
-    /// `.rail`: timecode, scrubber, duration, frame number — as the AVPlayer block had.
-    private var rail: some View {
-        HStack(spacing: 8) {
-            Text(timecode(scrubbing ?? player.position))
-                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                .foregroundStyle(Theme.Text.secondary)
-                .frame(width: 46, alignment: .leading)
-            Slider(value: Binding(get: { scrubbing ?? player.position },
-                                  set: { scrubbing = $0 }), in: 0 ... max(0.1, duration)) { editing in
-                guard !editing, let target = scrubbing else { return }
-                player.seek(to: target)
-                sound.seek(to: target)
-                if player.playing { sound.resume() }
-                scrubbing = nil
-            }
-            .controlSize(.mini)
-            .tint(Theme.Accent.text)
-            .disabled(duration <= 0)
-            Text(timecode(duration))
-                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: 46, alignment: .trailing)
-            Text("f \(Int(((scrubbing ?? player.position) * fps).rounded())) / \(max(1, clip.numFrames))")
-                .font(Theme.Typography.mono(Theme.Typography.micro)).monospacedDigit()
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: 78, alignment: .trailing)
-        }
-    }
-
-    private var transport: some View {
-        HStack(spacing: InspectorMetrics.stripGap) {
-            InspectorButton(glyph: player.playing ? "pause.fill" : (player.finished ? "arrow.clockwise" : "play.fill"),
-                            keys: nil, dim: false,
-                            help: player.playing ? "Pause (⌘Y)" : (player.finished ? "Play again (⌘Y)"
-                                                                               : "Play from here (⌘Y)")) {
-                togglePlayback()
-            }
-            .frame(width: InspectorMetrics.squareButton)
-            InspectorButton(glyph: "stop.fill", dim: player.frame == nil,
-                            help: "Close the player and go back to the still") {
-                model.stopPreview()
-            }
-            .frame(width: InspectorMetrics.squareButton)
-            Spacer(minLength: 0)
-            // The switch the old note said could not exist: the file is baked, but the transform is not.
-            if cst != nil {
-                InspectorButton(title: model.showLog ? "LOG" : "REC709", glyph: "circle.lefthalf.filled",
-                                help: model.showLog
-                                    ? "LOG: the flat image as recorded. Press to develop it."
-                                    : "REC709: the CST for this recording. Press for the flat image.") {
-                    model.showLog.toggle()
-                }
-                .frame(width: 96)   // "REC709" with its glyph; 86 cut it to "REC7…"
-            } else if let badge = clip.colourBadge {
-                Text(badge)
-                    .font(Theme.Typography.mono(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .padding(.horizontal, Theme.Space.s)
-                    .frame(height: InspectorMetrics.squareButton - 10)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .fill(Theme.Surface.field))
-                    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous)
-                        .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-                    .help("Recorded as \(clip.colorSpace ?? "?") / \(clip.transfer ?? "?") — no transform is written for this one.")
-            }
-            InspectorButton(glyph: sound.isMuted ? "speaker.slash" : "speaker.wave.2",
-                            help: sound.isMuted ? "Sound off for previews" : "Click to mute") {
-                sound.isMuted.toggle()
-            }
-            .frame(width: InspectorMetrics.squareButton)
-        }
-    }
-
-    private func timecode(_ seconds: Double) -> String {
-        let s = max(0, seconds)
-        return String(format: "%d:%02d.%02d", Int(s) / 60, Int(s) % 60, Int((s - floor(s)) * 100))
     }
 }

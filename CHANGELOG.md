@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A new look for the Library**: keys, screens and dot displays, in dark only. Each drive and phone has its own colour,
+  which follows its clips through the sidebar, the grid and the details, and shows which clips have a second copy and
+  which are the only one. Right-click a location to change its colour.
+- **Copies filter**: show only the clips that exist in one place, or only those with another copy.
+- Mount, Unmount and Reveal in Finder are now in the right-click menu.
 - **Auto and a grey picker in Develop**: Auto sets the white balance from what looks grey in the frame, or the exposure
   from how bright it is. With Pick grey, click anything white or grey in the picture and its tint is removed. Both
   move the ordinary sliders, so you can adjust from there, and both work on RAW and log clips.

@@ -633,7 +633,9 @@ private struct PhoneFrame: View {
         let state = model.phoneRowState(entry.path)
         let fetching = model.phonePreviewFetching == entry.name
         SheetFrame(index: index, size: size, selected: selected, anchor: anchor, dim: dim,
-                   format: ClipFormat.short(entry.mediaFormat), state: ReviewState.flag(flag),
+                   format: ClipFormat.short(entry.mediaFormat), flag: flag,
+                   dots: [(model.selectedPhone.map(model.phoneLineColour) ?? HW.place(.purple), false)]
+                       + (local.map { [(model.lineColour($0.volume), model.isOffline($0))] } ?? []),
                    duration: entry.stock?.duration ?? local?.durationS,
                    title: entry.name, readout: PhoneRowText.readout(entry, local: local, model: model),
                    captioned: !pictured && size.width >= GridMetrics.narrow) {
@@ -985,7 +987,7 @@ private struct PhoneLedgerRow: View {
             .help("More actions")
         }
         .frame(height: ClipTable.rowHeight)
-        .background(selected ? Theme.Signal.wash : (hover ? Theme.Surface.rowHover : .clear))
+        .background(selected ? Color.white.opacity(0.12) : (hover ? Theme.Surface.rowHover : .clear))
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: Theme.Layout.stroke) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
@@ -1003,11 +1005,11 @@ private struct PhoneLedgerRow: View {
                 if hover || selecting {
                     Image(systemName: selected ? "checkmark.square.fill" : "square")
                         .font(.system(size: 13))
-                        .foregroundStyle(selected ? Theme.Signal.text : Theme.Text.tertiary)
+                        .foregroundStyle(selected ? HW.lamp : Theme.Text.tertiary)
                 } else {
                     Text(String(format: "%02d", index + 1))
                         .font(Theme.Typography.mono(10.5))
-                        .foregroundStyle(selected ? Theme.Signal.text : Theme.Text.tertiary)
+                        .foregroundStyle(selected ? HW.lamp : Theme.Text.tertiary)
                         .lineLimit(1)
                 }
             }
@@ -1036,9 +1038,9 @@ private struct PhoneLedgerRow: View {
         let stem = ext.isEmpty ? entry.name : String(entry.name.dropLast(ext.count + 1))
         return HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                (Text(stem).foregroundStyle(selected ? Theme.Signal.text : Theme.Text.primary)
+                (Text(stem).foregroundStyle(selected ? HW.lamp : Theme.Text.primary)
                  + Text(ext.isEmpty ? "" : "." + ext)
-                    .foregroundStyle(selected ? Theme.Signal.text.opacity(0.6) : Theme.Text.tertiary))
+                    .foregroundStyle(selected ? HW.lamp.opacity(0.6) : Theme.Text.tertiary))
                     .font(Theme.Typography.mono(12))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1057,7 +1059,7 @@ private struct PhoneLedgerRow: View {
     /// Where it is from, then what is known of it: `STOCK · SAMSUNG CAMERA · NEW · ON DISK`.
     private var subline: Text? {
         var parts: [Text] = []
-        if flag != 0 { parts.append(Text(ReviewState.flag(flag)).foregroundStyle(Theme.Text.primary)) }
+        if flag != 0 { parts.append(Text((flag == 1 ? "⚑ PICK" : flag == -1 ? "✕ REJECT" : "")).foregroundStyle(Theme.Text.primary)) }
         if let item = entry.stock {
             parts.append(Text("STOCK").foregroundStyle(Theme.Text.secondary)
                          + Text(" · \(StockCamera.ownerLabel(item.ownerPackage).uppercased())").foregroundStyle(Theme.Text.tertiary))

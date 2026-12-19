@@ -533,7 +533,7 @@ struct ExpandedPlayerSheet: View {
                     live.stop()
                 }
                 TimelineBar(live: live, frameCount: clip.numFrames, fps: clip.fps ?? 24,
-                            compact: false, tint: Theme.Signal.fill,
+                            compact: false, tint: HW.time,
                             onScrub: { live.previewScrub($0) })
                     .frame(maxWidth: .infinity)
                 muteButton
@@ -555,7 +555,7 @@ struct ExpandedPlayerSheet: View {
                     movieScrub = nil
                 }
                 .controlSize(.small)
-                .tint(Theme.Signal.fill)
+                .tint(HW.time)
                 Text(String(format: "%.1f / %.1f s", movieScrub ?? movie.position, movieDuration))
                     .font(.system(size: 10, design: .monospaced)).monospacedDigit()
                     .foregroundStyle(Theme.Text.tertiary)

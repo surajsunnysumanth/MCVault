@@ -181,143 +181,90 @@ struct PaneResizer: View {
     }
 }
 
-// MARK: - Toolbar
+// MARK: - The header
 
-/// `.bar`: the title and count on the left (the sheet is the headline, not the title), the mode dial in
-/// the centre, then search, the colour look and Refresh.
-struct Toolbar: View {
+/// Across the top of the window: what is on show, the view picker, search, the look and Refresh. The coloured
+/// lines run along under it.
+struct HeaderBar: View {
     @ObservedObject var model: LibraryModel
     @State private var showColour = false
     @State private var showAbout = false
 
-    /// How far the toolbar has given way to a narrow window: the search field shrinks to its floor first
-    /// (inside every step), then the colour button drops its words, then the title gives up its count.
-    private enum Fit: CaseIterable { case full, compact, minimal }
+    /// How far it has given way to a narrow window: the search field shrinks first (inside every step), then
+    /// the look key loses its name.
+    private enum Fit { case full, compact }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             bar(.full)
             bar(.compact)
-            bar(.minimal)
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 16)
-        .frame(height: Theme.Layout.toolbarHeight)
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .frame(height: Theme.Layout.toolbarHeight, alignment: .top)
         .frame(maxWidth: .infinity)
-        .background(Theme.Surface.sidebar)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-        }
+        .overlay(alignment: .bottom) { BodyRule() }
     }
 
     private func bar(_ fit: Fit) -> some View {
-        HStack(spacing: 16) {
-            title(count: fit != .minimal)
-                .layoutPriority(fit == .minimal ? -1 : 0)
-            // A phone is read a folder at a time, so there is nothing to drill into there.
-            if model.selectedPhone == nil {
-            ToolbarButton(help: "Show every clip beneath the selected folder, not just its direct contents") {
-                model.drillDown.toggle()
-                model.applyFilters()
-            } label: {
-                Image(systemName: "list.bullet.indent").font(.system(size: 12.5))
-                if fit != .minimal {
-                    Text("Drill down")
-                        .font(Theme.Typography.system(12.5))
-                        .foregroundStyle(Theme.Text.secondary)
-                }
-                SwitchKnob(on: model.drillDown)
-                if fit != .minimal {
-                    Text(model.drillDown ? "On" : "Off")
-                        .font(Theme.Typography.mono(10, weight: Theme.Typography.weightMedium))
-                        .foregroundStyle(model.drillDown ? Theme.Text.primary : Theme.Text.tertiary)
-                }
-            }
-            .fixedSize()
-            }
+        HStack(spacing: 12) {
+            let title = self.title
+            DotTitle(name: title.name, colour: title.colour, count: title.count, of: title.of, full: title.full)
+                .frame(width: fit == .full ? 314 : 280)
             Spacer(minLength: 0)
-            ModeDial(mode: $model.mode, calendar: model.selectedPhone == nil)
-                .fixedSize()
+            DotViewPicker(mode: $model.mode, calendar: model.selectedPhone == nil)
             Spacer(minLength: 0)
-            SearchField(model: model, floor: fit == .full ? 220 : 150)
+            SearchField(model: model, floor: fit == .full ? 200 : 150)
                 .layoutPriority(1)
-            Rectangle().fill(Theme.Surface.hairline).frame(width: Theme.Layout.stroke, height: 20)
-            colourButton(words: fit == .full)
-            RefreshButton(model: model)
-                .fixedSize()
+            lookKey(words: fit == .full)
+            refreshKey
         }
     }
 
-    /// `.bar h1` and `.count`.
-    private func title(count: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(scopeTitle)
-                .font(Theme.Typography.display(15))
-                .tracking(Theme.Typography.tracking(-0.01, size: 15))
-                .foregroundStyle(Theme.Text.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if count, let shown = countText {
-                shown
-                    .font(Theme.Typography.mono(11))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
+    private struct Title {
+        var name: String, colour: Color = HW.lamp, count = "", of = ""
+        var full: String? = nil
     }
 
-    /// The scope as a title: "All clips", "Picks", a volume, or "VAULT › 20251213" for a folder.
-    private var scopeTitle: String {
-        if let drive = model.pendingDrive { return model.displayVolume(drive) }
+    /// The scope in its line's colour, and how many clips the view shows out of the library.
+    private var title: Title {
+        if let drive = model.pendingDrive { return Title(name: model.displayVolume(drive), colour: model.lineColour(drive)) }
         if let serial = model.selectedPhone {
-            return model.offloadDevices.first { $0.serial == serial }.map(LibraryModel.phoneName) ?? "Phone"
+            return Title(name: model.selectedDevice.map(LibraryModel.phoneName) ?? "Phone",
+                         colour: model.phoneLineColour(serial), count: "\(model.phoneVisibleClips.count)")
         }
+        let shown = "\(model.mode == .calendar ? model.dayScope.count : model.clips.count)", all = "/\(model.allClips.count)"
         if let folder = model.selectedFolder {
-            let volume = model.volumeName(forFolder: folder).map(model.displayVolume)
-            let name = (folder as NSString).lastPathComponent
-            return volume.map { $0 == name ? name : "\($0) › \(name)" } ?? name
+            let volume = model.volumeName(forFolder: folder) ?? Sidebar.bootVolume ?? "", name = (folder as NSString).lastPathComponent
+            let drive = model.displayVolume(volume)
+            return Title(name: name == volume ? drive : name, colour: model.lineColour(volume), count: shown, of: all,
+                         full: name == volume ? drive : "\(drive) › \(name)")
         }
-        if let volume = model.selectedVolume { return model.displayVolume(volume) }
-        return model.filterFlag == 1 ? "Picks" : "All clips"
+        if let volume = model.selectedVolume {
+            return Title(name: model.displayVolume(volume), colour: model.lineColour(volume), count: shown, of: all)
+        }
+        return model.filterFlag == 1 ? Title(name: "Picks", colour: HW.pick, count: shown, of: all)
+                                     : Title(name: "All clips", count: shown, of: all)
     }
 
-    /// `<b>9</b> / 1,166`: how many the view shows of the library.
-    private var countText: Text? {
-        if model.pendingDrive != nil { return Text("NOT CATALOGUED") }
-        if model.selectedPhone != nil {
-            // MotionCam's count; stock items in view are named apart, never added to it.
-            let tally = PhoneGallery.tally(model.phoneVisibleClips)
-            if tally.motionCam == 0, tally.stock > 0 {
-                return Text("\(tally.stock)").foregroundStyle(Theme.Text.secondary) + Text(" STOCK")
+    /// The look in front: the clip's own transform (an ARRI file is not "Apple Log"), or the user look playing
+    /// on MCRAW. The click opens the look picker; the explanation lives on the context menu.
+    private func lookKey(words: Bool) -> some View {
+        let name = model.colourLookName
+        return Button { showColour = true } label: {
+            HStack(spacing: 8) {
+                HWIconView(icon: .look)
+                // Capped: the key is fixed-size, and a long name would shove the search field aside.
+                if words {
+                    Text(name.count > 18 ? String(name.prefix(17)) + "…" : name).font(Theme.Typography.system(13)).lineLimit(1)
+                }
             }
-            let stock = tally.stock > 0 ? Text(" · ") + Text("\(tally.stock)").foregroundStyle(Theme.Text.secondary) + Text(" STOCK")
-                                        : Text("")
-            return Text("\(tally.motionCam)").foregroundStyle(Theme.Text.secondary) + Text(" ON PHONE") + stock
+            .padding(.horizontal, 10)
         }
-        let shown = model.mode == .calendar ? model.dayScope.count : model.clips.count
-        return Text(shown.formatted()).foregroundStyle(Theme.Text.secondary)
-            + Text(" / \(model.allClips.count.formatted())")
-    }
-
-    /// `.tb` with `half` and the look in mono — for the clip in front, whose transfer it names (an ARRI file is
-    /// not "Apple Log"), or the user look playing on MCRAW. The primary click opens the look picker; the old
-    /// explanation lives on the context menu.
-    private func colourButton(words: Bool) -> some View {
-        ToolbarButton(help: "Look: \(model.colourLookName). Click to choose a look; playback only.") {
-            showColour = true
-        } label: {
-            Image(systemName: "circle.lefthalf.filled").font(.system(size: 12.5))
-            if words {
-                // Capped: the button is fixed-size, and a long look name would shove the search field aside.
-                let name = model.colourLookName
-                Text((name.count > 24 ? String(name.prefix(23)) + "…" : name).uppercased())
-                    .font(Theme.Typography.mono(11))
-                    .tracking(Theme.Typography.tracking(0.04, size: 11))
-                    .foregroundStyle(Theme.Text.primary)
-            }
-        }
+        .buttonStyle(HWKeyStyle())
         .fixedSize()
+        .help("Look: \(name). Click to choose a look; playback only.")
+        .accessibilityLabel("Look: \(name)")
         .popover(isPresented: $showColour, arrowEdge: .bottom) {
             LookPicker(model: model) { showColour = false }
         }
@@ -327,59 +274,35 @@ struct Toolbar: View {
             Button("About the colour transform…") { showAbout = true }
         }
     }
-}
 
-/// `.tb`: a quiet toolbar button that lifts to `--g3` under the pointer.
-struct ToolbarButton<Label: View>: View {
-    var help: String
-    let action: () -> Void
-    @ViewBuilder var label: Label
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 7) { label }
-                .font(Theme.Typography.system(12.5))
-                .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hover ? Theme.Surface.field : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
-        .help(help)
-    }
-}
-
-/// Refresh ⌘R, and while it runs, how far it has got.
-private struct RefreshButton: View {
-    @ObservedObject var model: LibraryModel
-
-    /// "18/27" out of the model's "18/27 · file.mcraw"; nothing while it is still listing the volumes.
-    private var progress: String? {
-        guard let head = model.refreshStatus.components(separatedBy: " · ").first,
-              head.contains("/") else { return nil }
-        return head
-    }
-
-    var body: some View {
-        // New folders and clips land on disk from offloads, Finder copies and card readers; this is the
-        // only way to make the app notice without restarting it. Not `.disabled` while busy: that would
-        // dim the progress; `refreshLibrary()` already ignores a second press.
-        ToolbarButton(help: "Index new clips and folders on every mounted volume (⌘R)") {
-            model.refreshLibrary()
-        } label: {
-            if model.refreshing {
-                Spinner(size: 12, line: 1.5)
-                Text(progress ?? "…")
-                    .font(Theme.Typography.mono(11))
-                    .foregroundStyle(Theme.Text.primary)
-            } else {
-                Image(systemName: "arrow.clockwise").font(.system(size: 12.5))
+    /// New folders and clips land on disk from offloads, Finder copies and card readers; this is the only way
+    /// to make the app notice without restarting it. How far it has got is in the dock and on the tooltip.
+    private var refreshKey: some View {
+        Button { model.refreshLibrary() } label: {
+            Group {
+                if model.refreshing { Spinner(size: 14, line: 1.5) } else { HWIconView(icon: .refresh) }
             }
+            .frame(width: 34)
         }
+        .buttonStyle(HWKeyStyle(cap: .round))
+        .fixedSize()
+        .help(model.refreshing ? "Refreshing… \(model.refreshStatus)"
+                               : "Index new clips and folders on every mounted volume (⌘R)")
+        .accessibilityLabel(model.refreshing ? "Refreshing the library" : "Refresh the library")
+    }
+}
+
+/// The seam between two parts of the body: a dark line with the light catching its far edge.
+struct BodyRule: View {
+    var vertical = false
+
+    var body: some View {
+        let layout = vertical ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        layout {
+            Rectangle().fill(HW.line).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+            Rectangle().fill(HW.catchlight).frame(width: vertical ? 1 : nil, height: vertical ? nil : 1)
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -438,7 +361,7 @@ private struct SearchField: View {
                 .font(.system(size: 12))
                 .foregroundStyle(active ? Theme.Text.secondary : Theme.Text.tertiary)
             TextField("", text: $model.search,
-                      prompt: Text("Search file, lens, device, folder").foregroundStyle(Theme.Text.tertiary))
+                      prompt: Text("File, lens, device, folder").foregroundStyle(Theme.Text.tertiary))
                 .textFieldStyle(.plain)
                 .foregroundStyle(Theme.Text.primary)
                 .lineLimit(1)
@@ -776,6 +699,10 @@ struct OSDStrip: View {
             Spec(name: "Flag", key: "Flag", any: "Any", value: m.filterFlag.map { $0 == 1 ? "Picks" : "Rejects" },
                  options: [("Picks", set { m.filterFlag = 1 }), ("Rejects", set { m.filterFlag = -1 })],
                  clear: set { m.filterFlag = nil }, primary: true),
+            Spec(name: "Copies", key: "Copies", any: "Any", value: m.filterCopies.map { $0 == .only ? "1" : "2+" },
+                 options: [("On one drive only", set { m.filterCopies = .only }),
+                           ("Also on another drive", set { m.filterCopies = .also })],
+                 clear: set { m.filterCopies = nil }, primary: false),
             Spec(name: "Resolution", key: "Res", any: "All", value: m.filterResolution,
                  options: m.resolutionOptions.map { r in (r, set { m.filterResolution = r }) },
                  clear: set { m.filterResolution = nil }, primary: false),
@@ -904,6 +831,7 @@ struct OSDStrip: View {
         model.filterMountedOnly = false
         model.filterProxy = nil
         model.filterFormat = nil
+        model.filterCopies = nil
         model.applyFilters()
     }
 
@@ -1049,15 +977,16 @@ struct ClipTable: View {
     static let rowHeight: CGFloat = Theme.Layout.rowHeight
     static let groupHeight: CGFloat = 40
 
-    /// The narrowest File is drawn (about 25 mono characters, still middle-truncated).
-    static let fileFloor: CGFloat = 200
+    /// The narrowest File is drawn (a whole MotionCam name, its places and its flag).
+    static let fileFloor: CGFloat = 290
     /// The ledger's natural width: every fixed column, the ⋯ column, and File at its floor. Narrower than
     /// this, header and rows scroll sideways together rather than squeezing a column.
     static let naturalWidth: CGFloat =
         indexWidth + thumbWidth + columns.compactMap(\.width).reduce(0, +) + BrowserMetrics.moreWidth
         + fileFloor + 2 * BrowserMetrics.tableSide
     /// The browser that holds the ledger at its natural width; `PaneLayout` yields the panes to it.
-    static var naturalCardWidth: CGFloat { naturalWidth }
+    /// Never more than 760: a wide ledger scrolls sideways sooner than it squeezes the columns beside it.
+    static var naturalCardWidth: CGFloat { min(naturalWidth, 760) }
 
     private struct OffsetKey: PreferenceKey {
         static let defaultValue: CGFloat = 0
@@ -1342,7 +1271,7 @@ private struct ClipLedgerRow: View {
         HStack(spacing: 0) {
             Text(String(format: "%02d", index + 1))
                 .font(Theme.Typography.mono(10.5))
-                .foregroundStyle(selected ? Theme.Signal.text : Theme.Text.tertiary)
+                .foregroundStyle(selected ? HW.lamp : Theme.Text.tertiary)
                 .lineLimit(1)
                 .frame(width: ClipTable.indexWidth, alignment: .leading)
                 .padding(.leading, 4)
@@ -1373,7 +1302,7 @@ private struct ClipLedgerRow: View {
             more(selected: selected)
         }
         .frame(height: ClipTable.rowHeight)
-        .background(selected ? Theme.Signal.wash : (hover ? Theme.Surface.rowHover : .clear))
+        .background(selected ? Color.white.opacity(0.12) : (hover ? Theme.Surface.rowHover : .clear))
         .overlay(alignment: .trailing) {
             if hover { quickActions.padding(.trailing, BrowserMetrics.moreWidth + 4) }
         }
@@ -1418,16 +1347,22 @@ private struct ClipLedgerRow: View {
         let name = (clip.path as NSString).lastPathComponent
         let ext = (name as NSString).pathExtension
         let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
-        let state = ReviewState.text(clip)
         return VStack(alignment: .leading, spacing: 2) {
-            (Text(stem).foregroundStyle(selected ? Theme.Signal.text : Theme.Text.primary)
+            HStack(spacing: 8) {
+            LineDots(clip: clip, model: model, size: 8)
+            (Text(stem).foregroundStyle(selected ? HW.lamp : Theme.Text.primary)
              + Text(ext.isEmpty ? "" : "." + ext)
-                .foregroundStyle(selected ? Theme.Signal.text.opacity(0.6) : Theme.Text.tertiary)
-             + Text(state.isEmpty ? "" : "  · " + state)
-                .foregroundStyle(selected ? Theme.Signal.text.opacity(0.6) : Theme.Text.tertiary))
+                .foregroundStyle(selected ? HW.lamp.opacity(0.6) : Theme.Text.tertiary))
                 .font(Theme.Typography.mono(12))
                 .lineLimit(1)
                 .truncationMode(.middle)
+            if clip.flag != 0 {
+                HWIconView(icon: clip.flag == 1 ? .flag : .reject, size: 12, plain: true)
+                    .foregroundStyle(clip.flag == 1 ? HW.pick : HW.reject)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(clip.flag == 1 ? "Pick" : "Reject")
+            }
+            }
             if let sub = subline(offline: offline) {
                 sub
                     .font(Theme.Typography.mono(9.5))
@@ -1439,6 +1374,7 @@ private struct ClipLedgerRow: View {
 
     private func subline(offline: Bool) -> Text? {
         var parts: [Text] = []
+        if clip.rating > 0 { parts.append(Text(ReviewState.stars(clip)).foregroundStyle(Theme.Text.primary)) }
         if offline {
             parts.append(Text("\(clip.volume.uppercased()) · OFFLINE · CAN’T PLAY OR MOVE").foregroundStyle(Theme.Status.warning))
         }
@@ -1531,13 +1467,7 @@ extension View {
 
 /// `⚑ PICK · ✕ REJECT · ★★★`: a clip's review state as the grid's index line and the ledger write it.
 enum ReviewState {
-    static func flag(_ flag: Int) -> String { flag == 1 ? "⚑ PICK" : flag == -1 ? "✕ REJECT" : "" }
-
-    static func text(_ clip: Clip) -> String {
-        var parts = clip.flag == 0 ? [] : [flag(clip.flag)]
-        if clip.rating > 0 { parts.append(String(repeating: "★", count: clip.rating)) }
-        return parts.joined(separator: " · ")
-    }
+    static func stars(_ clip: Clip) -> String { String(repeating: "★", count: max(0, clip.rating)) }
 }
 
 extension SortKey {
