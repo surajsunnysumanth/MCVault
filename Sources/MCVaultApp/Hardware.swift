@@ -9,8 +9,9 @@ import SwiftUI
 //   dots and the line that joins them.
 // - A few colours always mean the same thing: orange is the screen's main job, light blue is time, green is a
 //   pick, red is a reject or something being deleted, and white is what is selected or on.
-// - A key's shape says what it does: round plays, a dark square adjusts, a pale key makes or moves files, the
-//   wide orange key is the main one.
+// - A key's shape says what it does: round plays, a matte square adjusts, a lit tile on a screen makes or
+//   moves files, and the wide tile lit all over in orange is the main one.
+// - Keys are lit from behind. A legend that is dark belongs to a key that cannot be used now.
 // - Dots sit on a screen (DotMatrix.swift).
 
 enum HW {
@@ -39,16 +40,16 @@ enum HW {
     static let lowFree = c("#b9423d")
 
     // Fixed meanings
-    static let main = c("#ff6a2b"), mainHigh = c("#ff8a56"), mainLow = c("#d94d12"), mainInk = c("#1d0a02")
+    static let main = c("#ff6a2b")
     static let time = c("#00c4ff")
     static let pick = c("#48d597")
     static let reject = c("#ff7b76")
     static let amber = c("#ffc46b")
 
-    // Icon accents, on a dark key and on a pale one
-    static let accent = c("#ff7a3d"), accentPale = c("#ea5a00")
-    static let add = c("#48d597"), addPale = c("#0a8a4c")
-    static let remove = c("#ff6b66"), removePale = c("#cf1233")
+    // Icon accents
+    static let accent = c("#ff7a3d")
+    static let add = c("#48d597")
+    static let remove = c("#ff6b66")
 
     /// The line colours, in the order drives are given them. None of them is one of the fixed meanings.
     enum Place: Int, CaseIterable {
@@ -129,7 +130,27 @@ private struct Well: ViewModifier {
     }
 }
 
+/// Glass over keys that are part of a screen: a faint reflection, cut on the diagonal.
+private struct Glass: ViewModifier {
+    func body(content: Content) -> some View {
+        content.overlay {
+            GeometryReader { g in
+                Path { p in
+                    p.move(to: .zero)
+                    p.addLine(to: CGPoint(x: g.size.width * 0.56, y: 0))
+                    p.addLine(to: CGPoint(x: g.size.width * 0.56 - g.size.height * 0.7, y: g.size.height))
+                    p.addLine(to: CGPoint(x: 0, y: g.size.height))
+                    p.closeSubpath()
+                }
+                .fill(LinearGradient(colors: [.white.opacity(0.10), .white.opacity(0.03)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            }
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 extension View {
+    func glass() -> some View { modifier(Glass()) }
     func well() -> some View { modifier(Well()) }
     func screen(radius: CGFloat = 8) -> some View { modifier(Screen(radius: radius)) }
     func litRow(_ on: Bool, _ colour: Color = HW.lamp) -> some View { modifier(LitRow(on: on, colour: colour)) }
@@ -207,7 +228,6 @@ enum SVGPath {
 struct HWIconView: View {
     let icon: HWIcon
     var size: CGFloat = 18
-    var pale = false
     var plain = false
 
     private static let shapes: [HWIcon: [(HWIcon.Layer, Path)]] = Dictionary(uniqueKeysWithValues: HWIcon.allCases.map { icon in
@@ -224,9 +244,9 @@ struct HWIconView: View {
     private func ink(_ ink: HWIcon.Ink) -> GraphicsContext.Shading {
         switch ink {
         case _ where plain, .main: .foreground
-        case .accent: .color(pale ? HW.accentPale : HW.accent)
-        case .add: .color(pale ? HW.addPale : HW.add)
-        case .remove: .color(pale ? HW.removePale : HW.remove)
+        case .accent: .color(HW.accent)
+        case .add: .color(HW.add)
+        case .remove: .color(HW.remove)
         }
     }
 
@@ -245,9 +265,75 @@ struct HWIconView: View {
 
 // MARK: - Keys
 
-/// A raised key on its base. Pressed, or latched on, it sits two points lower.
+/// The face of a key in its gap. The body's own matte plastic, almost flush with it: what shows it is a key is
+/// the black gap round it and the light on its top edge. A tile is glass instead, lit along its top and bottom
+/// edges, and all over when it is on.
+struct KeyFace: View {
+    enum Finish { case cap, tile(Color), lit(Color) }
+    var finish: Finish = .cap
+    var radius: CGFloat = 6
+    var circle = false
+    var down = false
+    var enabled = true
+    static let gap: CGFloat = 2
+
+    private static func c(_ css: String) -> Color { Color(nsColor: Theme.color(css)) }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: circle ? .circular : .continuous)
+        let hole = RoundedRectangle(cornerRadius: radius + Self.gap, style: circle ? .circular : .continuous)
+        ZStack {
+            // The gap, and the body's edge catching light below it.
+            if case .tile = finish {} else { hole.fill(Color.white.opacity(0.09)).padding(-Self.gap).offset(y: 1) }
+            hole.fill(Self.c("#080909")).padding(-Self.gap)
+            switch finish {
+            case .cap:
+                shape.fill(LinearGradient(colors: down ? [Self.c("#272929"), Self.c("#2c2e2f")]
+                                                       : [Self.c("#3d3f40"), Self.c("#343637"), Self.c("#2c2e2f")],
+                                          startPoint: .top, endPoint: .bottom))
+                shape.strokeBorder(LinearGradient(stops: [
+                    .init(color: .white.opacity(down ? 0.06 : 0.22), location: 0),
+                    .init(color: .white.opacity(down ? 0.03 : 0.07), location: 0.2),
+                    .init(color: .white.opacity(0.03), location: 0.75),
+                    .init(color: .black.opacity(0.28), location: 1),
+                ], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            case let .tile(colour):
+                shape.fill(Self.c("#101112"))
+                shape.fill(LinearGradient(colors: [colour.opacity(0.26), colour.opacity(0.13), colour.opacity(0.26)],
+                                          startPoint: .top, endPoint: .bottom))
+                    .opacity(enabled ? (down ? 2 : 1) : 0.4)
+                edges(shape, colour)
+            case let .lit(colour):
+                shape.fill(colour)
+                    .shadow(color: enabled ? colour.opacity(0.35) : .clear, radius: 6)
+                shape.fill(LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.36), .black.opacity(0.22)],
+                                          startPoint: .top, endPoint: .bottom))
+                if down { shape.fill(Color.black.opacity(0.14)) }
+                edges(shape, colour)
+                if !enabled { shape.fill(Color.black.opacity(0.62)) }
+            }
+        }
+    }
+
+    /// Light along the top and bottom edges, turning the corners and fading down the sides.
+    private func edges(_ shape: RoundedRectangle, _ colour: Color) -> some View {
+        shape.strokeBorder(colour, lineWidth: 1.8)
+            .brightness(0.08)
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 5)
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 5)
+                }
+            }
+            .shadow(color: enabled ? colour.opacity(0.7) : .clear, radius: 3)
+            .opacity(enabled ? 1 : 0.3)
+    }
+}
+
+/// A key: its face, and a legend lit from behind.
 struct HWKeyStyle: ButtonStyle {
-    enum Tone { case dark, pale, main, time, light, pick, reject }
+    enum Tone { case dark, main, time, pick, reject, tile, tileAdd, tileRemove }
     enum Cap { case square, round }
     var tone: Tone = .dark
     var cap: Cap = .square
@@ -255,51 +341,44 @@ struct HWKeyStyle: ButtonStyle {
     var height: CGFloat = 34
     @Environment(\.isEnabled) private var enabled
 
-    private static func c(_ css: String) -> Color { Color(nsColor: Theme.color(css)) }
-    /// The face from top to bottom, the side of the key under it, and the ink.
-    private var finish: (face: [Color], side: Color, ink: Color) {
+    private var finish: KeyFace.Finish {
         switch tone {
-        case .pick where on: ([Self.c("#2fb97c"), Self.c("#48d597")], Self.c("#1c7a50"), Self.c("#04130b"))
-        case .reject where on: ([Self.c("#e0554f"), Self.c("#ff7b76")], Self.c("#8f2f2b"), Self.c("#240403"))
-        case .dark, .pick, .reject:
-            (on ? [Self.c("#2b2d2e"), Self.c("#2b2d2e")] : [Self.c("#4c4f50"), Self.c("#3b3d3e"), Self.c("#3b3d3e"), Self.c("#2a2c2d")],
-             Self.c("#1c1d1e"), tone == .pick ? HW.pick : tone == .reject ? HW.reject : HW.ink)
-        case .pale: ([Self.c("#fffdf6"), Self.c("#efebdf"), Self.c("#e9e4d6"), Self.c("#d3cdbd")], Self.c("#a39d8d"), Self.c("#191a19"))
-        case .main: ([Self.c("#ff8a56"), HW.main, HW.main, Self.c("#d94d12")], Self.c("#a63a0d"), Self.c("#1d0a02"))
-        case .time: ([Self.c("#5fdaff"), HW.time, HW.time, Self.c("#00b2e8")], Self.c("#00749a"), Self.c("#03202b"))
-        case .light: ([Self.c("#ffffff"), Self.c("#f1f2f0"), Self.c("#f1f2f0"), Self.c("#dcdedc")], Self.c("#9a9e9b"), Self.c("#111111"))
+        case .main: .lit(HW.main)
+        case .tile: .tile(HW.accent)
+        case .tileAdd: .tile(HW.add)
+        case .tileRemove: .tile(HW.remove)
+        case .pick where on: .lit(HW.pick)
+        case .reject where on: .lit(HW.reject)
+        case .time where on: .lit(HW.time)
+        case .dark, .pick, .reject, .time: .cap
+        }
+    }
+
+    private var legend: Color {
+        switch tone {
+        case .pick where !on: HW.pick
+        case .reject where !on: HW.reject
+        case .time where !on: HW.time
+        case .dark, .main, .tile, .tileAdd, .tileRemove, .pick, .reject, .time: .white
         }
     }
 
     func makeBody(configuration: Configuration) -> some View {
-        let down = enabled && (configuration.isPressed || on)
-        let radius = cap == .round ? height / 2 : 6
-        let shape = RoundedRectangle(cornerRadius: radius, style: cap == .round ? .circular : .continuous)
-        let f = finish
+        let down = enabled && configuration.isPressed
         configuration.label
-            .foregroundStyle(f.ink)
+            .foregroundStyle(legend)
+            .opacity(enabled ? 1 : 0.28)
+            // The light behind the legend, and more of it under a finger.
+            .shadow(color: enabled ? legend.opacity(down ? 0.9 : tone == .dark ? 0.35 : 0.55) : .clear, radius: down ? 5 : 4)
             .frame(height: height)
+            .scaleEffect(down ? 0.97 : 1)
             .background {
-                shape.fill(f.face.count == 4
-                           ? LinearGradient(stops: [.init(color: f.face[0], location: 0), .init(color: f.face[1], location: 0.18),
-                                                    .init(color: f.face[2], location: 0.8), .init(color: f.face[3], location: 1)],
-                                            startPoint: .top, endPoint: .bottom)
-                           : LinearGradient(colors: f.face, startPoint: .top, endPoint: .bottom))
-                // The light that catches the top edge.
-                shape.stroke(Color.white.opacity(tone == .dark ? 0.14 : 0.4), lineWidth: 1)
-                    .mask(alignment: .top) { Rectangle().frame(height: 2) }
-                    .padding(0.5)
+                KeyFace(finish: finish, radius: cap == .round ? height / 2 : min(6, height / 4), circle: cap == .round,
+                        down: down || (on && tone == .dark), enabled: enabled)
             }
-            .overlay(shape.stroke(HW.line, lineWidth: 1))
-            .offset(y: down ? 2 : 0)
-            .background {
-                shape.fill(HW.line).padding(-0.5).offset(y: 4)
-                shape.fill(f.side).offset(y: 3)
-            }
-            .padding(.bottom, 4)
-            .opacity(enabled ? 1 : 0.42)
+            .padding(KeyFace.gap)
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.05), value: down)
+            .animation(.easeOut(duration: 0.08), value: down)
     }
 }
 
@@ -324,6 +403,8 @@ struct HWKey: View {
     var height: CGFloat = 34
     /// The shortcut beside the icon, for keys pressed all day.
     var showsKeys = false
+    /// A line through the icon: what it stands for is off.
+    var struck = false
     let action: () -> Void
     @AppStorage(HWKey.namesKey) private var names = false
 
@@ -334,8 +415,9 @@ struct HWKey: View {
                 action()
             } label: {
                 HStack(spacing: 7) {
-                    HWIconView(icon: icon, size: iconSize, pale: tone == .pale,
-                               plain: tone != .pale && tone != .dark)
+                    HWIconView(icon: icon, size: iconSize, plain: [.main, .time, .pick, .reject].contains(tone) || struck)
+                        .opacity(struck ? 0.55 : 1)
+                        .overlay { if struck { Capsule().frame(width: 1.6, height: iconSize + 3).rotationEffect(.degrees(-45)) } }
                         .offset(x: icon == .play ? 1 : 0)
                     if showsKeys, let keys {
                         Text(keys).font(Theme.Typography.system(11)).opacity(0.8)
@@ -372,7 +454,7 @@ struct HWWordKey: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if let icon { HWIconView(icon: icon, size: 17, pale: tone == .pale) }
+                if let icon { HWIconView(icon: icon, size: 17) }
                 Text(title).font(Theme.Typography.system(13)).lineLimit(1)
             }
             .padding(.horizontal, 11)
@@ -384,7 +466,7 @@ struct HWWordKey: View {
 
 // MARK: - The main key
 
-/// The wide orange key as a picture: the frame leaves here and lands on the disc. The disc holds Resolve's
+/// The main key, lit all over, as a picture: the frame leaves here and lands on the disc. The disc holds Resolve's
 /// own icon when Resolve is installed on this Mac, and a plain mark when it is not.
 struct SendKey: View {
     /// How many clips go; above one it is shown on a small screen.

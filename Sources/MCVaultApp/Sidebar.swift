@@ -566,12 +566,12 @@ struct Sidebar: View {
         .overlay(alignment: .bottomTrailing) {
             if !scanning, !empty {
                 Button { model.catalogueDrive(name) } label: {
-                    Text("Scan").font(Theme.Typography.system(11)).padding(.horizontal, 8)
+                    Text("Scan").font(Theme.Typography.system(11)).padding(.horizontal, 6)
                 }
                 .buttonStyle(HWKeyStyle(height: 19))
                 .disabled(model.refreshing)
                 .help("Read \(name) and add its clips to the library")
-                .padding(.trailing, 9)
+                .padding(.trailing, 5)
                 .padding(.bottom, 4)
             }
         }

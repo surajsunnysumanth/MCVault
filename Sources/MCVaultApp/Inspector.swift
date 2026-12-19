@@ -957,22 +957,21 @@ struct Transport: View {
     let onPlay: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             HWKey(icon: playing ? .pause : ended ? .refresh : .play, name: playing ? "Pause" : "Play", help: playHelp,
-                  tone: .time, cap: .round, iconSize: 16, action: onPlay)
+                  tone: .time, cap: .round, on: playing, iconSize: 16, action: onPlay)
                 .disabled(!enabled)
             HWKey(icon: .stop, name: "Stop", help: loaded ? "Close the player and go back to the still"
                       : "Nothing is loaded until you press play", cap: .round, iconSize: 14) { model.stopPreview() }
                 .disabled(!loaded)
             HWKey(icon: .sound, name: muted ? "Sound is off" : "Sound is on",
                   help: muted ? "Sound is off for previews. Click to hear the clip's audio"
-                              : "Previews play their sound. Click to mute", cap: .round, on: muted, iconSize: 16, action: onMute)
-                .opacity(muted ? 0.6 : 1)
+                              : "Previews play their sound. Click to mute", cap: .round, iconSize: 16, struck: muted, action: onMute)
             Spacer(minLength: 2)
             // A stock movie was not recorded in a log curve, and some log curves have no transform here: then
             // there is nothing to switch to.
             if !clip.isStock, clip.kind != .movie || DirectLogCST.profile(
-                filename: (clip.path as NSString).lastPathComponent, colorSpace: clip.colorSpace, transfer: clip.transfer) != nil { LogSwitch(model: model, movie: clip.kind == .movie) }
+                filename: (clip.path as NSString).lastPathComponent, colorSpace: clip.colorSpace, transfer: clip.transfer) != nil { LogSwitch(model: model, movie: clip.kind == .movie).fixedSize() }
             EnlargeKey(clip: clip, model: model)
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -1239,8 +1238,8 @@ private struct LiveInstrument: View {
 
 // MARK: - Tools and review
 
-/// What can be done to the clip. Dark keys adjust it; pale keys make or move files, with red on the one that
-/// takes the original away and green on the one that leaves it.
+/// What can be done to the clip. Matte keys adjust it; the tiles on the screen make or move files, with red on
+/// the one that takes the original away and green on the one that leaves it.
 private struct ToolKeys: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
@@ -1269,32 +1268,37 @@ private struct ToolKeys: View {
     var body: some View {
         let busy = model.moveProgress != nil, n = bulk.count, many = bulk.isBulk
         let what = many ? "these \(n) clips" : "this clip"
-        HStack(spacing: 8) {
-            HWKey(icon: .rotateLeft, name: many ? "Rotate the \(n) posters left" : "Rotate poster left", short: "Left", keys: "⌘[") {
+        HStack(alignment: .top, spacing: 6) {
+            HWKey(icon: .rotateLeft, name: many ? "Rotate the \(n) posters left" : "Rotate poster left", short: "Left", keys: "⌘[", width: 41, height: 41) {
                 model.rotateSelection(turns: -1)
             }
-            HWKey(icon: .rotateRight, name: many ? "Rotate the \(n) posters right" : "Rotate poster right", short: "Right", keys: "⌘]") {
+            HWKey(icon: .rotateRight, name: many ? "Rotate the \(n) posters right" : "Rotate poster right", short: "Right", keys: "⌘]", width: 41, height: 41) {
                 model.rotateSelection(turns: 1)
             }
+            HStack(alignment: .top, spacing: 0) {
             HWKey(icon: .still, name: "Save a DNG still", short: "Still",
                   help: many ? "Choose one clip to save a still from it" : noRawReason ?? "Capture this frame as a full-frame DNG",
-                  tone: .pale) { model.exportDNG(clip) }
+                  tone: .tile) { model.exportDNG(clip) }
                 .disabled(many || offline || noRawReason != nil)
             HWKey(icon: .proxy, name: "Make proxies", short: "Proxy", keys: "⇧⌘P",
-                  help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .pale) {
+                  help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .tile) {
                 model.showProxy = true
             }
             .disabled(noProxyReason != nil)
             HWKey(icon: .move, name: "Move to a folder", short: "Move", keys: "⇧⌘M",
-                  help: busy ? "A file operation is already running" : "Move \(what) to another folder or volume", tone: .pale) {
+                  help: busy ? "A file operation is already running" : "Move \(what) to another folder or volume", tone: .tileRemove) {
                 model.chooseMoveDestination(for: model.actionIds(for: clip))
             }
             .disabled(offline || busy)
             HWKey(icon: .copy, name: "Copy to a folder", short: "Copy", keys: "⇧⌘D",
-                  help: busy ? "A file operation is already running" : "Copy \(what) to another folder or volume", tone: .pale) {
+                  help: busy ? "A file operation is already running" : "Copy \(what) to another folder or volume", tone: .tileAdd) {
                 model.chooseCopyDestination(for: model.actionIds(for: clip))
             }
             .disabled(offline || busy)
+            }
+            .padding(3)
+            .glass()
+            .screen()
         }
     }
 }
