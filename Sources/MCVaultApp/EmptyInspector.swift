@@ -42,9 +42,7 @@ struct EmptyInspector: View {
                 .padding(.bottom, 16)
             }
             .scrollIndicators(.never)
-            // The Send that has nothing to send: graphite, never a dim orange.
-            SendButton(title: "Send to Resolve…", routing: "No clip", enabled: false,
-                       help: "Pick a clip to send it to Resolve") {}
+            SendKey(count: 0, enabled: false, help: "Pick a clip to send it to Resolve") {}
                 .padding(.horizontal, EmptyMetrics.padH)
                 .padding(.top, 16)
                 .padding(.bottom, 18)
@@ -140,7 +138,7 @@ private struct WhereClipsLive: View {
         let offline = model.isOffline(v.name)
         let internalDisk = v.name == Sidebar.bootVolume
         return HStack(spacing: EmptyMetrics.volGap) {
-            LED(state: offline ? .warn : .ok)
+            LineDot(colour: model.lineColour(v.name), hollow: offline, size: 9)
             VStack(alignment: .leading, spacing: 0) {
                 // Same name as the sidebar: an aliased location must not revert here.
                 Text(model.displayVolume(v.name))
@@ -149,7 +147,7 @@ private struct WhereClipsLive: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Rectangle().fill(Theme.Surface.hairline)
-                        Rectangle().fill(offline ? Theme.Status.warning : Theme.Text.secondary)
+                        Rectangle().fill(model.lineColour(v.name))
                             .frame(width: geo.size.width * fraction)
                     }
                 }

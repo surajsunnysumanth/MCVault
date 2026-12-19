@@ -512,7 +512,7 @@ private struct DrawerFrame: View {
         }
         .frame(width: width, height: height)
         .clipShape(shape)
-        .overlay { if selected { shape.strokeBorder(Theme.Signal.fill, lineWidth: 2) } }
+        .overlay { if selected { shape.strokeBorder(Color.white, lineWidth: 2) } }
         .contentShape(shape)
         .onHover { hover = $0 }
         .onTapGesture {
@@ -586,10 +586,10 @@ private struct DayPanel: View {
                 }
                 .padding(.top, 14)
             } else {
-                Readouts(items: [
+                DotReadouts(items: [
                     .init(value: "\(clips.count)", label: "Clips"),
-                    .init(value: frames.formatted(), label: "Frames"),
-                    .init(value: String(format: "%.1f s", clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }), label: "Duration"),
+                    .init(value: "\(frames)", label: "Frames"),
+                    .init(value: String(format: "%.1f", clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }), label: "Seconds"),
                     .init(value: fpsSet.count > 1 ? "MIXED" : (fpsSet.first ?? "—"), label: "FPS",
                           tone: fpsSet.count > 1 ? .warn : .normal),
                 ])

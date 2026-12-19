@@ -9,13 +9,13 @@ import MCRAWCore
 /// widths are clamped: `LibraryView` draws what `resolve` returns, and a hairline drag goes through
 /// `dragRange`, so the two cannot disagree.
 ///
-/// Each pane has a remembered width (Aperture's 208 and 392 until a hairline is dragged). They are drawn
+/// Each pane has a remembered width (`Theme.Layout` until a seam is dragged). They are drawn
 /// at those widths while the browser still gets the list's natural width; when the window is narrower than
-/// that, the inspector yields first, down to 300, then the sidebar, down to 180. Below that the browser
+/// that, the inspector yields first, down to 300, then the sidebar, down to 208. Below that the browser
 /// takes what is left and the list scrolls sideways. Nothing is forgotten: when the window grows, the
 /// panes return to their remembered widths.
 struct PaneLayout: Equatable {
-    static let sidebarRange: ClosedRange<CGFloat> = 180 ... 380
+    static let sidebarRange: ClosedRange<CGFloat> = 208 ... 380
     static let inspectorRange: ClosedRange<CGFloat> = 300 ... 620
     /// Window width that is not a pane or the browser: Aperture has no gutters, only the two hairlines
     /// that are also the resize handles.
@@ -65,6 +65,19 @@ extension View {
     }
 }
 
+/// Runs the body's colour up behind the title bar, so the window is one piece.
+private struct WindowBody: NSViewRepresentable {
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            window?.titlebarAppearsTransparent = true
+            window?.titleVisibility = .hidden
+            window?.backgroundColor = Theme.color("#2e3031")
+        }
+    }
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct LibraryView: View {
     @ObservedObject var model: LibraryModel
     /// The remembered pane widths: Aperture's until a hairline is dragged. What is drawn is
@@ -76,7 +89,8 @@ struct LibraryView: View {
         GeometryReader { geo in
             panes(window: geo.size.width)
         }
-        .background(Theme.Surface.page)
+        .background(HW.body)
+        .background(WindowBody())
         .foregroundStyle(Theme.Text.primary)
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model).apertureSheet() }
@@ -103,43 +117,43 @@ struct LibraryView: View {
         }
     }
 
-    /// Aperture's window (`.win`): the flat graphite sidebar down the full height, then the toolbar across
-    /// the browser and inspector, the full-bleed contact sheet, and the inspector as an instrument panel.
-    /// No gutters and no cards: the panes meet at hairlines, and each hairline is also its resize handle.
-    /// The activity dock is now the status capsule floating at the foot of the browser.
+    /// One body: the header across the top, then the left column, the clips and the panel. The columns meet at
+    /// seams, and each seam is also its resize handle. The coloured lines are drawn over all of it.
     private func panes(window: CGFloat) -> some View {
         let layout = PaneLayout.resolve(window: window, sidebar: sidebarWidth, inspector: inspectorWidth)
-        return HStack(spacing: 0) {
-            Sidebar(model: model)
-                .frame(width: layout.sidebar)
-                .paneClip()
+        return VStack(spacing: 0) {
+            HeaderBar(model: model)
+            HStack(spacing: 0) {
+                Sidebar(model: model)
+                    .frame(width: layout.sidebar)
+                    .paneClip()
 
-            PaneResizer(width: layout.sidebar,
-                        range: PaneLayout.dragRange(sidebar: true, window: window, otherWanted: inspectorWidth),
-                        direction: 1) { sidebarWidth = $0 }
-                .zIndex(2)
+                PaneResizer(width: layout.sidebar,
+                            range: PaneLayout.dragRange(sidebar: true, window: window, otherWanted: inspectorWidth),
+                            direction: 1) { sidebarWidth = $0 }
+                    .zIndex(2)
 
-            VStack(spacing: 0) {
-                Toolbar(model: model)
+                BrowserCard(model: model)
+                    .layoutPriority(1)
 
-                HStack(spacing: 0) {
-                    BrowserCard(model: model)
-                        .layoutPriority(1)
+                PaneResizer(width: layout.inspector,
+                            range: PaneLayout.dragRange(sidebar: false, window: window, otherWanted: sidebarWidth),
+                            direction: -1) { inspectorWidth = $0 }
+                    .zIndex(2)
 
-                    PaneResizer(width: layout.inspector,
-                                range: PaneLayout.dragRange(sidebar: false, window: window, otherWanted: sidebarWidth),
-                                direction: -1) { inspectorWidth = $0 }
-                        .zIndex(2)
-
-                    inspector
-                        .frame(width: layout.inspector)
-                        .frame(maxHeight: .infinity)
-                        .background(Theme.Surface.card)
-                        .paneClip()
-                }
+                inspector
+                    .frame(width: layout.inspector)
+                    .frame(maxHeight: .infinity)
+                    .paneClip()
+                    .linePin(LinePins.inspector)
             }
         }
         .frame(width: window)
+        .overlayPreferenceValue(LinePins.self) { pins in
+            GeometryReader { geo in
+                LineMap(model: model, pins: pins.mapValues { geo[$0] })
+            }
+        }
     }
 
     @ViewBuilder private var inspector: some View {
@@ -178,7 +192,14 @@ struct ClipContextMenu: View {
             }
         } else if clip.kind == .mcraw {
             Button("Play in mcraw4vulkan") { model.play(clip) }
-            Button("Mount as DNG sequence") { model.mount(clip) }
+            if model.selectionCount > 1, model.selectedIds.contains(clip.id) {
+                Button("Mount \(model.selectionCount) Clips as DNG Sequences") { model.mountSelection() }
+                Button("Unmount \(model.selectionCount) Clips") { model.unmountSelection() }
+            } else if model.mount(for: clip) != nil {
+                Button("Unmount DNG sequence") { model.selectOnly(clip.id); model.unmountSelection() }
+            } else {
+                Button("Mount as DNG sequence") { model.mount(clip) }
+            }
         } else if !clip.isStock {
             Button("Play in mcraw4vulkan") { model.play(clip) }
         }
@@ -190,7 +211,10 @@ struct ClipContextMenu: View {
             Button("Send to Open Project\(what)") { model.sendToResolve([clip], newProject: false) }
             Button("Send to New Project\(what)…") { model.sendToResolve([clip], newProject: true) }
         }
-        Button("Reveal in Finder") { model.reveal(clip) }
+        Button("Reveal in Finder") {
+            let chosen = model.selectedIds.contains(clip.id) ? model.selectedClips : [clip]
+            model.revealInFinder(chosen.map(\.path))
+        }
         Divider()
         let ids = model.actionIds(for: clip)
         if clip.canDevelop {

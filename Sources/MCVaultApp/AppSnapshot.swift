@@ -31,7 +31,7 @@ import SwiftUI
 /// front, and the app's activation policy is `.prohibited` before anything is built. The PNG is
 /// 1600×1000 pixels at 1x so it lines up with the targets pixel for pixel.
 ///
-/// Without `--view`, `--snapshot` keeps its old meaning: `SidebarSnapshot`'s hand-built sidebar states.
+/// `--online "Travel SSD=1000:94"` (repeatable; GB in all, GB free) draws a made-up drive as attached.
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
@@ -117,6 +117,16 @@ enum AppSnapshot {
         if target == .calendar { pickDay(model, value("--day")) }
         // Draws a mounted volume as unplugged, for the offline tile and day badge (no disk is touched).
         if let volume = value("--offline") { model.simulateOffline([volume]) }
+        for (flag, spec) in zip(argv, argv.dropFirst()) where flag == "--online" {
+            let parts = spec.split(separator: "="), gb = parts.last?.split(separator: ":").compactMap { Int64($0) } ?? []
+            guard parts.count == 2, gb.count == 2 else { fail("--online must be <volume>=<total GB>:<free GB>") }
+            model.simulateOnline(String(parts[0]), DriveSpace(total: gb[0] * 1_000_000_000, free: gb[1] * 1_000_000_000))
+        }
+        switch value("--copies") {
+        case "only": model.filterCopies = .only; model.applyFilters()
+        case "also": model.filterCopies = .also; model.applyFilters()
+        default: break
+        }
         // The phone's destination (a remembered preference) and an Offload batch part-way through, drawn
         // over the folder's first n clips with `done` of them landed: no adb call, nothing written.
         if let folder = value("--destination") {

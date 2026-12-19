@@ -248,8 +248,13 @@ struct SheetFrame<Picture: View, Tags: View>: View {
     let anchor: Bool
     let dim: FrameDim
     let format: String
-    /// The review state after the format ("PICK · ★★★"); empty for none.
+    /// The rating after the format; empty for none.
     var state = ""
+    /// 1 is a pick, -1 a reject.
+    var flag = 0
+    /// The places it is on, and its label.
+    var dots: [(colour: Color, hollow: Bool)] = []
+    var label: Color?
     var duration: Double?
     /// The file's name and the line under it.
     let title: String
@@ -284,6 +289,7 @@ struct SheetFrame<Picture: View, Tags: View>: View {
                 Color.black.opacity(dim == .single ? 0.2 : 0.58)
             }
             if shaded { Color.black.opacity(0.35) }
+            if flag == -1 { Color.black.opacity(0.5) }
             // `.cap`: a dark gradient from the foot with the name and the readout.
             caption
                 .frame(maxHeight: .infinity, alignment: .bottom)
@@ -303,7 +309,11 @@ struct SheetFrame<Picture: View, Tags: View>: View {
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
         .overlay {
-            if selected { shape.strokeBorder(Theme.Signal.fill, lineWidth: 2) }
+            if selected {
+                // White, never a colour: every colour here already names a place or a label.
+                shape.strokeBorder(Color.white, lineWidth: dim == .multi ? 2 : 3)
+                shape.inset(by: dim == .multi ? 2 : 3).strokeBorder(HW.line, lineWidth: 1.5)
+            }
         }
         .animation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.16), value: showCaption)
         .animation(.timingCurve(0.3, 0.7, 0.2, 1, duration: 0.16), value: anchor)
@@ -312,7 +322,7 @@ struct SheetFrame<Picture: View, Tags: View>: View {
         .help("\(title)\n\(readout)")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityValue(readout)
+        .accessibilityValue((flag == 1 ? "Pick, " : flag == -1 ? "Reject, " : "") + readout)
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
     }
 
@@ -320,9 +330,15 @@ struct SheetFrame<Picture: View, Tags: View>: View {
     private func topRow(narrow: Bool) -> some View {
         HStack(alignment: .top, spacing: 0) {
             HStack(spacing: 8) {
-                Text(String(format: "%02d", index + 1))
-                    .fontWeight(.medium)
-                    .foregroundStyle(selected && dim == .single ? Theme.Signal.text : Color.white)
+                if !dots.isEmpty || label != nil {
+                    HStack(spacing: 4) {
+                        if let label { RoundedRectangle(cornerRadius: 2).fill(label).frame(width: 9, height: 9) }
+                        ForEach(Array(dots.enumerated()), id: \.offset) { LineDot(colour: $1.colour, hollow: $1.hollow) }
+                    }
+                    .padding(.horizontal, 5)
+                    .frame(height: 17)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.black.opacity(0.72)))
+                }
                 if !narrow {
                     Text(format)
                         .foregroundStyle(Color.white.opacity(0.78))
@@ -338,12 +354,23 @@ struct SheetFrame<Picture: View, Tags: View>: View {
             .layoutPriority(1)
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 4) {
-                if !narrow, let duration {
-                    Text(String(format: "%.1f s", duration))
-                        .font(Theme.Typography.mono(10.5))
-                        .foregroundStyle(Color.white)
-                        .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
+                HStack(spacing: 7) {
+                    if !narrow, let duration {
+                        Text(String(format: "%.1f s", duration))
+                            .font(Theme.Typography.mono(10.5))
+                            .foregroundStyle(Color.white)
+                            .shadow(color: .black.opacity(0.7), radius: 1, y: 1)
+                    }
+                    if flag != 0 {
+                        HWIconView(icon: flag == 1 ? .flag : .reject, size: flag == 1 ? 13 : 11, plain: true)
+                            .foregroundStyle(flag == 1 ? Color.black : HW.reject)
+                            .frame(width: 20, height: 18)
+                            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(flag == 1 ? HW.pick : Color.black.opacity(0.72)))
+                            .overlay { if flag == -1 { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(HW.reject, lineWidth: 1.5) } }
+                    }
                 }
+                .frame(height: 18)
                 tags(narrow)
             }
             .fixedSize()
@@ -387,7 +414,9 @@ struct ClipFrame: View {
     var body: some View {
         let offline = model.isOffline(clip)
         SheetFrame(index: index, size: size, selected: selected, anchor: anchor, dim: dim,
-                   format: ClipFormat.tile(clip), state: ReviewState.text(clip), duration: clip.durationS,
+                   format: ClipFormat.tile(clip), state: ReviewState.stars(clip), flag: clip.flag,
+                   dots: ([clip.volume] + model.places.others(clip.id)).map { (model.lineColour($0), model.isOffline($0)) },
+                   label: ReviewBlock.labels.first { $0.name == clip.label }?.colour, duration: clip.durationS,
                    title: (clip.path as NSString).lastPathComponent,
                    readout: offline ? "\(clip.volume) · not connected" : readout,
                    readoutInk: offline ? Theme.Status.badgeInk : Color.white.opacity(0.7), shaded: offline) {

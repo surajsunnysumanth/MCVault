@@ -4,9 +4,8 @@ import SwiftUI
 
 // MARK: - Sidebar
 //
-// Aperture's sidebar (`.side` in `design/overhaul/aperture/aperture.css`): flat graphite, mono section
-// labels, square LEDs for volume state, and neutral grey selection. Orange is reserved for the clip, never
-// for navigation.
+// The left column: what to show, where it lives, and its folders. Each list is a screen, its counts in lamps.
+// Every place has a colour, and its line runs from its row up the left edge to the clips (`LineMap`).
 
 /// The sidebar's literals (`.sec`, `.nav`, `.tree`, `.side-foot`).
 enum SidebarMetrics {
@@ -46,59 +45,21 @@ enum SidebarMetrics {
     static func symbolFont(_ box: CGFloat) -> Font { .system(size: (box * 0.8).rounded()) }
 }
 
-/// The app's identity, at the top of the sidebar, level with the toolbar: the mark, the name, and what
-/// the catalogue holds. Shared with `SidebarSnapshot` so the gallery renders the component that ships.
-struct AppHeaderRow: View {
-    var clipCount: Int? = nil
-
-    var body: some View {
-        HStack(spacing: 10) {
-            if let mark = AppMark.mark {
-                Image(nsImage: mark)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 22, height: 22)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text("MCVault")
-                    .font(Theme.Typography.display(SidebarMetrics.nameSize))
-                    .tracking(Theme.Typography.tracking(-0.01, size: SidebarMetrics.nameSize))
-                    .foregroundStyle(Theme.Text.primary)
-                MonoLabel(text: clipCount.map { "\($0.formatted()) clips catalogued" } ?? "MCRAW catalogue",
-                          size: 9, tracking: 0.06)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, 10)
-        .frame(height: SidebarMetrics.identHeight)
-    }
-}
-
-/// Under the identity row: a plain hairline. (The gradient brand rule went with the brand colour.)
-struct SidebarRule: View {
-    var body: some View {
-        Rectangle().fill(Theme.Surface.hairline)
-            .frame(height: Theme.Layout.stroke)
-            .padding(.bottom, Theme.Space.xs)
-    }
-}
-
-/// `.sec h6`: a section's mono label, with an optional control at the trailing end.
+/// A section's name, with an optional control at the trailing end.
 struct SidebarSectionHeader<Trailing: View>: View {
     let title: String
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(spacing: Theme.Space.s) {
-            MonoLabel(text: title, size: 10, tracking: 0.1)
-                .truncationMode(.tail)
+            Text(title).font(Theme.Typography.system(12)).foregroundStyle(HW.ink2).lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             trailing
         }
-        .foregroundStyle(Theme.Text.tertiary)
-        .padding(.horizontal, 10)
-        .frame(height: SidebarMetrics.sectionHeader, alignment: .top)
+        .padding(.leading, 6)
+        .padding(.trailing, 2)
+        .frame(height: SidebarMetrics.sectionHeader)
     }
 }
 
@@ -106,109 +67,131 @@ extension SidebarSectionHeader where Trailing == EmptyView {
     init(title: String) { self.init(title: title) { EmptyView() } }
 }
 
-/// `.nav svg`: a line glyph in the tertiary ink (the row brightens it when selected).
-struct SidebarGlyph: View {
-    let symbol: String
-    var selected = false
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 12.5))
-            .foregroundStyle(selected ? Theme.Text.primary : Theme.Text.tertiary)
-            .frame(width: SidebarMetrics.glyph, height: SidebarMetrics.glyph)
-    }
+/// A fine rule between two rows of a screen.
+struct ScreenRule: View {
+    var colour = HW.screenRow
+    var body: some View { Rectangle().fill(colour).frame(height: 1) }
 }
 
-/// A device row's head. A drive is an LED (green when connected, amber when not); any other device
-/// (a phone) is its glyph in the tertiary ink, amber when it cannot be used.
-struct SidebarPlate: View {
-    let symbol: String
-    var warning = false
-
-    var body: some View {
-        Group {
-            if symbol.contains("drive") {
-                LED(state: warning ? .warn : .ok)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 12))
-                    .foregroundStyle(warning ? Theme.Status.warning : Theme.Text.tertiary)
-            }
-        }
-        .frame(width: SidebarMetrics.plate, height: SidebarMetrics.plate)
-    }
-}
-
-/// The selection every sidebar row shares: `--g3`, neutral, no rail.
-private struct SidebarSelection: ViewModifier {
-    let selected: Bool
-    var radius: CGFloat = SidebarMetrics.treeRadius
-    @State private var hover = false
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(selected ? Theme.Accent.selection : (hover ? Theme.Surface.rowHover : .clear))
-            )
-            .onHover { hover = $0 }
-    }
-}
-
-extension View {
-    func sidebarSelection(_ selected: Bool, radius: CGFloat = SidebarMetrics.treeRadius) -> some View {
-        modifier(SidebarSelection(selected: selected, radius: radius))
-    }
-}
-
-/// `.nav` and `.nav.two`: leading glyph or LED, the label (and an optional mono second line), and a
-/// trailing mono count.
-struct SidebarNavRow<Leading: View>: View {
+/// One line of a screen: an icon, a name and a count in lamps. Chosen, that part of the screen is lit.
+struct ScreenRow: View {
     let title: String
-    var subtitle: String? = nil
-    var subtitleTone: Color = Theme.Text.tertiary
-    /// The trailing count or summary; nil draws nothing.
-    var detail: String? = nil
+    let icon: HWIcon
+    var iconColour: Color = HW.ink2
+    var count: String?
+    /// Words instead of a count.
+    var note: String?
     let selected: Bool
-    @ViewBuilder var leading: Leading
+    var tint: Color = HW.lamp
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                leading
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title)
-                        .font(Theme.Typography.system(13))
-                        .foregroundStyle(selected ? Theme.Text.primary : Theme.Text.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .allowsTightening(true)
-                    if let subtitle {
-                        Text(subtitle.uppercased())
-                            .font(Theme.Typography.mono(9.5))
-                            .tracking(Theme.Typography.tracking(0.06, size: 9.5))
-                            .foregroundStyle(subtitleTone)
-                            .lineLimit(1)
-                            .allowsTightening(true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let detail {
-                    // A count is never cut; the label gives way instead.
-                    Text(detail)
-                        .font(Theme.Typography.mono(11))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1)
-                        .fixedSize()
+            HStack(spacing: 8) {
+                HWIconView(icon: icon, size: 15, plain: true).foregroundStyle(iconColour)
+                Text(title).font(Theme.Typography.system(13)).foregroundStyle(HW.ink).lineLimit(1)
+                Spacer(minLength: 4)
+                if let count { DotText(text: count) }
+                if let note {
+                    Text(note).font(Theme.Typography.mono(10)).foregroundStyle(HW.ink2).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: subtitle == nil ? SidebarMetrics.navHeight : SidebarMetrics.navTwoHeight)
-            .sidebarSelection(selected)
+            .padding(.horizontal, 9)
+            .frame(height: 29)
+            .litRow(selected, tint)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// One place: its picture in its colour, its name, how many clips, and what fills it. Chosen, it opens to
+/// show the parts (`extra`).
+struct PlaceCell<Second: View, Extra: View>: View {
+    let device: DotDevice
+    let name: String
+    let colour: Color
+    var count: String?
+    var countColour: Color = HW.lamp
+    var dim = false
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder var second: Second
+    @ViewBuilder var extra: Extra
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: action) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 8) {
+                        DotPicture(rows: device.rows, pitch: 2.2, colour: colour).frame(width: 22)
+                        Text(name)
+                            .font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium))
+                            .foregroundStyle(dim ? Theme.Text.tertiary : HW.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let count { DotText(text: count, colour: countColour) }
+                    }
+                    .frame(height: 18)
+                    second
+                        .font(Theme.Typography.mono(10))
+                        .foregroundStyle(HW.ink2)
+                        .lineLimit(1)
+                        .padding(.leading, 30)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 47, alignment: .topLeading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            if selected {
+                VStack(spacing: 0) { extra }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .top) { ScreenRule(colour: colour.opacity(0.6)).padding(.horizontal, 6) }
+            }
+        }
+        .litRow(selected, colour)
+    }
+}
+
+/// A part of a chosen place: its lamps, its name and how much. One that narrows the view is a button.
+struct PlacePart: View {
+    let lamps: UsageDots
+    let title: String
+    let value: String
+    var on = false
+    var help = ""
+    var action: (() -> Void)?
+    @State private var hover = false
+
+    var body: some View {
+        let row = HStack(spacing: 8) {
+            lamps
+                .padding(2)
+                .background(RoundedRectangle(cornerRadius: 2).fill(on ? HW.screen : .clear))
+            Text(title).font(Theme.Typography.system(12)).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(value).font(Theme.Typography.mono(11)).lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(on ? HW.screen : HW.ink)
+        .padding(.horizontal, 3)
+        .frame(height: 22)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(on ? HW.lamp : hover && action != nil ? Color.white.opacity(0.11) : .clear))
+        .contentShape(Rectangle())
+        if let action {
+            Button(action: action) { row }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 }
+                .help(help)
+                .accessibilityAddTraits(on ? .isSelected : [])
+        } else {
+            row
+        }
     }
 }
 
@@ -248,60 +231,30 @@ struct KeyHint: View {
     }
 }
 
-/// `.side-foot`: Settings (also ⌘, in the menu).
+/// The foot: Settings, and a word when a newer version is out.
 struct SidebarFooter: View {
     /// The newer MCVault version, when there is one.
     var update: String?
     let onSettings: () -> Void
-    @State private var hover = false
 
     var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            Button(action: onSettings) {
-                HStack(spacing: 7) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 11.5))
-                    Text("SETTINGS")
-                        .font(Theme.Typography.mono(10))
-                        .tracking(Theme.Typography.tracking(0.06, size: 10))
-                }
-                .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hover = $0 }
-            .help("Export locations, the decoder and the cache (⌘,)")
-            Spacer(minLength: 0)
+        HStack(spacing: 10) {
+            HWKey(icon: .gear, name: "Settings", keys: "⌘,", cap: .round, action: onSettings)
+                .fixedSize()
             if let update {
                 Button(action: onSettings) {
                     HStack(spacing: 6) {
-                        Circle().fill(Theme.Status.ok).frame(width: 6, height: 6)
-                        Text("UPDATE")
-                            .font(Theme.Typography.mono(10))
-                            .tracking(Theme.Typography.tracking(0.06, size: 10))
-                            .lineLimit(1)
+                        Circle().fill(HW.pick).frame(width: 6, height: 6)
+                        Text("Update available").font(Theme.Typography.system(12)).lineLimit(1)
                     }
-                    .foregroundStyle(Theme.Status.ok)
+                    .foregroundStyle(HW.pick)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("MCVault \(update) is available. Download it from Settings (⌘,)")
-            } else {
-                KeyHint(keys: "⌘,")
             }
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-        }
-    }
-}
-
-/// The sidebar's ground: `--g1`, flat. Its right edge is the pane resizer's hairline.
-struct SidebarBackground: View {
-    var body: some View {
-        Theme.Surface.sidebar
     }
 }
 
@@ -315,36 +268,36 @@ struct Sidebar: View {
     static let bootVolume: String? =
         (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]))?.volumeName
 
+    /// Room on the left for the lines.
+    static let gutter: CGFloat = 38
+
     var body: some View {
-        VStack(spacing: 0) {
-            AppHeaderRow(clipCount: model.allClips.count)
-                .padding(.horizontal, 10)
-            SidebarRule()
+        VStack(alignment: .leading, spacing: 10) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     library
-                    savedViews.padding(.top, SidebarMetrics.sectionGap)
-                    locations.padding(.top, SidebarMetrics.sectionGap)
-                    PhonesSection(model: model).padding(.top, SidebarMetrics.sectionGap)
-                    if model.mountCount > 0 {
-                        mounted.padding(.top, SidebarMetrics.sectionGap)
-                    }
+                    savedViews.padding(.top, 8)
+                    locations.padding(.top, 8)
+                    if model.mountCount > 0 { mounted.padding(.top, 8) }
                     if model.selectedPhone != nil {
-                        phoneFolders.padding(.top, SidebarMetrics.sectionGap)
+                        phoneFolders.padding(.top, 8)
                     } else if !model.visibleFolders.isEmpty {
-                        folders.padding(.top, SidebarMetrics.sectionGap)
+                        folders.padding(.top, 8)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, Theme.Space.xs)
-                .padding(.bottom, Theme.Space.m)
+                .padding(.leading, Self.gutter)
+                .padding(.trailing, 10)
+                .padding(.vertical, 10)
             }
             .scrollIndicators(.never)
+            .linePin(LinePins.viewport)
             SidebarFooter(update: model.appUpdateAvailable ? model.appUpdate?.version : nil) {
                 model.showSettings = true
             }
+            .padding(.leading, Self.gutter)
+            .padding(.trailing, 10)
+            .padding(.bottom, 12)
         }
-        .background(SidebarBackground())
         .alert("Save view", isPresented: $savingView) {
             TextField("Collection name", text: $newViewName)
             Button("Cancel", role: .cancel) {}
@@ -359,58 +312,57 @@ struct Sidebar: View {
 
     // MARK: sections
 
-    private func addButton(help: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+    private func headerButton(_ symbol: String, help: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text("+")
-                .font(Theme.Typography.mono(11))
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: 16, height: 14)
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(HW.ink2)
+                .frame(width: 20, height: 18)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(help)
+        .accessibilityLabel(help)
     }
 
     private var library: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: "Library")
-            let all = model.showingLibrary && model.filterFlag != 1
-            SidebarNavRow(title: "All clips", detail: model.presentClipCount.formatted(), selected: all) {
-                SidebarGlyph(symbol: "film.stack", selected: all)
-            } action: {
+        VStack(spacing: 0) {
+            ScreenRow(title: "All clips", icon: .grid, count: "\(model.presentClipCount)",
+                      selected: model.showingLibrary && model.pendingDrive == nil && model.filterFlag != 1) {
                 model.showLibrary(picksOnly: false)
             }
-            let picks = model.showingLibrary && model.filterFlag == 1
-            SidebarNavRow(title: "Picks", detail: "\(model.picksCount)", selected: picks) {
-                SidebarGlyph(symbol: "flag", selected: picks)
-            } action: {
+            ScreenRule()
+            ScreenRow(title: "Picks", icon: .flag, iconColour: HW.pick, count: "\(model.picksCount)",
+                      selected: model.showingLibrary && model.pendingDrive == nil && model.filterFlag == 1) {
                 model.showLibrary(picksOnly: true)
             }
         }
+        .screen()
     }
 
     private var savedViews: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarSectionHeader(title: "Saved views") {
-                addButton(help: "Save the current filters, sort and view as a named collection") {
+                headerButton("plus", help: "Save the current filters, sort and view as a named collection") {
                     newViewName = ""
                     savingView = true
                 }
             }
-            ForEach(model.savedViews) { view in
-                SidebarNavRow(title: view.name, detail: Self.facets(of: view), selected: false) {
-                    SidebarGlyph(symbol: "bookmark")
-                } action: {
-                    model.applySavedView(view)
+            if !model.savedViews.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(model.savedViews) { view in
+                        if view.id != model.savedViews.first?.id { ScreenRule() }
+                        ScreenRow(title: view.name, icon: .keep, note: Self.facets(of: view), selected: false) {
+                            model.applySavedView(view)
+                        }
+                        .contextMenu {
+                            Button("Apply") { model.applySavedView(view) }
+                            Button("Delete view", role: .destructive) { model.deleteSavedView(view) }
+                        }
+                    }
                 }
-                .contextMenu {
-                    Button("Apply") { model.applySavedView(view) }
-                    Button("Delete view", role: .destructive) { model.deleteSavedView(view) }
-                }
-            }
-            if model.savedViews.isEmpty {
-                SidebarNote(text: "none yet")
+                .screen()
             }
         }
     }
@@ -418,95 +370,258 @@ struct Sidebar: View {
     private var locations: some View {
         VStack(alignment: .leading, spacing: 0) {
             SidebarSectionHeader(title: "Locations") {
-                addButton(help: "Catalogue a drive or folder (⌘O)", disabled: model.refreshing) {
-                    model.catalogueFolder()
-                }
-            }
-            ForEach(model.volumes) { v in
-                let offline = model.isOffline(v.name)
-                SidebarNavRow(title: model.displayVolume(v.name),
-                              subtitle: offline ? "Offline · readable" : nil,
-                              subtitleTone: Theme.Status.warning,
-                              detail: v.count == 0 ? "empty" : v.count.formatted(),
-                              selected: model.selectedPhone == nil && model.selectedVolume == v.name) {
-                    LED(state: offline ? .warn : .ok)
-                } action: {
-                    model.selectVolume(v.name)
-                }
-                .help(offline ? "\(model.displayVolume(v.name)) is not connected: its clips stay listed and readable, but cannot be played or moved" : "")
-                .clipDropTarget { model.drop($0, ontoVolume: v.name) }
-                .contextMenu {
-                    Button("Remove from Library…") { model.requestRemoveVolume(v.name) }
-                        .disabled(v.name == Self.bootVolume)
-                }
-            }
-            ForEach(model.uncataloguedVolumes, id: \.self) { name in
-                let scanning = model.scanningVolume == name
-                let empty = model.scannedEmpty.contains(name)
-                SidebarNavRow(title: model.displayVolume(name),
-                              subtitle: scanning
-                                  ? "Scanning · \(Int(model.refreshProgress * 100))%"
-                                  : (empty ? "No footage found" : "Not scanned"),
-                              subtitleTone: scanning ? Theme.Text.secondary : Theme.Text.tertiary,
-                              selected: model.pendingDrive == name) {
-                    if scanning {
-                        Spinner(size: 8, line: 1.5)
-                    } else {
-                        LED(state: .idle)
+                HStack(spacing: 0) {
+                    if !model.adbMissing {
+                        if model.phoneDiscovering {
+                            Spinner(size: 11, line: 1.5).frame(width: 20, height: 18)
+                        } else {
+                            headerButton("arrow.clockwise", help: "Look for phones again") { model.discoverPhones(force: true) }
+                        }
                     }
-                } action: {
-                    // A click says what is known; it does not start reading a card. The page it opens has a
-                    // Refresh button, so nothing long-running happens until someone asks for it.
-                    guard !scanning else { return }
-                    model.selectDrive(name)
-                }
-                .help(empty
-                      ? "\(name) was scanned and holds no camera clips. Open it to read it again."
-                      : "Open \(name): see whether it has been read, and read it if you want")
-                .contextMenu {
-                    Button(empty ? "Scan Again" : "Catalogue…") { model.catalogueDrive(name) }
-                        .disabled(scanning)
+                    headerButton("plus", help: "Catalogue a drive or folder (⌘O)", disabled: model.refreshing) {
+                        model.catalogueFolder()
+                    }
                 }
             }
-            if model.volumes.isEmpty {
-                SidebarNote(text: "no indexed locations")
+            VStack(spacing: 0) {
+                ForEach(model.drivesInOrder) { v in
+                    if v.id != model.drivesInOrder.first?.id { ScreenRule(colour: HW.screenEdge) }
+                    drive(v)
+                }
+                if !model.adbMissing {
+                    ForEach(model.offloadDevices, id: \.serial) { device in
+                        ScreenRule(colour: HW.screenEdge)
+                        if device.isUsable { phone(device) } else { lockedPhone(device) }
+                    }
+                }
+                ForEach(model.uncataloguedVolumes, id: \.self) { name in
+                    ScreenRule(colour: HW.screenEdge)
+                    newDrive(name)
+                }
+                if model.volumes.isEmpty, model.uncataloguedVolumes.isEmpty, model.offloadDevices.isEmpty {
+                    SidebarNote(text: "No locations yet").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+                }
+            }
+            .screen()
+            if let problem = model.phoneDiscoveryError { SidebarNote(text: problem).padding(.top, 4) }
+        }
+    }
+
+    private func lineColourMenu(_ place: String, current: HW.Place?) -> some View {
+        Menu("Line Colour") {
+            ForEach(HW.Place.choices, id: \.self) { c in
+                Button { model.setLineColour(c, for: place) } label: {
+                    if c == current { Label(c.name, systemImage: "checkmark") } else { Text(c.name) }
+                }
             }
         }
     }
 
-    private var folders: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: model.selectedVolume.map { "Folders · \(model.displayVolume($0))" } ?? "Folders")
-            // Preorder list flattened by the model, so only what is expanded gets built.
-            ForEach(model.visibleFolders) { node in
-                if node.depth == 0, node.id != model.visibleFolders.first?.id {
-                    Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, Theme.Space.xxs)
+    private func device(_ volume: String) -> DotDevice {
+        volume == Self.bootVolume ? .mac : model.driveSpace[volume]?.removable == true ? .card : .drive
+    }
+
+    private func clipCount(_ n: Int) -> String { n == 1 ? "1 clip" : "\(n.formatted()) clips" }
+
+    // MARK: a drive
+
+    private func drive(_ v: VolumeRow) -> some View {
+        let name = model.displayVolume(v.name), offline = model.isOffline(v.name), colour = model.lineColour(v.name)
+        let selected = model.selectedPhone == nil && model.selectedVolume == v.name
+        let space = offline ? nil : model.driveSpace[v.name], use = model.places.usage(v.name)
+        let partner = use.partners.first.map(model.lineColour) ?? HW.place(.offline)
+        return PlaceCell(device: device(v.name), name: name, colour: colour, count: "\(v.count)",
+                         countColour: offline ? HW.lampDim : HW.lamp, dim: offline, selected: selected) {
+            model.selectVolume(v.name)
+        } second: {
+            if offline {
+                Text("Not connected")
+            } else if let space {
+                let total = Double(space.total)
+                VStack(alignment: .leading, spacing: 5) {
+                    UsageDots(own: Double(use.ownBytes) / total, shared: Double(use.sharedBytes) / total,
+                              other: max(0, Double(space.total - space.free - use.ownBytes - use.sharedBytes)) / total,
+                              colour: colour, partner: partner, low: space.isLow)
+                    if !selected { freeLine(space) }
                 }
-                FolderTreeRow(node: node,
-                              selected: model.selectedPhone == nil && model.selectedFolder == node.path,
-                              offline: model.isOfflinePath(node.path),
-                              expanded: model.expandedFolders.contains(node.path),
-                              title: node.depth == 0 ? model.displayVolume(node.name) : nil) {
-                    model.selectedPhone = nil
-                    model.selectedFolder = node.path
-                    model.applyFilters()
-                } onToggle: {
-                    model.toggleFolder(node.path)
+            } else {
+                Text("Connected")
+            }
+        } extra: {
+            PlacePart(lamps: UsageDots(own: 1, colour: colour, columns: 5), title: "Only here",
+                      value: clipCount(use.ownCount), on: model.filterCopies == .only,
+                      help: "Show the clips that are on no other drive") { model.toggleCopies(.only) }
+            PlacePart(lamps: UsageDots(own: 0, shared: 1, colour: colour, partner: partner, columns: 5),
+                      title: use.partners.count == 1 ? "Also on \(model.displayVolume(use.partners[0]))" : "Also elsewhere",
+                      value: clipCount(use.sharedCount), on: model.filterCopies == .also,
+                      help: use.partners.isEmpty ? "Show the clips another drive holds too"
+                          : "Show the clips that are also on " + use.partners.map(model.displayVolume).joined(separator: ", ")) {
+                model.toggleCopies(.also)
+            }
+            if let space {
+                PlacePart(lamps: UsageDots(own: 0, other: 1, colour: colour, columns: 5), title: "Other files",
+                          value: model.roundBytes(max(0, space.total - space.free - use.ownBytes - use.sharedBytes)))
+                PlacePart(lamps: UsageDots(own: 0, colour: colour, low: space.isLow, columns: 5), title: "Free",
+                          value: model.roundBytes(space.free))
+            }
+        }
+        .linePin(v.name)
+        .help(offline ? "\(name) is not connected: its clips stay listed and readable, but cannot be played or moved"
+                      : "\(name) · \(clipCount(v.count)), \(model.bytes(v.bytes))")
+        .clipDropTarget { model.drop($0, ontoVolume: v.name) }
+        .contextMenu {
+            lineColourMenu(v.name, current: model.lineColours[v.name])
+            Button("Remove from Library…") { model.requestRemoveVolume(v.name) }
+                .disabled(v.name == Self.bootVolume)
+        }
+    }
+
+    private func freeLine(_ space: DriveSpace) -> some View {
+        HStack(spacing: 4) {
+            if space.isLow { HWIconView(icon: .warn, size: 10, plain: true) }
+            Text("\(model.roundBytes(space.free)) free")
+        }
+        .foregroundStyle(space.isLow ? HW.reject : HW.ink2)
+    }
+
+    // MARK: a phone
+
+    private func phone(_ d: AndroidOffload.Device) -> some View {
+        let name = LibraryModel.phoneName(d), selected = model.selectedPhone == d.serial
+        let shares = model.phoneShares(d.serial), space = model.phoneStorage[d.serial]
+        let colour = model.phoneLineColour(d.serial), partner = shares?.drive.map(model.lineColour) ?? HW.place(.blue)
+        let n = Double(max(1, (shares?.new ?? 0) + (shares?.known ?? 0)))
+        // adb names a network phone `host:port`; anything else came over the cable.
+        let way = d.wireless ? "by Wi-Fi" : d.serial.contains(":") ? "by network" : "by cable"
+        let fresh = model.phoneNew[d.serial].flatMap { $0.count > 0 ? model.newSinceText($0) : nil }
+        let refresh = { model.discoverPhones(force: true); if selected { model.reloadPhoneFolder() } }
+        return PlaceCell(device: .phone, name: name, colour: colour, count: shares.map { $0.new > 0 ? "+\($0.new)" : "0" },
+                         countColour: shares?.new == 0 ? HW.lampDim : HW.lamp, selected: selected) {
+            model.selectPhone(d.serial)
+        } second: {
+            VStack(alignment: .leading, spacing: 5) {
+                if let shares, shares.new + shares.known > 0 {
+                    UsageDots(own: Double(shares.new) / n, shared: Double(shares.known) / n, colour: colour, partner: partner)
                 }
-                .clipDropTarget { model.drop($0, ontoFolder: node.path) }
-                // A folder can be renamed where it is named. The volume root (depth 0) is not a folder the app
-                // owns, so the menu is offered for the ones under it only.
-                .contextMenu {
-                    if node.depth > 0 {
-                        Button("Rename Folder…") { model.requestRenameFolder(node.path) }
-                        Button("Move Folder to Trash…") { model.requestDeleteFolder(node.path) }
-                            .disabled(model.moveProgress != nil || model.offloadRunning)
-                    }
-                    Button("Reveal in Finder") { model.revealInFinder([node.path]) }
+                if !selected { Text(shares.map { $0.new > 0 ? "\($0.new) new, \(way)" : "Nothing new, \(way)" } ?? "Connected \(way)") }
+            }
+        } extra: {
+            if let shares {
+                PlacePart(lamps: UsageDots(own: 1, colour: colour, columns: 5), title: "New", value: clipCount(shares.new))
+                PlacePart(lamps: UsageDots(own: 0, shared: 1, colour: colour, partner: partner, columns: 5),
+                          title: shares.drive.map { "Already on \(model.displayVolume($0))" } ?? "In the library",
+                          value: clipCount(shares.known))
+            }
+            if let space {
+                PlacePart(lamps: UsageDots(own: 0, colour: colour, columns: 5), title: "Free", value: model.roundBytes(space.free))
+            }
+        }
+        .linePin(d.serial)
+        .help([name, way, space.map { "\(model.bytes($0.free)) free of \(model.bytes($0.total))" }, fresh]
+            .compactMap { $0 }.joined(separator: " · "))
+        .contextMenu {
+            Button("Refresh", action: refresh)
+            lineColourMenu(d.serial, current: model.lineColours[d.serial] ?? .purple)
+            // adb can only drop a phone it reached over the network; a USB phone is unplugged by hand.
+            if d.serial.contains(":") {
+                Button("Disconnect") {
+                    let serial = d.serial
+                    Task.detached { try? AndroidOffload.disconnect(serial: serial) }
+                    if selected { model.leavePhone() }
+                    model.discoverPhones(force: true)
                 }
             }
+        }
+    }
+
+    /// Attached, but locked or not trusted yet.
+    private func lockedPhone(_ d: AndroidOffload.Device) -> some View {
+        let iPhone = IPhone.isIPhone(d.serial)
+        return PlaceCell(device: .phone, name: LibraryModel.phoneName(d), colour: HW.place(.offline), dim: true, selected: false) {
+            model.discoverPhones(force: true)
+        } second: {
+            Text(!iPhone && d.state == "unauthorized" ? "Accept the USB debugging prompt" : d.state).foregroundStyle(HW.amber)
+        } extra: {}
+        .help(iPhone ? IPhone.help(for: d.state)
+                     : "Unlock the phone and accept the USB debugging prompt, then click here to look again")
+    }
+
+    // MARK: a drive that has not been read
+
+    private func newDrive(_ name: String) -> some View {
+        let scanning = model.scanningVolume == name, empty = model.scannedEmpty.contains(name), colour = model.lineColour(name)
+        return PlaceCell(device: device(name), name: model.displayVolume(name), colour: colour,
+                         count: scanning ? "\(Int(model.refreshProgress * 100))%" : empty ? "0" : nil,
+                         countColour: scanning ? HW.lamp : HW.lampDim, selected: model.pendingDrive == name) {
+            // A click says what is known; it does not start reading a card. Scan does.
+            guard !scanning else { return }
+            model.selectDrive(name)
+        } second: {
+            if scanning {
+                HStack(spacing: 7) { DotMeter(value: model.refreshProgress, colour: colour); Text("Scanning") }
+            } else {
+                Text(empty ? "No footage found" : "Not scanned")
+            }
+        } extra: {}
+        .overlay(alignment: .bottomTrailing) {
+            if !scanning, !empty {
+                Button { model.catalogueDrive(name) } label: {
+                    Text("Scan").font(Theme.Typography.system(11)).padding(.horizontal, 8)
+                }
+                .buttonStyle(HWKeyStyle(height: 19))
+                .disabled(model.refreshing)
+                .help("Read \(name) and add its clips to the library")
+                .padding(.trailing, 9)
+                .padding(.bottom, 4)
+            }
+        }
+        .linePin(name)
+        .help(empty
+              ? "\(name) was scanned and holds no camera clips. Open it to read it again."
+              : "Open \(name): see whether it has been read, and read it if you want")
+        .contextMenu {
+            Button(empty ? "Scan Again" : "Catalogue…") { model.catalogueDrive(name) }
+                .disabled(scanning)
+            lineColourMenu(name, current: model.lineColours[name])
+        }
+    }
+
+    // MARK: folders
+
+    private var folders: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarSectionHeader(title: model.selectedVolume.map { "Folders, \(model.displayVolume($0))" } ?? "Folders")
+            // Preorder list flattened by the model, so only what is expanded gets built.
+            LazyVStack(spacing: 0) {
+                ForEach(model.visibleFolders) { node in
+                    if node.id != model.visibleFolders.first?.id { ScreenRule() }
+                    let volume = model.volumeName(forFolder: node.path) ?? Self.bootVolume ?? ""
+                    FolderTreeRow(node: node,
+                                  selected: model.selectedPhone == nil && model.selectedFolder == node.path,
+                                  offline: model.isOfflinePath(node.path),
+                                  expanded: model.expandedFolders.contains(node.path),
+                                  colour: model.lineColour(volume),
+                                  title: node.depth == 0 ? model.displayVolume(node.name) : nil) {
+                        model.selectedPhone = nil
+                        model.selectedFolder = node.path
+                        model.applyFilters()
+                    } onToggle: {
+                        model.toggleFolder(node.path)
+                    }
+                    .clipDropTarget { model.drop($0, ontoFolder: node.path) }
+                    // A folder can be renamed where it is named. The volume root (depth 0) is not a folder the app
+                    // owns, so the menu is offered for the ones under it only.
+                    .contextMenu {
+                        if node.depth > 0 {
+                            Button("Rename Folder…") { model.requestRenameFolder(node.path) }
+                            Button("Move Folder to Trash…") { model.requestDeleteFolder(node.path) }
+                                .disabled(model.moveProgress != nil || model.offloadRunning)
+                        }
+                        Button("Reveal in Finder") { model.revealInFinder([node.path]) }
+                    }
+                }
+            }
+            .screen()
         }
     }
 
@@ -514,53 +629,47 @@ struct Sidebar: View {
     /// that hold clips. Everything at or under the source folder opens in the browser.
     private var phoneFolders: some View {
         let tree = model.phoneTree
+        let colour = model.selectedPhone.map(model.phoneLineColour) ?? HW.place(.purple)
         return VStack(alignment: .leading, spacing: 0) {
-            SidebarSectionHeader(title: "Folders · Phone")
-            ForEach(tree) { node in
-                let reachable = model.phoneReachable(node.path)
-                FolderTreeRow(node: node, selected: model.phoneFolder == node.path, offline: false,
-                              expanded: node.hasChildren, rootSymbol: "smartphone") {
-                    if reachable { model.openPhoneFolder(node.path) }
-                } onToggle: {}
-                .help(reachable ? "Open \(node.name)" : "Above the phone's source folder")
+            SidebarSectionHeader(title: "Folders, " + (model.selectedDevice.map(LibraryModel.phoneName) ?? "phone"))
+            VStack(spacing: 0) {
+                ForEach(tree) { node in
+                    if node.id != tree.first?.id { ScreenRule() }
+                    let reachable = model.phoneReachable(node.path)
+                    FolderTreeRow(node: node, selected: model.phoneFolder == node.path, offline: false,
+                                  expanded: node.hasChildren, colour: colour) {
+                        if reachable { model.openPhoneFolder(node.path) }
+                    } onToggle: {}
+                    .help(reachable ? "Open \(node.name)" : "Above the phone's source folder")
+                }
+                if tree.isEmpty {
+                    SidebarNote(text: "Listing the phone…").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                }
             }
-            if tree.isEmpty { SidebarNote(text: "listing the phone…") }
+            .screen()
         }
     }
 
-    /// MOUNTED: a count and one action. The equipment list lives in a sheet, so the sidebar never grows
-    /// with the number of mounts and the rows have room to say what they serve.
+    /// Mounted: a count and one action. The list lives in a sheet, so the sidebar never grows with the number
+    /// of mounts and the rows have room to say what they serve.
     private var mounted: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: Theme.Space.s) {
-                Button {
-                    showMounted = true
-                } label: {
-                    MonoLabel(text: "Mounted · \(model.mountCount)", size: 10, tracking: 0.1)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        HStack(spacing: 0) {
+            ScreenRow(title: "Mounted", icon: .seq, count: "\(model.mountCount)", selected: false) { showMounted = true }
                 .help("Show every mounted DNG sequence")
-
-                Spacer(minLength: 0)
-
-                Button {
-                    model.unmountEverything()
-                } label: {
-                    Image(systemName: "eject.fill")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .frame(width: SidebarMetrics.disclosureBox, height: SidebarMetrics.disclosureBox)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(model.unmountingCount > 0)
-                .help("Unmount every DNG sequence")
+            Rectangle().fill(HW.screenRow).frame(width: 1, height: 29)
+            Button { model.unmountEverything() } label: {
+                Image(systemName: "eject.fill")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(HW.ink2)
+                    .frame(width: 32, height: 29)
+                    .contentShape(Rectangle())
             }
-            .foregroundStyle(Theme.Text.tertiary)
-            .padding(.horizontal, 10)
-            .frame(height: SidebarMetrics.sectionHeader, alignment: .top)
+            .buttonStyle(.plain)
+            .disabled(model.unmountingCount > 0)
+            .help("Unmount every DNG sequence")
+            .accessibilityLabel("Unmount every DNG sequence")
         }
+        .screen()
     }
 
     /// What a saved view constrains, in the order the filter bar reads ("Lens · Device").
@@ -570,13 +679,13 @@ struct Sidebar: View {
         let parts: [(Bool, String)] = [
             (s.volume != nil, "Volume"), (s.folder != nil, "Folder"), (s.lens != nil, "Lens"),
             (s.device != nil, "Device"), (s.fps != nil, "Frame rate"), (s.resolution != nil, "Resolution"),
-            (s.day != nil, "Day"), (s.tag != nil, "Tag"), (s.minRating > 0, "Rating"), (s.flag != nil, "Flag"),
+            (s.day != nil, "Day"), (s.tag != nil, "Tag"), (s.minRating > 0, "Rating"), (s.flag != nil, "Flag"), (s.copies != nil, "Copies"),
             (!s.search.isEmpty, "Search"),
         ]
         let set = parts.filter(\.0).map(\.1)
         guard !set.isEmpty else { return nil }
-        // Two names and a remainder: the summary is fixed-width, so it must stay short.
-        return set.prefix(2).joined(separator: " · ") + (set.count > 2 ? " +\(set.count - 2)" : "")
+        // One name and a remainder: the row is narrow, and the view's own name matters more.
+        return set[0] + (set.count > 1 ? " +\(set.count - 1)" : "")
     }
 }
 
@@ -860,75 +969,58 @@ struct EquipmentButton: View {
     }
 }
 
-/// `.tree .nav`: one folder. The volume root carries its chevron and subtotal; a dated folder name is set
-/// in mono, so a column of `20251213`s lines up by construction.
+/// One folder. A drive's own row carries its line dot; a folder is indented under it. A name made only of
+/// digits is set in mono, so a column of `20251213`s lines up by construction.
 struct FolderTreeRow: View {
     let node: FolderNode
     let selected: Bool
     let offline: Bool
     let expanded: Bool
-    /// The root's glyph when it is not a volume (a phone's storage).
-    var rootSymbol: String? = nil
+    var colour: Color = HW.ink2
     /// What to print instead of `node.name` — used to show a volume under its display alias while the path
     /// underneath stays the real one.
     var title: String? = nil
     let onSelect: () -> Void
     let onToggle: () -> Void
 
-    private var indent: CGFloat { SidebarMetrics.treeLead + CGFloat(node.depth) * Theme.Layout.treeInset }
     private var isRoot: Bool { node.depth == 0 }
     private var name: String { title ?? node.name }
-    /// `.tree .l2`: a name made only of digits and separators reads best in mono.
     private var numeric: Bool { !name.isEmpty && name.allSatisfy { $0.isNumber || $0 == "_" || $0 == "-" } }
 
-    private var icon: String? {
-        if isRoot { return offline ? nil : rootSymbol }
-        return expanded && node.hasChildren ? "folder.fill" : "folder"
-    }
-
     var body: some View {
-        HStack(spacing: SidebarMetrics.treeGap) {
+        HStack(spacing: 4) {
             Button(action: onToggle) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .frame(width: 12, height: Theme.Layout.folderRow)
-                    .foregroundStyle(node.hasChildren ? Theme.Text.tertiary : Color.clear)
+                    .frame(width: 14, height: 27)
+                    .foregroundStyle(node.hasChildren ? HW.ink2 : Color.clear)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!node.hasChildren)
+            .accessibilityLabel(expanded ? "Close \(name)" : "Open \(name)")
+            .accessibilityHidden(!node.hasChildren)
 
             Button(action: onSelect) {
-                HStack(spacing: SidebarMetrics.treeGap + 2) {
-                    if isRoot && offline {
-                        LED(state: .warn)
-                    } else if let icon {
-                        Image(systemName: icon)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(selected ? Theme.Text.primary : Theme.Text.tertiary)
-                            .frame(width: SidebarMetrics.treeGlyph)
-                    }
+                HStack(spacing: 7) {
+                    if isRoot { LineDot(colour: colour, hollow: offline) }
                     Text(name)
-                        .font(numeric && !isRoot ? Theme.Typography.mono(11.5) : Theme.Typography.system(12.5))
-                        .foregroundStyle(selected ? Theme.Text.primary : Theme.Text.secondary)
+                        .font(numeric && !isRoot ? Theme.Typography.mono(12) : Theme.Typography.system(13))
+                        .foregroundStyle(offline ? Theme.Text.tertiary : HW.ink)
                         .lineLimit(1)
-                        .truncationMode(.tail)
-                        .allowsTightening(true)
+                        .truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(node.subtotal.formatted())
-                        .font(Theme.Typography.mono(11))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .fixedSize()
+                    DotText(text: "\(node.subtotal)", colour: offline ? HW.lampDim : HW.lamp)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
-        .opacity(offline && !selected ? 0.5 : 1)
-        .padding(.leading, indent)
-        .padding(.trailing, 10)
-        .frame(height: Theme.Layout.folderRow)
-        .sidebarSelection(selected, radius: SidebarMetrics.treeRadius)
+        .padding(.leading, 5 + CGFloat(node.depth) * 11)
+        .padding(.trailing, 9)
+        .frame(height: 27)
+        .litRow(selected, colour)
     }
 }
