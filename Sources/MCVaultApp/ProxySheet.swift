@@ -30,138 +30,84 @@ struct ProxySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Proxy").font(.system(size: 13, weight: .medium))
+        VStack(alignment: .leading, spacing: 18) {
+            SheetTitle(icon: .proxy, title: "Proxy", note: "\(targets.count) clip\(targets.count == 1 ? "" : "s")")
 
-            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 6) {
-                GridRow {
-                    Text("Clips").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                        .frame(width: 74, alignment: .leading)
-                    Text("\(targets.count)")
-                        .font(.system(size: 11, design: .monospaced))
-                }
-                GridRow {
-                    Text("Mounted").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                        .frame(width: 74, alignment: .leading)
-                    Text("\(targets.count - unmountedCount) of \(targets.count)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(unmountedCount > 0 ? Theme.Status.warning : Theme.Text.primary)
-                }
-                GridRow {
-                    Text("Proxies").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                        .frame(width: 74, alignment: .leading)
-                    Text("\(proxiedCount) of \(targets.count)")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(proxiedCount == targets.count ? Theme.Status.ok : Theme.Text.primary)
-                }
-                if let existing {
-                    GridRow {
-                        Text("On disk").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                            .frame(width: 74, alignment: .leading)
-                        Text("\(existing.mode.title) · \(ByteCountFormatter.string(fromByteCount: existing.bytes, countStyle: .file))")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Theme.Text.secondary)
-                    }
-                }
+            DotReadouts(items: [
+                .init(value: "\(targets.count)", label: "Clips"),
+                .init(value: "\(targets.count - unmountedCount)", label: "Mounted", tone: unmountedCount > 0 ? .warn : .normal),
+                .init(value: "\(proxiedCount)", label: "With a proxy"),
+            ])
+            if let existing {
+                Text("This clip has one: \(existing.mode.title), \(model.bytes(existing.bytes)).")
+                    .font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
+                    .padding(.top, -10).padding(.leading, 4)
             }
 
-            Divider()
-
-            VStack(spacing: 8) {
+            Board(title: "What it is for") {
                 ForEach(ProxyMode.allCases) { candidate in
-                    modeCard(candidate)
+                    BoardChoice(title: candidate.title, detail: candidate.blurb, on: mode == candidate,
+                                first: candidate == ProxyMode.allCases.first) { mode = candidate }
                 }
             }
 
-            VStack(alignment: .leading, spacing: 5) {
+            Board(title: "How it is saved") {
+                BoardRow(title: "Save to", detail: destination, first: true) {
+                    ApertureSegmented(options: ProxyStorage.allCases.map { ($0, $0.title) },
+                                      selection: Binding(get: { storage }, set: { storage = $0; ProxyBuilder.setStorage($0) }),
+                                      height: 28, segmentWidth: 128)
+                }
+                // The raw bake's codec, beside the placement because it is the other half of "what lands on
+                // disk": measured on one 195-frame 4K portrait clip, 422 wrote 675 MB, LT 483 MB and Proxy
+                // 205 MB, with frame means and percentiles identical to 0.03 luma. The setting is shared with
+                // `mcindex proxy codec`, so the CLI and this panel cannot disagree.
+                if mode == .matchRaw {
+                    BoardRow(title: "ProRes", detail: "675, 483 or 205 MB for 8 s of 4K") {
+                        ApertureSegmented(options: RawProxyBaker.Codec.allCases.map { ($0, $0.title.replacingOccurrences(of: "ProRes ", with: "")) },
+                                          selection: Binding(get: { codec }, set: { codec = $0; ProxyBuilder.setCodec($0) }),
+                                          height: 28, segmentWidth: 74)
+                    }
+                }
+            } note: {
+                if mode == .matchRaw, unmountedCount > 0 {
+                    Text(unmountedCount == targets.count
+                         ? "Matching the raw reads the DNG frames. Mount the clips first."
+                         : "\(unmountedCount) of these are not mounted and will be skipped.")
+                        .foregroundStyle(HW.amber)
+                }
+            }
+
+            if model.proxyBusy || !model.proxyStatus.isEmpty {
                 HStack(spacing: 10) {
-                    Text("Save to").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                        .frame(width: 74, alignment: .leading)
-                    Picker("", selection: $storage) {
-                        ForEach(ProxyStorage.allCases) { option in
-                            Text(option.title).tag(option)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .onChange(of: storage) { _, chosen in ProxyBuilder.setStorage(chosen) }
+                    if model.proxyBusy { DotMeter(value: model.proxyProgress, colour: HW.main) }
+                    Text(model.proxyStatus).font(Theme.Typography.system(12)).foregroundStyle(HW.ink)
+                        .lineLimit(2).truncationMode(.middle)
                 }
-                Text(destination)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .lineLimit(1).truncationMode(.middle)
-                    .padding(.leading, 84)
-            }
-
-            // The raw bake's codec, beside the placement because it is the other half of "what lands on
-            // disk": measured on one 195-frame 4K portrait clip, 422 wrote 675 MB, LT 483 MB and Proxy
-            // 205 MB, with frame means and percentiles identical to 0.03 luma. The setting is shared with
-            // `mcindex proxy codec`, so the CLI and this panel cannot disagree.
-            if mode == .matchRaw {
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 10) {
-                        Text("Codec").font(.system(size: 11)).foregroundStyle(Theme.Text.tertiary)
-                            .frame(width: 74, alignment: .leading)
-                        Picker("", selection: $codec) {
-                            ForEach(RawProxyBaker.Codec.allCases, id: \.self) { option in
-                                Text(option.title.replacingOccurrences(of: "ProRes ", with: "")).tag(option)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .onChange(of: codec) { _, chosen in ProxyBuilder.setCodec(chosen) }
-                    }
-                    Text("675 MB · LT 483 MB · Proxy 205 MB, same 195-frame 4K clip")
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .padding(.leading, 84)
-                }
-            }
-
-            if mode == .matchRaw, unmountedCount > 0 {
-                Text(unmountedCount == targets.count
-                     ? "Matching the raw reads the DNG frames — mount the clips first."
-                     : "\(unmountedCount) of these are not mounted and will be skipped.")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.Status.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if model.proxyBusy {
-                VStack(alignment: .leading, spacing: 4) {
-                    ProgressView(value: model.proxyProgress).progressViewStyle(.linear)
-                    Text(model.proxyStatus)
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-            } else if !model.proxyStatus.isEmpty {
-                Text(model.proxyStatus)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.Text.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 4)
             }
 
             HStack(spacing: 8) {
-                Button("Reveal in Resolve folder") {
+                HWKey(icon: .folder, name: "Show the proxies in Finder",
+                      help: "The folder Resolve is pointed at", width: 40, height: 30) {
                     NSWorkspace.shared.activateFileViewerSelecting([ProxyBuilder.published])
                 }
-                .font(.system(size: 10))
-                Spacer()
-                Button("Delete proxies") { model.deleteProxies() }
-                    .font(.system(size: 10))
+                HWWordKey(title: "Delete proxies", tone: .reject) { model.deleteProxies() }
                     .disabled(model.proxyBusy || proxiedCount == 0)
-                Button("Close") { dismiss() }.font(.system(size: 10))
-                Button(model.proxyBusy ? "Baking…" : "Bake") {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .buttonStyle(SheetButtonStyle(kind: .plain))
+                    .keyboardShortcut(.cancelAction)
+                Button(model.proxyBusy ? "Making…" : "Make") {
                     model.bakeProxies(mode: mode)
                 }
+                .buttonStyle(SheetButtonStyle(kind: .send))
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.proxyBusy || targets.isEmpty
                           || (mode == .matchRaw && unmountedCount == targets.count))
             }
         }
-        .padding(18)
-        .frame(width: 430)
+        .padding(20)
+        .frame(width: 520)
         .onAppear {
             // A mount can be made outside this window (the CLI, another session, a re-plugged disk), and
             // the cached id set is only refreshed on activation — which opening a sheet does not do.
@@ -184,37 +130,5 @@ struct ProxySheet: View {
         case .central:
             return ProxyBuilder.store.path
         }
-    }
-
-    private func modeCard(_ candidate: ProxyMode) -> some View {
-        let selected = mode == candidate
-        return Button {
-            mode = candidate
-        } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
-                        .font(.system(size: 11))
-                        .foregroundStyle(selected ? Theme.Accent.brand : Theme.Text.tertiary)
-                    Text(candidate.title)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.Text.primary)
-                }
-                Text(candidate.blurb)
-                    .font(.system(size: 10))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 17)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .background(selected ? Theme.Accent.selection : Theme.Surface.field)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(selected ? Theme.Accent.brand.opacity(0.55) : Theme.Surface.hairline,
-                                  lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
     }
 }

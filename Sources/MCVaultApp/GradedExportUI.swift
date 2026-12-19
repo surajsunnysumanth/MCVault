@@ -138,38 +138,19 @@ struct ExportOptionsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MonoLabel(text: count > 1 ? "Export \(count) graded movies" : "Export graded movie",
-                      size: 10, tracking: 0.12, ink: Theme.Text.secondary)
-            VStack(alignment: .leading, spacing: 6) {
+            SheetTitle(icon: .film, title: "Export", note: count > 1 ? "\(count) graded movies" : "Graded movie")
+            VStack(spacing: 0) {
                 ForEach(GradedExport.Preset.allCases) { p in
-                    Button { preset = p.rawValue } label: {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: preset == p.rawValue ? "largecircle.fill.circle" : "circle")
-                                .foregroundStyle(preset == p.rawValue ? Theme.Text.primary : Theme.Text.tertiary)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(p.title).font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
-                                    .foregroundStyle(Theme.Text.primary)
-                                Text(p.detail).font(Theme.Typography.system(Theme.Typography.caption))
-                                    .foregroundStyle(Theme.Text.tertiary)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    BoardChoice(title: p.title, detail: p.detail, on: preset == p.rawValue,
+                                first: p == GradedExport.Preset.allCases.first) { preset = p.rawValue }
                 }
             }
-            HStack(spacing: 6) {
-                Text("Size").font(Theme.Typography.system(Theme.Typography.caption)).foregroundStyle(Theme.Text.secondary)
-                Picker("", selection: $size) {
-                    ForEach(GradedExport.Size.allCases) { Text($0.title).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 220)
-            }
+            .screen()
+            ApertureSegmented(options: GradedExport.Size.allCases.map { ($0.rawValue, $0.title) }, selection: $size,
+                              height: 28, segmentWidth: (348 - 4 - 2 * CGFloat(GradedExport.Size.allCases.count - 1)) / CGFloat(GradedExport.Size.allCases.count))
             Text((ExportLocations.folder(for: .movie).map { "Saved to \($0.lastPathComponent)" } ?? "Saved beside each clip")
                  + " as <name>_graded.mov, Rec.709. An existing file is never replaced. Change where in Settings (⌘,).")
-                .font(Theme.Typography.system(10.5)).foregroundStyle(Theme.Text.tertiary)
+                .font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
@@ -177,7 +158,8 @@ struct ExportOptionsView: View {
                 Button("Export", action: onExport).buttonStyle(SheetButtonStyle(kind: .defaultWhite)).keyboardShortcut(.defaultAction)
             }
         }
-        .padding(18)
-        .frame(width: 340)
+        .padding(16)
+        .frame(width: 380)
+        .hwPopover()
     }
 }

@@ -32,8 +32,8 @@ struct LookInputBadge: View {
 
     var body: some View {
         MonoLabel(text: look.inputSpace.badge, size: size, tracking: 0.08,
-                  ink: look.isSelectable ? Theme.Text.tertiary : Theme.Status.warning)
-            .help(look.disabledReason ?? "Built for Apple Log, the encoding MCVault's decoder delivers")
+                  ink: look.isSelectable ? HW.ink2 : Theme.Status.warning)
+            .hint(look.disabledReason ?? "Built for Apple Log, the encoding MCVault's decoder delivers")
     }
 }
 
@@ -50,97 +50,164 @@ extension ResolvedLook {
 
 // MARK: Picker
 
-/// The look picker: Standard, Log, then the user's looks grouped by family. Opened from the toolbar's
-/// colour button, the inspector's LUT well and the expanded player's status row; all three change the same
-/// app-wide `previewLook`.
+/// The picker hanging from the header's look key, over the window, which dims a little behind it. A click
+/// anywhere else or Escape puts it away.
+struct LookDropdown: View {
+    @ObservedObject var model: LibraryModel
+    let key: CGRect
+    let room: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = AppSnapshot.active
+
+    var body: some View {
+        let top = key.maxY + 9
+        ZStack(alignment: .topLeading) {
+            Color.black.opacity(shown ? 0.32 : 0)
+                .contentShape(Rectangle())
+                .onTapGesture { close() }
+                .accessibilityHidden(true)
+            Button("Close") { close() }.keyboardShortcut(.cancelAction).opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+            LookPicker(model: model, listHeight: max(120, min(330, room.height - top - 330))) { close() }
+                .environment(\.hintsInFront, true)
+                .hwPanel()
+                .scaleEffect(shown || reduceMotion ? 1 : 0.96, anchor: .topTrailing)
+                .opacity(shown ? 1 : 0)
+                .offset(x: max(10, min(key.maxX, room.width - 12) - LookPicker.width), y: top)
+        }
+        .onAppear {
+            HintCenter.shared.covered = true
+            withAnimation(.easeOut(duration: 0.14)) { shown = true }
+        }
+        .onDisappear { HintCenter.shared.covered = false }
+    }
+
+    private func close() { model.showLookPicker = false }
+}
+
+/// The look picker: Standard, Log, then the user's looks grouped by family, each with its colours. Opened from
+/// the header's look key and the expanded player's status row; both change the same app-wide `previewLook`.
 struct LookPicker: View {
+    static let width: CGFloat = 348
     @ObservedObject var model: LibraryModel
     /// False inside a sheet (the expanded player): the library is a sheet too, and only one can be up.
     var showsManage = true
+    var listHeight: CGFloat = 300
     var onDone: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            MonoLabel(text: "Look", size: 10, tracking: 0.12)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
+        let groups = LookGroups.make(model.userLooks)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                HWIconView(icon: .look, size: 20).foregroundStyle(HW.lamp)
+                DotText(text: "LOOK", pitch: 2.4)
+                Spacer(minLength: 0)
+                Text("Playback only").font(Theme.Typography.mono(11)).foregroundStyle(HW.lampDim)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .screen()
+            .accessibilityElement(children: .combine)
 
-            builtIn(.standard, "Standard", "Resolve CST · Apple Log → Rec.709-A")
-            builtIn(.log, "Log", "Decoder output")
+            VStack(spacing: 0) {
+                row(.standard, "Standard", "Resolve’s transform to Rec.709-A") { Self.swatch(saturation: 1) }
+                ScreenRule()
+                row(.log, "Log", "The flat picture, as recorded") { Self.swatch(saturation: 0.28) }
+            }
+            .screen()
 
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                .padding(.vertical, 6)
-
-            MonoLabel(text: "Your looks", size: 9.5, tracking: 0.12)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 4)
+            Text("Your looks").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
+                .padding(.leading, 4)
+                .padding(.bottom, -3)
             if model.userLooks.isEmpty {
-                Text("None yet. Add a .cube built for Apple Log.")
-                    .font(Theme.Typography.system(11.5))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
+                Text("None yet. Add a .cube file made for Apple Log.")
+                    .font(Theme.Typography.system(12))
+                    .foregroundStyle(HW.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(13)
+                    .screen()
             } else {
-                let groups = LookGroups.make(model.userLooks)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(groups, id: \.title) { group in
                             if groups.count > 1 || group.title != LookGroups.ungrouped {
-                                MonoLabel(text: "\(group.title) (\(group.looks.count))", size: 9, tracking: 0.1)
-                                    .padding(.horizontal, 14)
-                                    .padding(.top, 6)
-                                    .padding(.bottom, 2)
+                                HStack {
+                                    Text(group.title).lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    Text("\(group.looks.count)")
+                                }
+                                .font(Theme.Typography.mono(11))
+                                .foregroundStyle(HW.lampDim)
+                                .padding(.horizontal, 12)
+                                .frame(height: 26)
+                                .background(HW.screenRow.opacity(0.6))
                             }
-                            ForEach(group.looks) { userRow($0) }
+                            ForEach(group.looks) { look in
+                                userRow(look)
+                                if look.id != group.looks.last?.id { ScreenRule() }
+                            }
                         }
                     }
                 }
                 .scrollIndicators(.automatic)
-                .frame(maxHeight: 300)
+                .frame(maxHeight: listHeight)
                 .fixedSize(horizontal: false, vertical: true)
+                .screen()
             }
 
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                .padding(.top, 6)
-            VStack(alignment: .leading, spacing: 8) {
-                if showsManage {
-                    OutlineButton(title: "Manage Looks…", glyph: "camera.filters",
-                                  help: "Add, remove and set up your .cube looks") {
-                        onDone()
-                        // The popover must be gone before a sheet can attach to the window.
-                        DispatchQueue.main.async { model.showLookLibrary = true }
-                    }
+            if showsManage {
+                HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks") {
+                    onDone()
+                    // The picker must be gone before a sheet can attach to the window.
+                    DispatchQueue.main.async { model.showLookLibrary = true }
                 }
-                Text("Playback only. Stills, proxies and Resolve keep the standard look.")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(14)
+            Text("Stills, proxies and Resolve keep the standard look.")
+                .font(Theme.Typography.system(12))
+                .foregroundStyle(HW.ink2)
+                .padding(.leading, 4)
         }
-        .frame(width: 332)
-        .background(Theme.Surface.sheet)
+        .padding(12)
+        .frame(width: Self.width)
         .environment(\.colorScheme, .dark)
     }
 
-    private func builtIn(_ look: PreviewLook, _ title: String, _ detail: String) -> some View {
+    /// The same ramp and hues the looks' own swatches are made of, before a look.
+    private static func swatch(saturation: Double) -> some View {
+        Canvas { context, size in
+            let flat = saturation < 1
+            for i in 0 ..< 8 {
+                let v = Double(i) / 7
+                context.fill(Path(CGRect(x: CGFloat(i) * size.width / 8, y: 0, width: size.width / 8 + 0.5, height: size.height / 2)),
+                             with: .color(Color(white: flat ? 0.28 + v * 0.42 : v)))
+            }
+            for i in 0 ..< 6 {
+                context.fill(Path(CGRect(x: CGFloat(i) * size.width / 6, y: size.height / 2, width: size.width / 6 + 0.5, height: size.height / 2)),
+                             with: .color(Color(hue: Double(i) / 6, saturation: 0.72 * saturation, brightness: flat ? 0.6 : 0.82)))
+            }
+        }
+        .frame(width: 56, height: 20)
+        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private func row(_ look: PreviewLook, _ title: String, _ detail: String, @ViewBuilder swatch: () -> some View) -> some View {
         let on = model.previewLook == look
         return Button {
             model.previewLook = look
             onDone()
         } label: {
-            HStack(alignment: .top, spacing: 10) {
-                GraphiteRadio(on: on).padding(.top, 1)
+            HStack(spacing: 11) {
+                GraphiteRadio(on: on)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.Typography.system(12.5)).foregroundStyle(Theme.Text.primary)
-                    Text(detail).font(Theme.Typography.system(11)).foregroundStyle(Theme.Text.tertiary)
+                    Text(title).font(Theme.Typography.system(13)).foregroundStyle(HW.lamp)
+                    Text(detail).font(Theme.Typography.system(12)).foregroundStyle(on ? HW.ink : HW.ink2).lineLimit(1)
                 }
                 Spacer(minLength: 0)
+                swatch()
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(on ? Color(nsColor: Theme.color("#25262a")) : .clear)
+            .padding(.horizontal, 12)
+            .frame(height: 50)
+            .litRow(on, HW.lamp)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -156,33 +223,31 @@ struct LookPicker: View {
             model.previewLook = .user(look.id)
             onDone()
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 11) {
                 GraphiteRadio(on: on)
-                // "Warm Print 250", not "APPLE LOG Warm Print 250": the badge already says Apple Log.
+                // "Warm Print 250", not "APPLE LOG Warm Print 250": the tip already says Apple Log.
                 Text(look.shortName)
-                    .font(Theme.Typography.system(12.5))
-                    .foregroundStyle(Theme.Text.primary)
+                    .font(Theme.Typography.system(13))
+                    .foregroundStyle(HW.lamp)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
+                    .truncationMode(.middle)
                 Spacer(minLength: 6)
-                if present {
-                    LookInputBadge(look: look, size: 9)
-                } else {
-                    MonoLabel(text: "Missing", size: 9, tracking: 0.08, ink: Theme.Status.warning)
+                if !present {
+                    Text("Missing").font(Theme.Typography.system(12)).foregroundStyle(HW.amber)
+                } else if !look.isSelectable {
+                    LookInputBadge(look: look, size: 10)
                 }
-                MonoLabel(text: look.sizeBadge, size: 9, tracking: 0.04)
-                    .frame(width: 30, alignment: .trailing)
+                if present { LookSwatchView(look: look, model: model) }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 28)
-            .background(on ? Color(nsColor: Theme.color("#25262a")) : .clear)
-            .opacity(usable ? 1 : 0.4)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .opacity(usable ? 1 : 0.45)
+            .litRow(on, HW.lamp)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(!present ? "The copy is missing from ~/.mcvault/looks. Remove it in Manage Looks… and add it again."
-              : look.disabledReason ?? "\(look.name) — \(look.sourceLine). Playback only.")
+        .hint(!present ? "The copy is missing from ~/.mcvault/looks. Remove it in Manage Looks… and add it again."
+              : look.disabledReason ?? "\(look.name): \(look.sourceLine), \(look.size)³ nodes.")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -311,20 +376,9 @@ struct LookLibrarySheet: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            SheetGlyph(symbol: "camera.filters")
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Looks")
-                    .font(Theme.Typography.display(15))
-                    .foregroundStyle(Theme.Text.primary)
-                let n = model.userLooks.count
-                MonoLabel(text: "\(n) look\(n == 1 ? "" : "s")"
-                          + (selectable != n ? " · \(selectable) playable" : "")
-                          + " · Apple Log input · Preview only",
-                          size: 10.5, tracking: 0.06)
-            }
-            Spacer(minLength: 0)
-        }
+        let n = model.userLooks.count
+        return SheetTitle(icon: .look, title: "Looks",
+                          note: "\(n) look\(n == 1 ? "" : "s")" + (selectable != n ? ", \(selectable) playable" : "") + ", for Apple Log")
     }
 
     // MARK: list
@@ -337,10 +391,7 @@ struct LookLibrarySheet: View {
                     ForEach(group.looks) { row($0) }
                 }
             }
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: Theme.color("#141517"))))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .screen()
         }
         .scrollIndicators(.never)
         .frame(maxHeight: .infinity)
@@ -358,7 +409,7 @@ struct LookLibrarySheet: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .background(Color(nsColor: Theme.color("#18191c")))
+        .background(HW.screenRow.opacity(0.6))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
     }
 
@@ -376,7 +427,7 @@ struct LookLibrarySheet: View {
             }
             .buttonStyle(.plain)
             .disabled(!usable)
-            .help(usable ? "Play MCRAW previews through this look" : (look.disabledReason ?? "The copy is missing"))
+            .hint(usable ? "Play MCRAW previews through this look" : (look.disabledReason ?? "The copy is missing"))
 
             Group {
                 if present { LookSwatchView(look: look, model: model) }
@@ -394,7 +445,7 @@ struct LookLibrarySheet: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 MonoLabel(text: present ? look.sourceLine : "Missing from ~/.mcvault/looks", size: 9, tracking: 0.06,
-                          ink: present ? Theme.Text.tertiary : Theme.Status.warning)
+                          ink: !present ? Theme.Status.warning : on ? HW.ink : Theme.Text.tertiary)
                     .truncationMode(.middle)
             }
             .opacity(usable ? 1 : 0.55)
@@ -419,12 +470,12 @@ struct LookLibrarySheet: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help(look.disabledReason.map { $0 + " Click to change what it was built for." }
+            .hint(look.disabledReason.map { $0 + " Click to change what it was built for." }
                   ?? "Built for Apple Log\(look.inputSpaceGuess.map { " (guessed from “\($0)”)" } ?? ""). Click to change.")
 
-            MonoLabel(text: look.sizeBadge, size: 9.5, tracking: 0.04)
+            MonoLabel(text: look.sizeBadge, size: 9.5, tracking: 0.04, ink: on ? HW.ink : Theme.Text.tertiary)
                 .frame(width: 34, alignment: .trailing)
-                .help(look.size > CubeFile.largeSize ? "A large cube: \(look.size)³ nodes use more memory while it plays"
+                .hint(look.size > CubeFile.largeSize ? "A large cube: \(look.size)³ nodes use more memory while it plays"
                                                      : "\(look.size)³ nodes")
 
             Menu {
@@ -434,18 +485,18 @@ struct LookLibrarySheet: View {
                 }
                 .pickerStyle(.inline)
             } label: {
-                MonoLabel(text: look.outputEncoding.badge, size: 9.5, tracking: 0.08)
+                MonoLabel(text: look.outputEncoding.badge, size: 9.5, tracking: 0.08, ink: on ? HW.ink : Theme.Text.tertiary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: 64, alignment: .trailing)
-            .help("Output: \(look.outputEncoding.displayName). Monitoring LUTs target Rec.709 Gamma 2.4; MCVault re-encodes that for the Mac's Rec.709-A display.")
+            .hint("Output: \(look.outputEncoding.displayName). Monitoring LUTs target Rec.709 Gamma 2.4; MCVault re-encodes that for the Mac's Rec.709-A display.")
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)
         .frame(height: 46)
-        .background(on ? Color(nsColor: Theme.color("#25262a")) : .clear)
+        .litRow(on, HW.lamp)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
         .contentShape(Rectangle())
         .onHover { hovered = $0 ? look.id : (hovered == look.id ? nil : hovered) }
@@ -471,7 +522,7 @@ struct LookLibrarySheet: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
     }
 
     private func remove(_ look: UserLook) {
@@ -621,7 +672,7 @@ struct ImportReview: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Dismiss")
+                .hint("Dismiss")
             }
             let lines = detailLines
             if !lines.isEmpty {

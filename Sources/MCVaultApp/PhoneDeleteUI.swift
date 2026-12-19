@@ -95,7 +95,7 @@ struct PhoneDeleteButton: View {
         }
         .buttonStyle(.plain)
         .disabled(!on)
-        .help("Delete the selected files from the phone without copying them (asks first) · ⌘⌫")
+        .hint("Delete the selected files from the phone without copying them (asks first) · ⌘⌫")
     }
 }
 

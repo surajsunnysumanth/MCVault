@@ -394,7 +394,7 @@ private struct PhoneStrip: View {
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, 9)
-                    .help(crumb.path)
+                    .hint(crumb.path)
             } else {
                 OSDButton(key: crumb.name, help: "Open \(crumb.name)") { model.openPhoneFolder(crumb.path) }
             }
@@ -439,7 +439,7 @@ private struct PhoneBanner: View {
                 .tracking(Theme.Typography.tracking(0.05, size: 10.5))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(model.phoneWarning ?? "")
+                .hint(model.phoneWarning ?? "")
             Spacer(minLength: 8)
             OSDButton(key: "Try again", help: "Read the phone again") {
                 if model.phoneListingWarning != nil { model.reloadPhoneFolder() }
@@ -697,7 +697,7 @@ private struct PhoneFrame: View {
         }
         .buttonStyle(.plain)
         .disabled(fetching)
-        .help("Fetches a temporary copy to show here; the phone keeps the original")
+        .hint("Fetches a temporary copy to show here; the phone keeps the original")
     }
 }
 
@@ -984,7 +984,7 @@ private struct PhoneLedgerRow: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .frame(width: BrowserMetrics.moreWidth)
-            .help("More actions")
+            .hint("More actions")
         }
         .frame(height: ClipTable.rowHeight)
         .background(selected ? Color.white.opacity(0.12) : (hover ? Theme.Surface.rowHover : .clear))
@@ -1017,7 +1017,7 @@ private struct PhoneLedgerRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(selected ? "Leave out of the batch" : "Add to the batch")
+        .hint(selected ? "Leave out of the batch" : "Add to the batch")
         .accessibilityLabel(selected ? "Leave out of the batch" : "Add to the batch")
     }
 
@@ -1087,7 +1087,7 @@ private struct PhoneLedgerRow: View {
         .buttonStyle(.plain)
         .disabled(fetching)
         .fixedSize()
-        .help("Fetches a temporary copy to show here; the phone keeps the original")
+        .hint("Fetches a temporary copy to show here; the phone keeps the original")
     }
 
     private func mono(_ text: String, _ col: ClipTable.Column, _ ink: Color) -> some View {
@@ -1111,7 +1111,7 @@ private struct PhoneLedgerRow: View {
             BatchPill(text: "Already on disk", tone: .queued)
         case .failed(let note)?:
             BatchPill(text: offload ? "Failed · kept on phone" : "Failed", tone: .error, glyph: "exclamationmark.triangle")
-                .help(note ?? "failed")
+                .hint(note ?? "failed")
         case .pulling(let fraction)? where (fraction ?? 0) >= 1 && offload:
             BatchPill(text: "Verifying", tone: .live, spinning: true)
         case .pulling(let fraction)?:

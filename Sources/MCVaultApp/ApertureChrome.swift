@@ -151,7 +151,7 @@ struct OSDButton: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(help)
+            .hint(help)
             if active, let clear {
                 Button(action: clear) {
                     Image(systemName: "xmark")
@@ -163,7 +163,7 @@ struct OSDButton: View {
                 .buttonStyle(.plain)
                 .padding(.leading, 5)
                 .padding(.trailing, -3)
-                .help("Clear the \(key.lowercased()) filter")
+                .hint("Clear the \(key.lowercased()) filter")
             }
         }
         .font(Theme.Typography.mono(10.5))
@@ -220,7 +220,7 @@ struct OSDCheck: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(help)
+        .hint(help)
         .accessibilityLabel("Show \(name)")
         .accessibilityValue(on ? "on" : "off")
     }
@@ -360,7 +360,7 @@ struct ApertureButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 && !dim }
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -373,7 +373,6 @@ struct OutlineButton: View {
     @State private var hover = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         Button(action: action) {
             HStack(spacing: 8) {
                 Image(systemName: glyph).font(.system(size: 11.5))
@@ -381,15 +380,16 @@ struct OutlineButton: View {
                 Spacer(minLength: 0)
             }
             .font(Theme.Typography.system(12))
-            .foregroundStyle(hover ? Theme.Text.primary : Theme.Text.tertiary)
+            .foregroundStyle(hover ? HW.lamp : HW.ink)
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .overlay(shape.strokeBorder(hover ? Theme.Control.scale : Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-            .contentShape(shape)
+            .background(KeyFace(radius: 6))
+            .padding(KeyFace.gap)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -417,7 +417,7 @@ struct SizeSlider: View {
                 let t = min(max((drag.location.x - 5) / (width - 10), 0), 1)
                 value = (range.lowerBound + t * (range.upperBound - range.lowerBound)).rounded()
             })
-            .help("Row height: \(Int(value)) pt")
+            .hint("Row height: \(Int(value)) pt")
             .accessibilityElement()
             .accessibilityLabel("Row height")
             .accessibilityValue("\(Int(value)) points")
@@ -436,7 +436,8 @@ struct SizeSlider: View {
 struct ApertureSheetSurface: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .background(Theme.Surface.sheet)
+            .background(HW.body)
+            .overlay(alignment: .top) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
             .environment(\.colorScheme, .dark)
             .tint(Theme.Accent.brandLine)
     }
@@ -462,20 +463,20 @@ struct ApertureSegmented<Value: Hashable>: View {
                 Button { selection = option.value } label: {
                     Text(option.title)
                         .font(Theme.Typography.system(height < 28 ? 11.5 : 12.5,
-                                                      weight: on ? Theme.Typography.weightSemibold : Theme.Typography.weightRegular))
-                        .foregroundStyle(on ? Theme.Text.primary : Theme.Text.tertiary)
+                                                      weight: on ? Theme.Typography.weightMedium : Theme.Typography.weightRegular))
+                        .foregroundStyle(on ? HW.screen : HW.ink2)
                         .frame(width: segmentWidth, height: height - 4)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(on ? Color(nsColor: Theme.color("#4a4d54")) : .clear))
+                            .fill(on ? HW.lamp : .clear))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.Surface.field))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .strokeBorder(Color.black.opacity(0.6), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: Theme.color("#1a1c1d"))))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(HW.screenEdge, lineWidth: 1))
     }
 }
 
@@ -515,16 +516,12 @@ struct SheetGlyph: View {
     var badge: String? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         Image(systemName: symbol)
             .font(.system(size: 19, weight: .light))
             .foregroundStyle(Theme.Text.primary)
             .frame(width: 44, height: 44)
-            .background(shape.fill(LinearGradient(colors: [Color(nsColor: Theme.color("#2e3034")),
-                                                           Color(nsColor: Theme.color("#1a1b1e"))],
-                                                  startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: Theme.Layout.stroke))
-            .shadow(color: .black.opacity(0.5), radius: 3, y: 2)
+            .shadow(color: .white.opacity(0.35), radius: 4)
+            .screen(radius: 9)
             .overlay(alignment: .bottomTrailing) {
                 if let badge {
                     Image(systemName: badge)
@@ -682,6 +679,6 @@ struct StockTag: View {
             .frame(height: size + 7)
             .overlay(Capsule().strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
             .fixedSize()
-            .help("Stock camera: copied from the phone's own camera app, not a MotionCam recording")
+            .hint("Stock camera: copied from the phone's own camera app, not a MotionCam recording")
     }
 }

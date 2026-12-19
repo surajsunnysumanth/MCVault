@@ -187,7 +187,7 @@ struct PlacePart: View {
             Button(action: action) { row }
                 .buttonStyle(.plain)
                 .onHover { hover = $0 }
-                .help(help)
+                .hint(help)
                 .accessibilityAddTraits(on ? .isSelected : [])
         } else {
             row
@@ -251,7 +251,7 @@ struct SidebarFooter: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("MCVault \(update) is available. Download it from Settings (⌘,)")
+                .hint("MCVault \(update) is available. Download it from Settings (⌘,)")
             }
             Spacer(minLength: 0)
         }
@@ -322,7 +322,7 @@ struct Sidebar: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .help(help)
+        .hint(help)
         .accessibilityLabel(help)
     }
 
@@ -466,7 +466,7 @@ struct Sidebar: View {
             }
         }
         .linePin(v.name)
-        .help(offline ? "\(name) is not connected: its clips stay listed and readable, but cannot be played or moved"
+        .hint(offline ? "\(name) is not connected: its clips stay listed and readable, but cannot be played or moved"
                       : "\(name) · \(clipCount(v.count)), \(model.bytes(v.bytes))")
         .clipDropTarget { model.drop($0, ontoVolume: v.name) }
         .contextMenu {
@@ -517,7 +517,7 @@ struct Sidebar: View {
             }
         }
         .linePin(d.serial)
-        .help([name, way, space.map { "\(model.bytes($0.free)) free of \(model.bytes($0.total))" }, fresh]
+        .hint([name, way, space.map { "\(model.bytes($0.free)) free of \(model.bytes($0.total))" }, fresh]
             .compactMap { $0 }.joined(separator: " · "))
         .contextMenu {
             Button("Refresh", action: refresh)
@@ -542,7 +542,7 @@ struct Sidebar: View {
         } second: {
             Text(!iPhone && d.state == "unauthorized" ? "Accept the USB debugging prompt" : d.state).foregroundStyle(HW.amber)
         } extra: {}
-        .help(iPhone ? IPhone.help(for: d.state)
+        .hint(iPhone ? IPhone.help(for: d.state)
                      : "Unlock the phone and accept the USB debugging prompt, then click here to look again")
     }
 
@@ -570,13 +570,13 @@ struct Sidebar: View {
                 }
                 .buttonStyle(HWKeyStyle(height: 19))
                 .disabled(model.refreshing)
-                .help("Read \(name) and add its clips to the library")
+                .hint("Read \(name) and add its clips to the library")
                 .padding(.trailing, 5)
                 .padding(.bottom, 4)
             }
         }
         .linePin(name)
-        .help(empty
+        .hint(empty
               ? "\(name) was scanned and holds no camera clips. Open it to read it again."
               : "Open \(name): see whether it has been read, and read it if you want")
         .contextMenu {
@@ -640,7 +640,7 @@ struct Sidebar: View {
                                   expanded: node.hasChildren, colour: colour) {
                         if reachable { model.openPhoneFolder(node.path) }
                     } onToggle: {}
-                    .help(reachable ? "Open \(node.name)" : "Above the phone's source folder")
+                    .hint(reachable ? "Open \(node.name)" : "Above the phone's source folder")
                 }
                 if tree.isEmpty {
                     SidebarNote(text: "Listing the phone…").frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
@@ -655,7 +655,7 @@ struct Sidebar: View {
     private var mounted: some View {
         HStack(spacing: 0) {
             ScreenRow(title: "Mounted", icon: .seq, count: "\(model.mountCount)", selected: false) { showMounted = true }
-                .help("Show every mounted DNG sequence")
+                .hint("Show every mounted DNG sequence")
             Rectangle().fill(HW.screenRow).frame(width: 1, height: 29)
             Button { model.unmountEverything() } label: {
                 Image(systemName: "eject.fill")
@@ -666,7 +666,7 @@ struct Sidebar: View {
             }
             .buttonStyle(.plain)
             .disabled(model.unmountingCount > 0)
-            .help("Unmount every DNG sequence")
+            .hint("Unmount every DNG sequence")
             .accessibilityLabel("Unmount every DNG sequence")
         }
         .screen()
@@ -832,22 +832,12 @@ private struct MountedSheetRow: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.Surface.card))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.Surface.hairline, lineWidth: 1))
+        .screen()
     }
 
     private func sheetAction(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title.uppercased())
-                .font(Theme.Typography.mono(9))
-                .tracking(0.06)
-                .foregroundStyle(enabled ? Theme.Text.secondary : Theme.Text.tertiary.opacity(0.5))
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.Surface.field))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
+        HWWordKey(title: title, height: 26, action: action)
+            .fixedSize()
         .disabled(!enabled)
     }
 }
@@ -865,7 +855,7 @@ struct MountedRow: View {
             Button(action: onSelect) {
                 HStack(spacing: 9) {
                     LED(state: mount.live ? .ok : .warn)
-                        .help(mount.live ? "mounted" : "stale: the serving process is gone")
+                        .hint(mount.live ? "mounted" : "stale: the serving process is gone")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(mount.displayName)
                             .font(Theme.Typography.mono(11.5))
@@ -909,7 +899,7 @@ struct MLVMountedRow: View {
             Button(action: onSelect) {
                 HStack(spacing: 9) {
                     LED(state: .ok)
-                        .help(mount.external ? "mounted by another app" : "mounted")
+                        .hint(mount.external ? "mounted by another app" : "mounted")
                     VStack(alignment: .leading, spacing: 1) {
                         Text(mount.displayName)
                             .font(Theme.Typography.mono(11.5))
@@ -965,7 +955,7 @@ struct EquipmentButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }
-        .help(help)
+        .hint(help)
     }
 }
 

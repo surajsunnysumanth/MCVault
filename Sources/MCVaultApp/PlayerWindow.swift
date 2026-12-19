@@ -267,7 +267,7 @@ struct ExpandedPlayerSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
-        .help(help)
+        .hint(help)
     }
 
     /// The keys, where somebody culling looks for them.
@@ -436,7 +436,7 @@ struct ExpandedPlayerSheet: View {
                         Button("Export…") { showExport = true }
                             .buttonStyle(SheetButtonStyle(kind: .plain))
                             .disabled(model.isOffline(clip))
-                            .help("A graded movie of this clip: Share, Edit or Archive, saved where Settings says")
+                            .hint("A graded movie of this clip: Share, Edit or Archive, saved where Settings says")
                             .popover(isPresented: $showExport, arrowEdge: .top) {
                                 ExportOptionsView(count: 1, onExport: {
                                     showExport = false
@@ -450,7 +450,7 @@ struct ExpandedPlayerSheet: View {
                             model.exportDNG(clip, frame: live.currentFrame)
                         }
                         .buttonStyle(SheetButtonStyle(kind: .plain))
-                        .help(model.develop.grade.isDefault || model.develop.clipId != clip.id
+                        .hint(model.develop.grade.isDefault || model.develop.clipId != clip.id
                               ? "Capture the frame on screen as a full-frame DNG, saved where Settings says"
                               : "Capture the frame on screen as a full-frame DNG carrying this grade, saved where Settings says")
                     }
@@ -591,7 +591,7 @@ struct ExpandedPlayerSheet: View {
     /// clip; 100% then means a pixel of the half-size picture.
     private var resolutionPicker: some View {
         ApertureSegmented(options: [(false, "Full"), (true, "Half")], selection: $halfSize)
-            .help(halfSize ? "Decoding at half resolution: smoother on a long clip"
+            .hint(halfSize ? "Decoding at half resolution: smoother on a long clip"
                            : "Decoding every pixel. Half is smoother on a long clip")
     }
 
@@ -600,7 +600,7 @@ struct ExpandedPlayerSheet: View {
             zoom = zoom == nil ? 1 : nil
         }
         .buttonStyle(SheetButtonStyle(kind: .plain))
-        .help(zoom == nil ? "See real pixels: 100%, then drag to look around (Z, or double-click the picture)"
+        .hint(zoom == nil ? "See real pixels: 100%, then drag to look around (Z, or double-click the picture)"
                           : "Back to the whole picture (Z)")
     }
 
@@ -653,9 +653,9 @@ struct ExpandedPlayerSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(look.notice ?? "Look: \(look.name). Click to choose another; playback only.")
+        .hint(look.notice ?? "Look: \(look.name). Click to choose another; playback only.")
         .popover(isPresented: $showLooks, arrowEdge: .top) {
-            LookPicker(model: model, showsManage: false) { showLooks = false }
+            LookPicker(model: model, showsManage: false) { showLooks = false }.hwPopover()
         }
     }
 
@@ -672,7 +672,7 @@ struct ExpandedPlayerSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        .help(help)
+        .hint(help)
     }
 }
 

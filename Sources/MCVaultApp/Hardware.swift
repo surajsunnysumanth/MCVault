@@ -427,7 +427,7 @@ struct HWKey: View {
                 .frame(maxWidth: cap == .round || width != nil ? nil : .infinity)
             }
             .buttonStyle(HWKeyStyle(tone: tone, cap: cap, on: on == true, height: height))
-            .help((help ?? name) + (keys.map { " (\($0))" } ?? ""))
+            .hint(Hint(title: name, keys: keys, detail: help))
             .accessibilityLabel(name)
             .accessibilityAddTraits(on == true ? .isSelected : [])
             if names, let short {
@@ -460,7 +460,7 @@ struct HWWordKey: View {
             .padding(.horizontal, 11)
         }
         .buttonStyle(HWKeyStyle(tone: tone, height: height))
-        .help(help.isEmpty ? title : help)
+        .hint(help.isEmpty ? title : help)
     }
 }
 
@@ -522,7 +522,7 @@ struct SendKey: View {
         }
         .buttonStyle(HWKeyStyle(tone: .main, height: 44))
         .disabled(!enabled)
-        .help(help)
+        .hint(help)
         .accessibilityLabel(sending ? "Sending to Resolve" : count > 1 ? "Send \(count) clips to Resolve" : "Send to Resolve")
     }
 }

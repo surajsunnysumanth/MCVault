@@ -152,6 +152,9 @@ struct LibraryView: View {
         .overlayPreferenceValue(LinePins.self) { pins in
             GeometryReader { geo in
                 LineMap(model: model, pins: pins.mapValues { geo[$0] })
+                if model.showLookPicker, let key = pins[LinePins.look].map({ geo[$0] }) {
+                    LookDropdown(model: model, key: key, room: geo.size)
+                }
             }
         }
     }

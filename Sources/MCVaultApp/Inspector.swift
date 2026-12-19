@@ -237,7 +237,7 @@ private struct ScrollCue: View {
             }
             .buttonStyle(.plain)
             .onHover { hover = $0 }
-            .help(target == InspectorScroll.content ? "More below: scroll, or click to go to the end"
+            .hint(target == InspectorScroll.content ? "More below: scroll, or click to go to the end"
                   : "More below: scroll, or click to bring up \(InspectorScroll.label(target))")
             .padding(.bottom, 8)
         }
@@ -344,7 +344,7 @@ struct FillButton: View {
             .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -407,7 +407,7 @@ private struct Attribution: View {
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.Surface.attributionField))
             .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
-            .help("MotionCam Pro — raw video capture")
+            .hint("MotionCam Pro — raw video capture")
             .accessibilityLabel("MotionCam Pro — raw video capture")
             Spacer(minLength: 0)
         }
@@ -791,7 +791,7 @@ private struct ClipPanel: View {
             DataRow(key: "Source", value: still ? "Stock camera · still" : "Stock camera · movie")
             DataRow(key: "App", value: clip.stockOwnerLabel ?? "Unknown app",
                     aside: clip.sourceApp == nil ? "NOT REPORTED" : nil)
-                .help(clip.sourceApp ?? "The phone did not say which app wrote this file")
+                .hint(clip.sourceApp ?? "The phone did not say which app wrote this file")
             DataRow(key: "Resolution", value: model.res(clip))
             if still {
                 DataRow(key: "Type", value: clip.codec?.uppercased() ?? "—")
@@ -821,14 +821,14 @@ private struct ClipPanel: View {
             DataRow(key: "Shot", value: InspectorFormat.shot(clip))
             if clip.kind == .mcraw, let look = model.activeUserLookName {
                 DataRow(key: "Look", value: look, aside: "PLAYBACK ONLY")
-                    .help("Previews play through this look. Posters, DNG stills, proxies and Resolve keep the standard look.")
+                    .hint("Previews play through this look. Posters, DNG stills, proxies and Resolve keep the standard look.")
             }
             DataRow(key: clip.kind == .movie ? "Resolution" : "Sensor", value: model.res(clip))
             if clip.kind == .mlv {
                 if let d = InspectorFormat.desqueezed(clip) { DataRow(key: "Desqueeze", value: d) }
                 if let zoom = InspectorFormat.resolveZoom(clip) {
                     DataRow(key: "Resolve", value: zoom.uppercased())
-                        .help("Clip Inspector → Transform. The DNG's DefaultScale is ignored by Resolve.")
+                        .hint("Clip Inspector → Transform. The DNG's DefaultScale is ignored by Resolve.")
                 }
             }
             if clip.kind == .movie, let badge = clip.colourBadge {
@@ -844,14 +844,14 @@ private struct ClipPanel: View {
             DataRow(key: "Audio", value: InspectorFormat.audio(clip))
             if clip.kind == .mlv, let payload = clip.frameBytes {
                 DataRow(key: "Payload", value: InspectorFormat.payload(payload))
-                    .help("Mean compressed size of one LJ92 frame, excluding headers and audio")
+                    .hint("Mean compressed size of one LJ92 frame, excluding headers and audio")
             }
             DataRow(key: "Size", value: model.bytes(clip.fileSize), aside: InspectorFormat.megabytes(clip.fileSize))
             DataRow(key: "Volume", value: model.displayVolume(clip.volume))
             DataRow(key: "Folder", value: ((clip.path as NSString).deletingLastPathComponent as NSString).lastPathComponent)
             if let note = model.decodeNotes[clip.id] {
                 DataRow(key: "Decode", value: note.summary, tone: Theme.Status.warning)
-                    .help(note.detail)
+                    .hint(note.detail)
             }
             if let mount {
                 HStack(spacing: 0) {
@@ -865,7 +865,7 @@ private struct ClipPanel: View {
                         .buttonStyle(.plain)
                         .font(Theme.Typography.mono(10.5))
                         .foregroundStyle(Theme.Text.secondary)
-                        .help("Reveal the mounted DNG folder")
+                        .hint("Reveal the mounted DNG folder")
                     Spacer(minLength: 0)
                 }
                 .lineLimit(1)
@@ -1026,7 +1026,7 @@ private struct LogSwitch: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -1107,7 +1107,7 @@ private struct IdleInstrument: View {
                         .smoke(solid: true, radius: 5)
                         .padding(.top, 40)
                         .padding(.horizontal, 60)
-                        .help("Posters show the standard look; press Play to see this look")
+                        .hint("Posters show the standard look; press Play to see this look")
                 }
             }
             .overlay {
@@ -1179,7 +1179,7 @@ private struct StillHero: View {
         .frame(height: InspectorMetrics.playerHeight)
         .clipped()
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
-        .help("\((clip.path as NSString).lastPathComponent) · stock camera still")
+        .hint("\((clip.path as NSString).lastPathComponent) · stock camera still")
     }
 
     private func corner(_ text: String) -> some View {
@@ -1396,7 +1396,7 @@ struct ReviewBlock: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(bulk.isBulk ? "Tag all \(bulk.count) clips" : "Tag this clip")
+                .hint(bulk.isBulk ? "Tag all \(bulk.count) clips" : "Tag this clip")
                 if !bulk.isBulk { notes }
             }
             .padding(.top, 8)
@@ -1442,7 +1442,7 @@ struct ReviewBlock: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(rating == star ? "Clear the rating" : "\(star) star\(star == 1 ? "" : "s") (\(star))")
+                .hint(rating == star ? "Clear the rating" : "\(star) star\(star == 1 ? "" : "s") (\(star))")
                 .accessibilityLabel("\(star) star\(star == 1 ? "" : "s")")
                 .accessibilityAddTraits(star <= rating ? .isSelected : [])
             }
@@ -1467,7 +1467,7 @@ struct ReviewBlock: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(on ? "\(entry.name.capitalized) — click to clear" : entry.name.capitalized)
+                .hint(on ? "\(entry.name.capitalized) — click to clear" : entry.name.capitalized)
                 .accessibilityLabel("\(entry.name.capitalized) label")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
@@ -1502,7 +1502,7 @@ struct ReviewBlock: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(bulk.isBulk ? "Remove \(tag) from the \(bulk.count) clips" : "Remove \(tag)")
+        .hint(bulk.isBulk ? "Remove \(tag) from the \(bulk.count) clips" : "Remove \(tag)")
     }
 
     /// "Add a note…": the note itself, saved as it is typed.
@@ -1776,7 +1776,7 @@ struct DNGNoticeBar: View {
                     .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
-            .help("Dismiss")
+            .hint("Dismiss")
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
@@ -1902,10 +1902,7 @@ struct ResolveSendSheet: View {
                                 ForEach(stills, id: \.id) { row($0) }
                             }
                         }
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(nsColor: Theme.color("#141517"))))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Theme.Surface.hairline, lineWidth: 1))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .screen()
                         // The dialog's own words, kept.
                         Text("\(clips.count) \(noun) will be sent: RAW and MLV as DNG sequences, DirectLog and "
                              + "stock video as the movie, and stock photos as stills — not DNG sequences — held for "
@@ -2016,7 +2013,7 @@ struct ResolveSendSheet: View {
             Spacer(minLength: 0)
         }
         .frame(height: 24)
-        .help("Named at the minute of sending")
+        .hint("Named at the minute of sending")
     }
 
     /// `.sgrp`

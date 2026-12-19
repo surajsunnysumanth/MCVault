@@ -459,7 +459,11 @@ struct DeleteConfirmSheet: View {
                     .foregroundStyle(Theme.Text.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 TextField("Type DELETE to confirm", text: $confirmation)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                .font(Theme.Typography.system(13))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .well()
             }
             HStack(spacing: 10) {
                 Spacer()
@@ -724,7 +728,11 @@ struct RenameSheet: View {
                 .foregroundStyle(Theme.Text.tertiary)
                 .lineLimit(1).truncationMode(.middle)
             TextField("Name", text: $name)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .font(Theme.Typography.system(13))
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .well()
                 .onSubmit { commit() }
             Text("Every clip inside moves with it, and the catalogue's paths are rewritten.")
                 .font(Theme.Typography.system(Theme.Typography.caption))

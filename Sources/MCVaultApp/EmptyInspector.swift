@@ -164,6 +164,6 @@ private struct WhereClipsLive: View {
             .fixedSize()
         }
         .frame(height: EmptyMetrics.volHeight)
-        .help(offline ? "\(v.name) is not connected: its clips stay listed and readable" : "")
+        .hint(offline ? "\(v.name) is not connected: its clips stay listed and readable" : "")
     }
 }

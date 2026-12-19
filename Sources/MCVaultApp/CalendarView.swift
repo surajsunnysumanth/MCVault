@@ -320,7 +320,7 @@ private struct DayCell: View {
             guard inMonth else { return }
             if picked { model.pickDay(nil) } else if !clips.isEmpty { model.pickDay(date) }
         }
-        .help(help)
+        .hint(help)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(inMonth ? "\(CalendarFormat.dayMonthYear.string(from: date)), "
                             + (clips.isEmpty ? "nothing shot" : "\(clips.count) clips") : "")
@@ -459,7 +459,7 @@ private struct DayDrawer: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Open all \(clips.count) of this day’s clips in Grid")
+                    .hint("Open all \(clips.count) of this day’s clips in Grid")
                 }
             }
         }
@@ -519,7 +519,7 @@ private struct DrawerFrame: View {
             model.mode = .grid
             model.click(clip)
         }
-        .help("\((clip.path as NSString).lastPathComponent) · open in Grid")
+        .hint("\((clip.path as NSString).lastPathComponent) · open in Grid")
     }
 }
 
@@ -734,6 +734,6 @@ private struct OtherDays: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Pick \(CalendarFormat.short.string(from: day))")
+        .hint("Pick \(CalendarFormat.short.string(from: day))")
     }
 }

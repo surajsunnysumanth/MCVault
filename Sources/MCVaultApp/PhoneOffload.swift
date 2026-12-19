@@ -171,7 +171,7 @@ struct StopButton: View {
         }
         .buttonStyle(.plain)
         .disabled(stopping)
-        .help(tip)
+        .hint(tip)
     }
 }
 
@@ -190,7 +190,7 @@ struct PhoneSourceTag: View {
             .frame(height: small ? 13 : 15)
             .overlay(Capsule().strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
             .fixedSize()
-            .help("In \(text == "DCIM" ? "DCIM/MotionCam" : text == "DOCUMENTS" ? "Documents/MotionCam" : text) on the phone")
+            .hint("In \(text == "DCIM" ? "DCIM/MotionCam" : text == "DOCUMENTS" ? "Documents/MotionCam" : text) on the phone")
     }
 }
 
@@ -216,7 +216,7 @@ struct LinkButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -243,7 +243,7 @@ struct GhostButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(help)
+        .hint(help)
     }
 }
 
@@ -417,7 +417,7 @@ private struct ModeCard: View {
         .buttonStyle(.plain)
         // Not `.disabled`: that greys the tiles, and the mockup draws the batch's mode at full strength.
         .allowsHitTesting(!model.offloadRunning)
-        .help(destructive ? "Copy, verify size and MD5, then delete each file from the phone"
+        .hint(destructive ? "Copy, verify size and MD5, then delete each file from the phone"
                             : "Copy and verify; the phone keeps its files")
     }
 }
@@ -461,7 +461,7 @@ private struct DestinationCard: View {
             }
             .buttonStyle(.plain)
             .allowsHitTesting(!model.offloadRunning)
-            .help("\(dest.path) — click to choose another folder")
+            .hint("\(dest.path) — click to choose another folder")
 
             tree(dest: dest, plan: plan, batch: batch)
                 .padding(.top, PhoneMetrics.treeTop)
@@ -568,7 +568,7 @@ private struct DestinationCard: View {
                 .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
                 .foregroundStyle(Theme.Accent.text)
                 .buttonStyle(.plain)
-                .help("Set the destination to \(parent.path), so the day folders sit where they belong")
+                .hint("Set the destination to \(parent.path), so the day folders sit where they belong")
         }
         .padding(.leading, PhoneMetrics.treeIn)
         .padding(.vertical, 2)
@@ -647,14 +647,14 @@ private struct OptionsCard: View {
                    on: offload || (!iPhone && model.copyVerifyHash), locked: offload || iPhone) {
                 model.copyVerifyHash.toggle()
             }
-            .help(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
+            .hint(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
                           : "Hash both copies after the size check")
             option(glyph: "text.magnifyingglass", title: "Index after \(verb)",
                    note: "runs the indexer on \(model.offloadDestinationURL.lastPathComponent)",
                    on: model.offloadIndexAfter, locked: false) {
                 model.offloadIndexAfter.toggle()
             }
-            .help("Index the destination when the batch ends, so the clips appear in the library")
+            .hint("Index the destination when the batch ends, so the clips appear in the library")
             Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
                 .padding(.vertical, PhoneMetrics.optSecond)
             thumbnailRow
@@ -666,7 +666,7 @@ private struct OptionsCard: View {
                        note: model.phoneStockStatus, on: on, locked: false) {
                     model.setPhoneStockEnabled(!on, for: serial)
                 }
-                .help(stockHelp(on: on, serial: serial))
+                .hint(stockHelp(on: on, serial: serial))
             }
         }
         .inspectorBlock()

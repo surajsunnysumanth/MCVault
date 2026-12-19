@@ -173,7 +173,7 @@ struct DotTitle: View {
         .padding(.horizontal, 9)
         .frame(height: 37)
         .screen(radius: 7)
-        .help(full ?? name)
+        .hint(full ?? name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(count.isEmpty ? name : "\(name), \(count)\(of.replacingOccurrences(of: "/", with: " of ")) clips")
         .accessibilityAddTraits(.isHeader)
@@ -370,7 +370,7 @@ struct DotRuler: View {
         .padding(.top, 6)
         .frame(height: 46, alignment: .top)
         .screen(radius: 7)
-        .help(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub; the frame loads on release")
+        .hint(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub; the frame loads on release")
         .accessibilityElement()
         .accessibilityLabel("Position in clip")
         .accessibilityValue(InspectorFormat.timecode(frame: shown, fps: fps))
@@ -449,7 +449,7 @@ struct DotViewPicker: View {
                         Button { mode = m } label: { Color.clear.contentShape(Rectangle()) }
                             .buttonStyle(.plain)
                             .frame(width: width)
-                            .help(m.rawValue)
+                            .hint(m.rawValue)
                             .accessibilityLabel(m.rawValue)
                             .accessibilityAddTraits(m == current ? .isSelected : [])
                     }
