@@ -1,12 +1,18 @@
 #!/usr/bin/python3 -I
-# Stand-in for afcclient, as far as MCVault uses it: `-u UDID --documents BUNDLE -- ls -l PATH | get PATH LOCAL`.
+# Stand-in for afcclient, as far as MCVault uses it: `-u UDID --documents BUNDLE -- ls -l PATH | get PATH LOCAL | rm PATH`,
+# with `-n` first for a phone that is only on Wi-Fi (see idevice_id).
 # Like the real one it exits 0 on a refusal and says so in an "Error:" line, and anything else it is asked to do
-# (rm above all) fails loudly. Two ways to lose the phone, read from FAKE_IPHONE_ROOT and used up once each:
+# fails loudly. Every rm is noted in `removed`; a `norm` file makes the phone refuse them. Two ways to lose the phone, read from FAKE_IPHONE_ROOT and used up once each:
 #   drop   a byte count: that much of the next `get` arrives, then the phone leaves the bus (`gone` = content 2)
 #   hang   the same, but the tool waits for ever instead of exiting
 import os, sys, time
 root = os.environ["FAKE_IPHONE_ROOT"]
 a = sys.argv[1:]
+wifi = a[0] == "-n"
+if wifi: a = a[1:]
+# The real one waits for ever for a phone that is not on that link.
+if wifi and not os.path.exists(os.path.join(root, "wifi")): time.sleep(600)
+if not wifi and os.path.exists(os.path.join(root, "unplugged")): time.sleep(600)
 if a[0] != "-u" or a[2] != "--documents" or a[4] != "--": sys.exit("fake afcclient: unexpected arguments %r" % a)
 bundle, cmd = a[3], a[5:]
 def fail(why): print("Error: " + why); sys.exit(0)
@@ -36,5 +42,11 @@ elif cmd[0] == "get":
             sys.exit(130)
     open(cmd[2], "wb").write(data)
     sys.stdout.write("100% (29.0 MB/s)\r")
+elif cmd[0] == "rm" and len(cmd) == 2:
+    p = local(cmd[1])
+    if os.path.exists(os.path.join(root, "norm")): fail("Failed to remove '%s': Permission denied (10)" % cmd[1])
+    if not os.path.isfile(p): fail("Failed to remove '%s': Not found (8)" % cmd[1])
+    open(os.path.join(root, "removed"), "a").write(cmd[1] + "\n")
+    os.remove(p)
 else:
     sys.exit("fake afcclient: refusing %r" % cmd)

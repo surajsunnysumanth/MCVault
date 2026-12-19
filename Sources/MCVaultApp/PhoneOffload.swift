@@ -318,13 +318,16 @@ private struct ModeCard: View {
                 .lineSpacing(PhoneMetrics.noteLine - Theme.Typography.caption - 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, PhoneMetrics.noteTop)
-            FillButton(title: startLabel(count: chosen.count, stock: stock, bytes: bytes),
-                       glyph: offload ? "trash" : "doc.on.doc",
-                       dim: chosen.isEmpty || model.offloadRunning,
-                       help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
-                                     : "Copy the selected items; the phone keeps them") {
-                guard !chosen.isEmpty, !model.offloadRunning else { return }
-                model.requestPhoneBatch(chosen, mode: model.phoneMode)
+            HStack(spacing: PhoneMetrics.modeGap) {
+                FillButton(title: startLabel(count: chosen.count, stock: stock, bytes: bytes),
+                           glyph: offload ? "trash" : "doc.on.doc",
+                           dim: chosen.isEmpty || model.offloadRunning || model.phoneDeleting,
+                           help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
+                                         : "Copy the selected items; the phone keeps them") {
+                    guard !chosen.isEmpty, !model.offloadRunning, !model.phoneDeleting else { return }
+                    model.requestPhoneBatch(chosen, mode: model.phoneMode)
+                }
+                PhoneDeleteButton(model: model)
             }
             .padding(.top, InspectorMetrics.rowTop)
             if model.offloadStatus.hasPrefix("Refusing") {
@@ -354,14 +357,15 @@ private struct ModeCard: View {
     }
 
     private func note(offload: Bool, stock: Int) -> String {
+        let wifi = model.phoneIsWireless ? "Connected over Wi-Fi; plug in the cable if copying is slow. " : ""
         if offload {
             return "A file is deleted from the phone only after its own pull verifies — size first, then MD5."
                 + (stock > 0 ? " This includes \(stock) from the phone’s own camera roll." : "")
         }
         if stock > 0 {
-            return "The phone is left as it is. Stock items file by capture day and join the library as STOCK."
+            return wifi + "The phone is left as it is. Stock items file by capture day and join the library as STOCK."
         }
-        return "The phone is left as it is. A file already on disk at the same size is skipped."
+        return wifi + "The phone is left as it is. A file already on disk at the same size is skipped."
     }
 
     /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
@@ -1101,7 +1105,7 @@ private struct PhonePreviewCard: View {
                     .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
                     .foregroundStyle(Color.white)
                     .lineLimit(1).truncationMode(.middle)
-                Text("\(model.bytes(entry.size)) over USB — "
+                Text("\(model.bytes(entry.size)) over \(model.phoneIsWireless ? "Wi-Fi" : "USB") — "
                      + (entry.isStill ? "shown when the copy lands" : "playing starts when the copy lands"))
                     .font(Theme.Typography.system(Theme.Typography.micro))
                     .foregroundStyle(Color.white.opacity(0.62))

@@ -11,7 +11,7 @@ import SwiftUI
 // badge, receipts or Offload. The page's ordinary Copy files them into the destination's day folders
 // (`<destination>/<yyyyMMdd>/<name>`), and what lands is catalogued straight after as STOCK rows.
 //
-// There is no path here, or in `StockCamera`, that deletes anything from the phone.
+// The phone's files go only through Offload, or Delete from Phone (`PhoneDeleteUI.swift`), both confirmed.
 
 extension LibraryModel {
     func isPhoneStockEnabled(_ serial: String?) -> Bool {
@@ -103,6 +103,9 @@ extension LibraryModel {
 
     /// The page shows an iPhone: app folders only, and Copy only.
     var phoneIsIPhone: Bool { IPhone.isIPhone(selectedPhone) }
+
+    /// Reached over Wi-Fi, not the cable.
+    var phoneIsWireless: Bool { offloadDevices.first { $0.serial == selectedPhone }?.wireless == true }
 
     /// What the batch's button does here. An iPhone is only ever copied from.
     var phoneMode: AndroidOffload.Mode { phoneIsIPhone ? .copy : transferMode }

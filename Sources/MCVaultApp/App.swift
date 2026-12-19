@@ -102,9 +102,15 @@ struct MCVaultApp: App {
                 .disabled(model.decodeProbeProgress != nil)
                 Divider()
                 // Trash remains the default shortcut; permanent deletion has no shortcut and requires typing DELETE.
-                Button("Move Selection to Trash") { model.requestDelete(model.actionIds()) }
-                    .keyboardShortcut(.delete, modifiers: .command)
-                    .disabled(model.selection == nil || model.moveProgress != nil || model.offloadRunning)
+                // On the phone page the same key means the phone's selection, never a library one left behind it.
+                Button(model.selectedPhone == nil ? "Move Selection to Trash" : "Delete from Phone…") {
+                    if model.selectedPhone == nil { model.requestDelete(model.actionIds()) }
+                    else { model.requestPhoneDelete(model.phoneSelectedEntries) }
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(model.selectedPhone == nil
+                          ? model.selection == nil || model.moveProgress != nil || model.offloadRunning
+                          : !model.canDeleteFromPhone)
                 // The culling step: flag rejects, filter to them, and this is the one item that finishes the
                 // job for the whole view without going through ⌘A first. It says how many in its own title.
                 Button(model.rejectedInView.isEmpty
@@ -120,7 +126,7 @@ struct MCVaultApp: App {
                 Button("Delete Selection Permanently…") {
                     model.requestDelete(model.actionIds(), permanently: true)
                 }
-                .disabled(model.actionIds().isEmpty || model.moveProgress != nil || model.offloadRunning)
+                .disabled(model.selectedPhone != nil || model.actionIds().isEmpty || model.moveProgress != nil || model.offloadRunning)
                 Divider()
                 Button("Rename Folder…") { model.requestRenameFolder() }
                     .disabled(model.selectedFolder == nil)
@@ -1226,6 +1232,8 @@ final class LibraryModel: ObservableObject {
     /// Copy mode only. Offload always verifies md5 and offers no switch.
     @Published var copyVerifyHash = false
     @Published var pendingTransfer: PendingTransfer?
+    @Published var pendingPhoneDelete: PendingPhoneDelete?
+    @Published var phoneDeleting = false
     @Published var transferSummary: TransferSummary?
     @Published var receipts: [(url: URL, receipt: OffloadReceipt)] = ReceiptStore.load()
     var phoneIds: [String: Int64] = [:]

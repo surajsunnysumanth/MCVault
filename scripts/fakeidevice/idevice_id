@@ -3,6 +3,9 @@
 # that app's Documents. A `gone` file in it means the phone is off the bus; its content is how many more
 # listings it stays away for.
 [ -d "$FAKE_IPHONE_ROOT" ] || exit 0
+# `-n` lists Wi-Fi: there when a `wifi` file is. An `unplugged` file takes the phone off the cable for good.
+if [ "$1" = "-n" ]; then [ -f "$FAKE_IPHONE_ROOT/wifi" ] && echo "00000000-FAKEIPHONE"; exit 0; fi
+[ -f "$FAKE_IPHONE_ROOT/unplugged" ] && exit 0
 if [ -f "$FAKE_IPHONE_ROOT/gone" ]; then
   n=$(cat "$FAKE_IPHONE_ROOT/gone")
   if [ "${n:-0}" -le 0 ]; then rm "$FAKE_IPHONE_ROOT/gone"; else echo $((n - 1)) > "$FAKE_IPHONE_ROOT/gone"; exit 0; fi

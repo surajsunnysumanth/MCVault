@@ -41,9 +41,11 @@ public enum AndroidOffload {
         public let serial: String
         public let model: String?
         public let state: String
+        /// An iPhone reached over Wi-Fi rather than the cable.
+        public let wireless: Bool
         public var isUsable: Bool { state == "device" }
-        public init(serial: String, model: String?, state: String) {
-            self.serial = serial; self.model = model; self.state = state
+        public init(serial: String, model: String?, state: String, wireless: Bool = false) {
+            self.serial = serial; self.model = model; self.state = state; self.wireless = wireless
         }
     }
 

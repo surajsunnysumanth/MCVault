@@ -5,9 +5,11 @@
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.
-- **iPhone support**: an iPhone on a cable appears beside Android phones and opens the same page. MotionCam and
-  Blackmagic Camera clips can be browsed, previewed and copied, filed by shooting day. The phone is only read; nothing
-  on it can be deleted. A copy cut short by a loose cable is tried again and never left half-finished. Needs the free
+- **Delete from Phone**: drop bad takes while reviewing them on the phone page, without copying them first. Use the
+  Delete button, the right-click menu or ⌘⌫. MCVault asks first and says which files are not in your library.
+- **iPhone support**: an iPhone on a cable or the same Wi-Fi network appears beside Android phones and opens the same page. MotionCam and
+  Blackmagic Camera clips can be browsed, previewed and copied, filed by shooting day. The cable
+  is used whenever it is plugged in. A copy cut short by a loose cable is tried again and never left half-finished. Needs the free
   `libimobiledevice` tools.
 - **Offload for the phone's own camera roll**: stock videos and stills can now be offloaded like other clips. Each is
   deleted from the phone only after a fresh copy matches its size and MD5, and every batch writes a receipt.

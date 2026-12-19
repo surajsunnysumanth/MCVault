@@ -299,6 +299,18 @@ enum AppSnapshot {
         settle(model, seconds: value("--preview") != nil ? 4 : 2)
         // `SNAPSHOT_PHONEKEYS=1`: after the sheet is laid out, because the arrows walk the rows it drew.
         if ProcessInfo.processInfo.environment["SNAPSHOT_PHONEKEYS"] == "1" { selfCheckPhoneBrowse(model) }
+        // `SNAPSHOT_PHONEDELETE=1` deletes the second item of a stand-in phone, for real; `=ask` stops at the question.
+        if let how = ProcessInfo.processInfo.environment["SNAPSHOT_PHONEDELETE"] {
+            selfCheckPhoneDelete(model, ask: how == "ask")
+            if how == "ask", let pending = model.pendingPhoneDelete {
+                canvas = CGSize(width: 452, height: 250)
+                host.rootView = AnyView(PhoneDeleteSheet(pending: pending, model: model).apertureSheet()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.Surface.sheet))
+                    .frame(width: canvas.width, height: canvas.height)
+                host.frame = CGRect(origin: .zero, size: canvas)
+                settle(model, seconds: 0.5)
+            }
+        }
         // The real mount table has landed by now; put the documented demo rows back for the picture.
         if argv.contains("--mount-demo") {
             applyMountDemo(model)
@@ -554,6 +566,29 @@ enum AppSnapshot {
         }
         model.clearSelection()
         check("Esc clears selection and focus", model.phoneSelection.isEmpty && model.phoneFocus == nil)
+    }
+
+    private static func selfCheckPhoneDelete(_ model: LibraryModel, ask: Bool) {
+        func check(_ what: String, _ ok: Bool) { print("phone-delete \(ok ? "ok  " : "FAIL") \(what)") }
+        // Only ever a stand-in: this deletes without anyone there to ask.
+        guard ["FAKESERIAL", "iphone-00000000-FAKEIPHONE"].contains(model.selectedPhone) else { fail("phone-delete: not a stand-in phone") }
+        settle(model, seconds: 1)
+        let all = model.phoneVisibleClips
+        guard all.count > 2 else { fail("phone-delete: needs three files") }
+        check("nothing selected, nothing to delete", !model.canDeleteFromPhone)
+        model.phoneClick(all[1])
+        if ask { model.phoneClick(all[2], command: true) }
+        model.requestPhoneDelete(model.phoneSelectedEntries)
+        check("asks first, about the selection", model.pendingPhoneDelete?.entries.count == (ask ? 2 : 1) && model.phoneVisibleClips.count == all.count)
+        guard !ask, let pending = model.pendingPhoneDelete else { return }
+        model.confirmPhoneDelete(pending)
+        pump(until: { !model.phoneDeleting }, timeout: 20)
+        check("only that file left the page", model.phoneVisibleClips.map(\.path) == all.filter { $0.path != all[1].path }.map(\.path))
+        check("the next clip is in front", model.phoneFocus == all[2].path && model.phoneSelectedEntries.map(\.path) == [all[2].path])
+        model.reloadPhoneFolder()
+        settle(model, seconds: 1)
+        check("the phone agrees when read again", !model.phoneVisibleClips.contains { $0.path == all[1].path } && model.phoneVisibleClips.count == all.count - 1)
+        print("phone-delete notice: \(model.notice ?? "-")")
     }
 
     /// Delete → check → restore → check, printing what the catalogue and the disk say at each step.
