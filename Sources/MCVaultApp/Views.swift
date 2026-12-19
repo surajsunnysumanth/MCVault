@@ -71,7 +71,7 @@ private struct WindowBody: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             window?.titlebarAppearsTransparent = true
             window?.titleVisibility = .hidden
-            window?.backgroundColor = Theme.color("#2e3031")
+            window?.backgroundColor = Theme.color("#222224")
         }
     }
     func makeNSView(context: Context) -> NSView { Probe() }

@@ -18,9 +18,9 @@ enum HW {
     private static func c(_ css: String) -> Color { Color(nsColor: Theme.color(css)) }
 
     // Body
-    static let body = LinearGradient(colors: [c("#2e3031"), c("#262728"), c("#222324")],
+    static let body = LinearGradient(colors: [c("#222224"), c("#1c1c1e"), c("#19191b")],
                                      startPoint: .top, endPoint: .bottom)
-    static let base = c("#262728")
+    static let base = c("#1c1c1e")
     static let line = c("#141515")
     static let catchlight = c("#ffffff10")
     /// A line whose clips are not in view, and the dark round a station.
@@ -296,8 +296,8 @@ struct KeyFace: View {
             hole.fill(Self.c("#080909")).padding(-Self.gap)
             switch finish {
             case .cap:
-                shape.fill(LinearGradient(colors: down ? [Self.c("#272929"), Self.c("#2c2e2f")]
-                                                       : [Self.c("#3d3f40"), Self.c("#343637"), Self.c("#2c2e2f")],
+                shape.fill(LinearGradient(colors: down ? [Self.c("#1d1d1f"), Self.c("#212123")]
+                                                       : [Self.c("#2d2d2f"), Self.c("#272729"), Self.c("#212123")],
                                           startPoint: .top, endPoint: .bottom))
                 shape.strokeBorder(LinearGradient(stops: [
                     .init(color: .white.opacity(down ? 0.06 : 0.22), location: 0),
@@ -410,7 +410,7 @@ struct HWKeyStyle: ButtonStyle {
             .foregroundStyle(legend)
             .opacity(enabled ? 1 : 0.28)
             // The light behind the legend, and more of it under a finger.
-            .shadow(color: enabled ? legend.opacity(down || lit ? 0.9 : tone == .dark ? 0.35 : 0.55) : .clear, radius: down ? 5 : 4)
+            .shadow(color: enabled ? legend.opacity(down || lit ? 0.9 : tone == .dark ? 0.1 : 0.5) : .clear, radius: down ? 5 : 4)
             .frame(height: height)
             .scaleEffect(down ? 0.97 : 1)
             .background {
@@ -498,7 +498,7 @@ struct HWWordKey: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if let icon { HWIconView(icon: icon, size: 17) }
+                if let icon { HWIconView(icon: icon, size: 17, plain: [.pick, .reject].contains(tone)) }
                 Text(title).font(Theme.Typography.system(13)).lineLimit(1)
             }
             .padding(.horizontal, 11)

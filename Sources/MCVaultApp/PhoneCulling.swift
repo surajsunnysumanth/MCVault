@@ -96,19 +96,18 @@ struct PhoneMarksRow: View {
     var body: some View {
         let tally = model.phoneFlagTally
         if tally.picks + tally.rejects > 0 {
-            HStack(spacing: PhoneMetrics.modeGap) {
+            HStack(spacing: 8) {
                 if tally.picks > 0 {
-                    GhostButton(title: "Select \(tally.picks) pick\(tally.picks == 1 ? "" : "s")", glyph: "flag",
-                                help: "Select every pick listed, ready to copy") { model.selectPhoneFlagged(1) }
+                    HWWordKey(title: "Select \(tally.picks) pick\(tally.picks == 1 ? "" : "s")", icon: .flag, tone: .pick,
+                              help: "Select every pick listed, ready to copy", height: 28) { model.selectPhoneFlagged(1) }
                 }
                 if tally.rejects > 0 {
-                    GhostButton(title: "Select \(tally.rejects) reject\(tally.rejects == 1 ? "" : "s")", glyph: "xmark",
-                                help: "Select every reject listed, ready to delete") { model.selectPhoneFlagged(-1) }
+                    HWWordKey(title: "Select \(tally.rejects) reject\(tally.rejects == 1 ? "" : "s")", icon: .reject, tone: .reject,
+                              help: "Select every reject listed, ready to delete", height: 28) { model.selectPhoneFlagged(-1) }
                 }
                 Spacer(minLength: 0)
             }
             .disabled(model.offloadRunning || model.phoneDeleting)
-            .padding(.top, InspectorMetrics.rowTop)
         }
     }
 }

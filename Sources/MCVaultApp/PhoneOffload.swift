@@ -6,16 +6,13 @@ import SwiftUI
 //
 // The column beside the phone's sheet (PhoneSheet.swift), set like the library's inspector: the viewfinder and
 // what the phone says about the item in front, then where the batch lands, the switches and the batch itself,
-// with Copy or Offload and its button pinned at the foot where the library keeps Send. Literals from
-// `design/mockup.html` screen 5 are in `PhoneMetrics`.
+// with Copy or Offload and its key pinned at the foot where the library keeps Send.
 //
 // Nothing here decides anything: Copy and Offload, the space check, the confirmation sheet, verification
 // and the receipt are the model's (PhoneBrowser.swift) and `AndroidOffload`'s, as before.
 
 /// The mockup's phone-screen literals.
 enum PhoneMetrics {
-    /// The corner of the DESTRUCTIVE tag
-    static let boxRadius: CGFloat = 4
     /// `.st{line-height:18px;padding:0 8px;gap:5px}`, `.st .i{11px}`, the spinner inside 10 / 1.5
     static let pill: CGFloat = 18
     static let pillPad: CGFloat = 8
@@ -23,66 +20,10 @@ enum PhoneMetrics {
     static let pillGlyph: CGFloat = 11
     static let pillSpin: CGFloat = 10
     static let pillSpinLine: CGFloat = 1.5
-    /// `.modes{gap:8px}`, `.mode{height:60px;border-radius:12px;padding:9px 11px}`, `.on{border:1.5px}`
-    static let modeGap: CGFloat = 8
-    static let modeHeight: CGFloat = 60
-    static let modeRadius: CGFloat = 12
-    static let modePadV: CGFloat = 9
-    static let modePadH: CGFloat = 11
-    static let modeRing: CGFloat = 1.5
-    static let modeGlyph: CGFloat = 14
-    static let modeSubTop: CGFloat = 3
-    /// `.tagd` notched into the tile's top edge (the mockup's corner tag overprinted "Offload").
-    static let tagRight: CGFloat = 10
-    static let tagHeight: CGFloat = 12
-    static let tagPad: CGFloat = 4
-    static let tagTracking: CGFloat = 0.06
-    /// The explanation under the tiles: `margin-top:9px;line-height:15px`
-    static let noteTop: CGFloat = 9
-    static let noteLine: CGFloat = 15
-    /// `.ftree{border-radius:12px;padding:8px 10px}`, rows 20, `.i{12px}`, `.in{16px}`, `.in2{34px}`,
-    /// `.hot.in{26px}`
-    static let treeRadius: CGFloat = 12
-    static let treePadV: CGFloat = 8
-    static let treePadH: CGFloat = 10
-    static let treeRow: CGFloat = 20
-    static let treeGlyph: CGFloat = 12
-    static let treeIn: CGFloat = 16
-    static let treeIn2: CGFloat = 34
-    static let treeTop: CGFloat = 10
-    /// `.rules{margin-top:10px;gap:6px}`, `.rules .i{11px}`, the continuation `padding-left:17px`
-    static let rulesTop: CGFloat = 10
-    static let rulesGap: CGFloat = 6
-    static let rulesGlyph: CGFloat = 11
-    static let rulesIndent: CGFloat = 17
-    /// The destination `.field{height:32px}` with a 20 pt plate
-    static let destHeight: CGFloat = 32
-    static let destPlate: CGFloat = 20
-    /// `.badge{border-radius:5px;padding:0 5px;line-height:15px}`
-    static let badgeRadius: CGFloat = 5
-    static let badgePad: CGFloat = 5
-    static let badgeLine: CGFloat = 15
-    /// The switches: `.optrow{height:30px;gap:9px}`,
-    /// `.i{15px}`, `small{line-height:13px}`, second row `margin-top:6px`
-    static let optRow: CGFloat = 30
-    static let optGap: CGFloat = 9
-    static let optGlyph: CGFloat = 15
-    static let optSmall: CGFloat = 13
-    static let optSecond: CGFloat = 6
     /// `.pbar{height:6px;border-radius:3px}`, `margin-top:8px`, the file line `margin-top:7px`
     static let bar: CGFloat = 6
-    static let barTop: CGFloat = 8
-    static let fileTop: CGFloat = 7
-    /// `.hr{margin:12px 0}`
-    static let ruleGap: CGFloat = 12
-    /// `.stopb{height:22px;padding:0 8px;gap:4px}`, `.i{10px}`
-    static let stop: CGFloat = 22
-    static let stopPad: CGFloat = 8
     static let stopGap: CGFloat = 4
     static let stopGlyph: CGFloat = 10
-    /// `.linkb{gap:4px}`, `margin-top:8px`
-    static let linkGap: CGFloat = 4
-    static let linkTop: CGFloat = 8
 }
 
 // MARK: - Small shared pieces
@@ -159,17 +100,11 @@ struct StopButton: View {
                 Image(systemName: "stop.fill").font(BrowserMetrics.symbol(PhoneMetrics.stopGlyph))
                 Text(stopping ? "Stopping…" : "Stop")
             }
-            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(stopping ? Theme.Text.tertiary : Theme.Status.error)
-            .padding(.horizontal, PhoneMetrics.stopPad)
-            .frame(height: PhoneMetrics.stop)
-            .background(Capsule().fill(stopping ? Theme.Surface.field : Theme.Status.errorWash))
-            .overlay(Capsule().strokeBorder(stopping ? Theme.Surface.hairline : Theme.Status.errorEdge,
-                                            lineWidth: Theme.Layout.stroke))
+            .font(Theme.Typography.system(12))
+            .padding(.horizontal, 10)
             .fixedSize()
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HWKeyStyle(tone: .reject, height: 24))
         .disabled(stopping)
         .hint(tip)
     }
@@ -194,32 +129,6 @@ struct PhoneSourceTag: View {
     }
 }
 
-/// `.linkb`: a `--text` semibold link with a glyph before or after it.
-struct LinkButton: View {
-    let title: String
-    var lead: String?
-    var trail: String?
-    var size: CGFloat = Theme.Typography.callout
-    var help: String = ""
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: PhoneMetrics.linkGap) {
-                if let lead { Image(systemName: lead).font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph)) }
-                if !title.isEmpty { Text(title).lineLimit(1) }
-                if let trail { Image(systemName: trail).font(BrowserMetrics.symbol(BrowserMetrics.linkGlyph)) }
-            }
-            .font(Theme.Typography.system(size, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(Theme.Accent.text)
-            .fixedSize()
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .hint(help)
-    }
-}
-
 /// `.ghost`: a quiet header button.
 struct GhostButton: View {
     let title: String
@@ -232,17 +141,13 @@ struct GhostButton: View {
             HStack(spacing: Theme.Space.xs) {
                 Image(systemName: glyph)
                     .font(BrowserMetrics.symbol(BrowserMetrics.glyph))
-                    .foregroundStyle(Theme.Accent.text)
-                Text(title).foregroundStyle(Theme.Text.primary)
+                Text(title)
             }
-            .font(Theme.Typography.system(Theme.Typography.callout))
-            .padding(.horizontal, Theme.Space.s + Theme.Space.hair)
-            .frame(height: BrowserMetrics.smallButton)
-            .fieldWell(radius: Theme.Radius.control)
+            .font(Theme.Typography.system(12))
+            .padding(.horizontal, 10)
             .fixedSize()
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(HWKeyStyle(height: 26))
         .hint(help)
     }
 }
@@ -264,29 +169,33 @@ struct ProgressTrack: View {
     }
 }
 
-// MARK: - The column: Mode, Destination, switches, the batch
+// MARK: - The column: the clip, the batch, and the keys that start it
 
 struct PhoneOffloadColumn: View {
     @ObservedObject var model: LibraryModel
+    @StateObject private var clock = PlayClock()
 
     var body: some View {
         VStack(spacing: 0) {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    // The clip first, the batch under it: the same order as the library's inspector, because
-                    // it is the same question — what is this, and what am I about to do with it.
-                    PhonePreviewCard(model: model)
-                    PhoneClipCard(model: model)
-                    // A batch in flight, or just done, is the news; before one, its receipts can wait.
-                    if hasBatch { BatchCard(model: model) }
-                    DestinationCard(model: model)
-                    OptionsCard(model: model)
-                    if !hasBatch { BatchCard(model: model) }
+                    // The clip first, set as the library sets it, then where the batch goes.
+                    PhonePreviewCard(model: model, clock: clock)
+                    VStack(alignment: .leading, spacing: 18) {
+                        PhoneClipCard(model: model, clock: clock)
+                        // A batch in flight, or just done, is the news; before one, its receipts can wait.
+                        if hasBatch { BatchCard(model: model) }
+                        DestinationCard(model: model)
+                        OptionsCard(model: model)
+                        if !hasBatch { BatchCard(model: model) }
+                    }
+                    .padding(.horizontal, InspectorMetrics.side)
+                    .padding(.top, 10)
                 }
                 .padding(.bottom, 18)
             }
             .scrollIndicators(.never)
-            // Pinned, where the library keeps Send: the choice and the button that carries it out.
+            // Pinned, where the library keeps Send: the choice and the key that carries it out.
             ModeCard(model: model)
         }
     }
@@ -294,8 +203,8 @@ struct PhoneOffloadColumn: View {
     private var hasBatch: Bool { model.transferBatch.map { $0.serial == model.selectedPhone } ?? false }
 }
 
-/// Mode: Copy or Offload, per batch, and the button that starts it. Offload goes through the
-/// confirmation sheet, as before; Copy starts at once.
+/// Copy or Offload, per batch, and the key that starts it. Offload goes through the confirmation sheet; Copy
+/// starts at once.
 private struct ModeCard: View {
     @ObservedObject var model: LibraryModel
 
@@ -304,63 +213,87 @@ private struct ModeCard: View {
         let bytes = chosen.reduce(Int64(0)) { $0 + $1.size }
         let stock = chosen.filter(\.isStock).count
         let offload = model.transferMode == .offload
-        VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: "Mode") { HeadNote(text: "per batch") }
-            HStack(spacing: PhoneMetrics.modeGap) {
-                tile(.copy, title: "Copy", glyph: "doc.on.doc", note: "Phone left untouched")
-                tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
-            }
-            Text(note(offload: offload, stock: stock))
-                .font(Theme.Typography.system(Theme.Typography.caption))
-                .foregroundStyle(Theme.Text.secondary)
-                .lineSpacing(PhoneMetrics.noteLine - Theme.Typography.caption - 2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, PhoneMetrics.noteTop)
+        VStack(alignment: .leading, spacing: 9) {
             PhoneMarksRow(model: model)
-            HStack(spacing: PhoneMetrics.modeGap) {
-                FillButton(title: startLabel(count: chosen.count, stock: stock, bytes: bytes),
-                           glyph: offload ? "trash" : "doc.on.doc",
-                           dim: chosen.isEmpty || model.offloadRunning || model.phoneDeleting,
-                           help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
-                                         : "Copy the selected items; the phone keeps them") {
+            HStack(spacing: 0) {
+                mode(.copy, title: "Copy", icon: .copy, help: "Copy and verify; the phone keeps its files")
+                mode(.offload, title: "Offload", icon: .move, help: "Copy, verify size and MD5, then delete each file from the phone")
+            }
+            .padding(3)
+            .screen()
+            // Not `.disabled`: that greys the keys, and the batch's mode should read at full strength.
+            .allowsHitTesting(!model.offloadRunning)
+            Text(note(offload: offload, stock: stock))
+                .font(Theme.Typography.system(12))
+                .foregroundStyle(HW.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 2)
+            HStack(spacing: 8) {
+                Button {
+                    LibraryModel.log("click: phone \(offload ? "offload" : "copy")")
                     guard !chosen.isEmpty, !model.offloadRunning, !model.phoneDeleting else { return }
                     model.requestPhoneBatch(chosen, mode: model.transferMode)
+                } label: {
+                    HStack(spacing: 10) {
+                        if model.offloadRunning { Spinner(size: 18, line: 2) } else { HWIconView(icon: .phoneToMac, size: 22, plain: true) }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(startLabel(count: chosen.count, stock: stock))
+                                .font(Theme.Typography.system(14, weight: Theme.Typography.weightMedium))
+                            if !chosen.isEmpty, !model.offloadRunning {
+                                Text(model.bytes(bytes)).font(Theme.Typography.mono(10.5)).opacity(0.85)
+                            }
+                        }
+                        .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(HWKeyStyle(tone: offload ? .reject : .main, on: offload, height: 44))
+                .disabled(chosen.isEmpty || model.offloadRunning || model.phoneDeleting)
+                .hint(offload ? "Copy, verify, then delete each file from the phone (asks first)"
+                              : "Copy the selected items; the phone keeps them")
                 PhoneDeleteButton(model: model)
             }
-            .padding(.top, InspectorMetrics.rowTop)
             if model.offloadStatus.hasPrefix("Refusing") {
                 Text(model.offloadStatus)
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Status.error)
+                    .font(Theme.Typography.system(12))
+                    .foregroundStyle(HW.reject)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, Theme.Space.xs)
             }
         }
         .padding(.horizontal, InspectorMetrics.side)
-        .padding(.top, 14)
-        .padding(.bottom, 18)
-        .background(Theme.Surface.card)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
+        .padding(.top, 11)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) { BodyRule() }
     }
 
-    private func startLabel(count: Int, stock: Int, bytes: Int64) -> String {
+    private func mode(_ mode: AndroidOffload.Mode, title: String, icon: HWIcon, help: String) -> some View {
+        let on = model.transferMode == mode
+        return Button { model.transferMode = mode } label: {
+            HStack(spacing: 8) {
+                HWIconView(icon: icon, size: 17)
+                Text(title).font(Theme.Typography.system(13, weight: on ? Theme.Typography.weightMedium : Theme.Typography.weightRegular))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(HWKeyStyle(tone: !on ? .dark : mode == .copy ? .tileAdd : .tileRemove, height: 34))
+        .hint(help)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func startLabel(count: Int, stock: Int) -> String {
         if model.offloadRunning { return model.transferBatch?.mode == .offload ? "Offloading…" : "Copying…" }
-        guard count > 0 else { return "Select clips to start" }
-        let what: String
-        if stock == 0 { what = "\(count) clip\(count == 1 ? "" : "s")" }
-        else if stock == count { what = "\(count) stock item\(count == 1 ? "" : "s")" }
-        else { what = "\(count) items" }
-        let noun = "\(what) · \(model.bytes(bytes))"
-        return model.transferMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
+        guard count > 0 else { return "Select clips" }
+        let noun = stock == 0 ? "clip" : stock == count ? "stock item" : "item"
+        let what = "\(count) \(noun)\(count == 1 ? "" : "s")"
+        return model.transferMode == .offload ? "Offload \(what)…" : "Copy \(what)"
     }
 
     private func note(offload: Bool, stock: Int) -> String {
         let wifi = model.phoneIsWireless ? "Connected over Wi-Fi; plug in the cable if copying is slow. " : ""
         if offload {
             return wifi + (model.phoneIsIPhone
-                ? "Each file is read from the iPhone twice and deleted only when both readings match, so it takes about twice as long as Copy."
-                : "A file is deleted from the phone only after its own pull verifies — size first, then MD5.")
+                ? "Deletes from the phone. Each file is read twice and deleted only when both readings match, so it takes about twice as long as Copy."
+                : "Deletes from the phone: each file goes only after its own copy verifies, size first, then MD5.")
                 + (stock > 0 ? " This includes \(stock) from the phone’s own camera roll." : "")
         }
         if stock > 0 {
@@ -368,61 +301,9 @@ private struct ModeCard: View {
         }
         return wifi + "The phone is left as it is. A file already on disk at the same size is skipped."
     }
-
-    /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
-    /// "Destructive" notched into the edge. Copy chosen is the app's ordinary choice: `--wash` in `--brandLine`.
-    private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String) -> some View {
-        let on = model.transferMode == mode
-        let destructive = mode == .offload
-        let shape = RoundedRectangle(cornerRadius: PhoneMetrics.modeRadius, style: .continuous)
-        let ink: Color = on ? (destructive ? Theme.Status.error : Theme.Accent.text) : Theme.Text.primary
-        return Button { model.transferMode = mode } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: Theme.Space.xs) {
-                    Image(systemName: glyph)
-                        .font(BrowserMetrics.symbol(PhoneMetrics.modeGlyph))
-                        .foregroundStyle(on ? ink : Theme.Accent.text)
-                    Text(title)
-                        .font(Theme.Typography.system(Theme.Typography.body, weight: Theme.Typography.weightSemibold))
-                        .foregroundStyle(ink)
-                }
-                Text(note)
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(on && destructive ? Theme.Status.error : Theme.Text.secondary)
-                    .lineLimit(1)
-                    .padding(.top, PhoneMetrics.modeSubTop)
-            }
-            .padding(.vertical, PhoneMetrics.modePadV)
-            .padding(.horizontal, PhoneMetrics.modePadH)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .frame(height: PhoneMetrics.modeHeight, alignment: .topLeading)
-            .background(shape.fill(on ? (destructive ? Theme.Status.errorWash : Theme.Accent.wash) : Theme.Surface.field))
-            .overlay(shape.strokeBorder(on ? (destructive ? Theme.Status.error : Theme.Accent.brandLine) : Theme.Surface.hairline,
-                                        lineWidth: on ? PhoneMetrics.modeRing : Theme.Layout.stroke))
-            .overlay(alignment: .topTrailing) {
-                if destructive {
-                    Text("DESTRUCTIVE")
-                        .font(Theme.Typography.system(Theme.Typography.micro, weight: 700))
-                        .tracking(Theme.Typography.tracking(PhoneMetrics.tagTracking, size: Theme.Typography.micro))
-                        .foregroundStyle(Theme.Status.error)
-                        .padding(.horizontal, PhoneMetrics.tagPad)
-                        .frame(height: PhoneMetrics.tagHeight)
-                        .background(RoundedRectangle(cornerRadius: PhoneMetrics.boxRadius).fill(Theme.Surface.card))
-                        .offset(y: -PhoneMetrics.tagHeight / 2)
-                        .padding(.trailing, PhoneMetrics.tagRight)
-                }
-            }
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        // Not `.disabled`: that greys the tiles, and the mockup draws the batch's mode at full strength.
-        .allowsHitTesting(!model.offloadRunning)
-        .hint(destructive ? "Copy, verify size and MD5, then delete each file from the phone"
-                            : "Copy and verify; the phone keeps its files")
-    }
 }
 
-/// Destination: the folder, filed by shooting day, with a preview of where this batch lands and the rule.
+/// Where the batch lands: the folder, and each day it files into.
 private struct DestinationCard: View {
     @ObservedObject var model: LibraryModel
 
@@ -433,120 +314,62 @@ private struct DestinationCard: View {
             ?? model.phoneSelectedEntries.map { (name: $0.name, stock: $0.stock) }
         let plan = model.destinationPlan(for: files)
         let external = dest.path.hasPrefix("/Volumes/")
-        VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: "Destination") { badge }
+        let volume = model.volumeName(forFolder: dest.path) ?? (external ? dest.pathComponents.dropFirst(2).first : nil) ?? Sidebar.bootVolume ?? ""
+        Board(title: "Destination") {
             Button { model.chooseOffloadDestination() } label: {
-                HStack(spacing: Theme.Space.xs) {
-                    Image(systemName: external ? "externaldrive" : "folder")
-                        .font(BrowserMetrics.symbol(InspectorMetrics.fieldGlyph))
-                        .foregroundStyle(Theme.Accent.text)
-                        .frame(width: PhoneMetrics.destPlate, height: PhoneMetrics.destPlate)
-                        .background(RoundedRectangle(cornerRadius: SidebarMetrics.plateRadius, style: .continuous)
-                            .fill(Theme.Accent.wash))
-                    Text(dest.lastPathComponent).foregroundStyle(Theme.Text.primary).lineLimit(1)
-                    Text("\(model.destinationClipCount) clips · \(external ? "external" : "on this Mac")")
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1)
-                        .padding(.leading, Theme.Space.xxs)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(BrowserMetrics.symbol(InspectorMetrics.fieldGlyph))
-                        .foregroundStyle(Theme.Accent.text)
+                HStack(spacing: 10) {
+                    DotPicture(rows: (external ? DotDevice.drive : .mac).rows, pitch: 2.2, colour: model.lineColour(volume)).frame(width: 22)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(dest.lastPathComponent).font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink)
+                        Text("\(model.destinationClipCount) clips there").font(Theme.Typography.mono(10.5)).foregroundStyle(HW.lampDim)
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("Change…").font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
                 }
-                .font(Theme.Typography.system(Theme.Typography.callout))
-                .padding(.horizontal, InspectorMetrics.fieldPad)
-                .frame(height: PhoneMetrics.destHeight)
-                .fieldWell(radius: Theme.Radius.control)
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .litRow(false)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .allowsHitTesting(!model.offloadRunning)
-            .hint("\(dest.path) — click to choose another folder")
-
-            tree(dest: dest, plan: plan, batch: batch)
-                .padding(.top, PhoneMetrics.treeTop)
-            rules.padding(.top, PhoneMetrics.rulesTop)
-        }
-        .inspectorBlock()
-    }
-
-    /// `.badge` in the accent: the rule's name.
-    private var badge: some View {
-        Text("Filed by shooting day")
-            .font(Theme.Typography.system(Theme.Typography.micro, weight: 700))
-            .tracking(Theme.Typography.tracking(PhoneMetrics.tagTracking, size: Theme.Typography.micro))
-            .foregroundStyle(Theme.Accent.text)
-            .padding(.horizontal, PhoneMetrics.badgePad)
-            .frame(height: PhoneMetrics.badgeLine)
-            .background(RoundedRectangle(cornerRadius: PhoneMetrics.badgeRadius).fill(Theme.Accent.wash))
-            .overlay(RoundedRectangle(cornerRadius: PhoneMetrics.badgeRadius)
-                .strokeBorder(Theme.Accent.brandLine, lineWidth: Theme.Layout.stroke))
-            .fixedSize()
-    }
-
-    /// `.ftree`: the destination, the latest day already there, and each day this batch files into.
-    private func tree(dest: URL, plan: DestinationPlan, batch: TransferBatch?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            treeRow(glyph: dest.path.hasPrefix("/Volumes/") ? "externaldrive" : "folder", text: dest.lastPathComponent + "/")
-            if let day = dayNamedRoot(plan) {
-                nestingCaution(day: day, dest: dest, plan: plan)
-            }
-            // The day already there is context for the days being added, not a target: it used to be
-            // drawn as a bare folder row above them, so an empty selection read "Target: 20261127" for a
-            // folder of 29 November clips. Only shown when there are days to compare it with, and said
-            // out loud when it is.
+            .hint("\(dest.path): click to choose another folder")
+            if let day = dayNamedRoot(plan) { nestingCaution(day: day, dest: dest, plan: plan) }
+            // The latest day already there is context for the days being added, so it is only shown beside them.
             if !plan.folders.isEmpty, let previous = plan.previous {
-                treeRow(glyph: "folder", text: previous + "/", indent: PhoneMetrics.treeIn, note: "last day there")
+                line(.folder, previous, "last day there", dim: true)
             }
             ForEach(plan.folders.prefix(3), id: \.name) { f in
-                hotRow(f, filed: batch?.filed(in: f.name))
-                HStack(spacing: Theme.Space.xxs) {
-                    Text(f.pattern)
-                    Text("× \(f.count) this batch").foregroundStyle(Theme.Text.tertiary)
-                }
-                .padding(.leading, PhoneMetrics.treeIn2)
-                .frame(height: PhoneMetrics.treeRow)
+                let filed = batch?.filed(in: f.name)
+                line(.folder, f.name, filed.map { "\($0) of \(f.count) filed" } ?? (f.exists ? "+\(f.count)" : "new, +\(f.count)"))
+                    .hint("\(f.pattern) × \(f.count) in this batch")
             }
-            if plan.folders.count > 3 {
-                treeRow(glyph: "ellipsis", text: "\(plan.folders.count - 3) more days", indent: PhoneMetrics.treeIn)
-            }
-            if plan.undated > 0 {
-                treeRow(glyph: "smartphone", text: "phone’s own path × \(plan.undated)", indent: PhoneMetrics.treeIn)
-            }
-            if plan.folders.isEmpty && plan.undated == 0 {
-                Text("Select clips to see where they land")
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .padding(.leading, PhoneMetrics.treeIn)
-                    .frame(height: PhoneMetrics.treeRow)
-            }
+            if plan.folders.count > 3 { line(.more, "\(plan.folders.count - 3) more days", "") }
+            if plan.undated > 0 { line(.phone, "The phone’s own path", "+\(plan.undated)") }
+        } note: {
+            Text(plan.folders.isEmpty && plan.undated == 0 ? "Filed by shooting day. Select clips to see where they land."
+                                                          : "Filed by shooting day.")
+                .hint(Hint(title: "How files are sorted", detail: rules))
         }
-        .font(Theme.Typography.mono(Theme.Typography.caption))
-        .foregroundStyle(Theme.Text.secondary)
+    }
+
+    private func line(_ icon: HWIcon, _ name: String, _ state: String, dim: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            HWIconView(icon: icon, size: 14, plain: true).foregroundStyle(dim ? HW.lampDim : HW.ink2)
+            Text(name).font(Theme.Typography.mono(11.5)).foregroundStyle(dim ? HW.lampDim : HW.ink)
+            Spacer(minLength: 6)
+            Text(state).font(Theme.Typography.mono(11)).foregroundStyle(dim ? HW.lampDim : HW.add)
+        }
         .lineLimit(1)
-        .padding(.vertical, PhoneMetrics.treePadV)
-        .padding(.horizontal, PhoneMetrics.treePadH)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .fieldWell(radius: PhoneMetrics.treeRadius)
+        .padding(.leading, 20)
+        .padding(.trailing, 12)
+        .frame(height: 28)
+        .overlay(alignment: .top) { ScreenRule() }
     }
 
-    private func treeRow(glyph: String, text: String, indent: CGFloat = 0, note: String? = nil) -> some View {
-        HStack(spacing: Theme.Space.xs) {
-            Image(systemName: glyph).font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph)).foregroundStyle(Theme.Accent.text)
-            Text(text)
-            if let note {
-                Text(note)
-                    .font(Theme.Typography.system(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.tertiary)
-            }
-        }
-        .padding(.leading, indent)
-        .frame(height: PhoneMetrics.treeRow)
-    }
-
-    /// A destination whose own name is a day folder, while there are days to file: the panel then reads
-    /// as a target of that day ("20261127") for clips shot on another, and the day rule quietly buries
-    /// them a level deeper — `20261127/20261129/`. Named, with the one click that undoes it.
+    /// A destination whose own name is a day folder, while there are days to file: the day rule would bury them a
+    /// level deeper, `20261127/20261129/`. Named, with the one click that undoes it.
     private func dayNamedRoot(_ plan: DestinationPlan) -> String? {
         let name = model.offloadDestinationURL.lastPathComponent
         guard !plan.folders.isEmpty, name.count == 8, name.allSatisfy(\.isNumber) else { return nil }
@@ -555,173 +378,89 @@ private struct DestinationCard: View {
 
     private func nestingCaution(day: String, dest: URL, plan: DestinationPlan) -> some View {
         let parent = dest.deletingLastPathComponent()
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: Theme.Space.xs) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph))
-                    .foregroundStyle(Theme.Status.warning)
-                Text("Day inside a day — \(day)/\(plan.folders[0].name)/")
-                    .foregroundStyle(Theme.Status.warning)
-                    .lineLimit(1)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                HWIconView(icon: .warn, size: 14, plain: true)
+                Text("A day inside a day: \(day)/\(plan.folders[0].name)").font(Theme.Typography.system(12)).lineLimit(1)
             }
-            Button("Use \(parent.lastPathComponent) instead") { model.offloadDestination = parent.path }
-                .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-                .foregroundStyle(Theme.Accent.text)
-                .buttonStyle(.plain)
-                .hint("Set the destination to \(parent.path), so the day folders sit where they belong")
+            .foregroundStyle(HW.amber)
+            HWWordKey(title: "Use \(parent.lastPathComponent) instead",
+                      help: "Set the destination to \(parent.path), so the day folders sit where they belong", height: 24) {
+                model.offloadDestination = parent.path
+            }
+            .fixedSize()
         }
-        .padding(.leading, PhoneMetrics.treeIn)
-        .padding(.vertical, 2)
+        .padding(.leading, 20)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { ScreenRule() }
     }
 
-    private func hotRow(_ f: DestinationPlan.Folder, filed: Int?) -> some View {
-        let state = f.exists ? (filed.map { "\($0) of \(f.count) filed" } ?? "adds \(f.count)")
-                             : "new · " + (filed.map { "\($0) of \(f.count) filed" } ?? "\(f.count) to file")
-        return HStack(spacing: Theme.Space.xs) {
-            Image(systemName: f.exists ? "folder" : "folder.badge.plus")
-                .font(BrowserMetrics.symbol(PhoneMetrics.treeGlyph))
-                .foregroundStyle(Theme.Accent.text)
-            Text(f.name + "/").foregroundStyle(Theme.Text.primary)
-            Spacer(minLength: Theme.Space.xs)
-            Text(state)
-                .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-                .foregroundStyle(Theme.Accent.text)
-        }
-        .padding(.leading, PhoneMetrics.treeIn + PhoneMetrics.treePadH)
-        .padding(.trailing, PhoneMetrics.treePadH)
-        .frame(height: PhoneMetrics.treeRow)
-        .background(Theme.Accent.wash)
-        .padding(.horizontal, -PhoneMetrics.treePadH)
-    }
-
-    /// `.rules`: the filing rule in four lines (DateFolder.swift).
-    private var rules: some View {
-        VStack(alignment: .leading, spacing: PhoneMetrics.rulesGap) {
-            rule {
-                Text("260622_143012_VIDEO_23mm.mcraw").font(Theme.Typography.mono(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.primary)
-                    + Text(" → ")
-                    + Text("20260622/").font(Theme.Typography.mono(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.primary)
-            }
-            rule { Text("Day has a project folder → it keeps collecting") }
-            Text("20260221 - Immersive Experience/")
-                .font(Theme.Typography.mono(Theme.Typography.micro))
-                .padding(.leading, PhoneMetrics.rulesIndent)
-            rule { Text("Two projects on one day → plain date folder") }
-            rule { Text("No date in the name → phone’s own path") }
-            if model.phoneStockEnabledHere {
-                // The same day folders, dated by MediaStore rather than by the name; no Stock/ root.
-                rule { Text("Stock camera → its capture day; else Undated/") }
-            }
-        }
-        .font(Theme.Typography.system(Theme.Typography.caption))
-        .foregroundStyle(Theme.Text.secondary)
-        .lineLimit(1)
-    }
-
-    private func rule(@ViewBuilder _ text: () -> Text) -> some View {
-        HStack(spacing: Theme.Space.xs) {
-            Image(systemName: "chevron.right")
-                .font(BrowserMetrics.symbol(PhoneMetrics.rulesGlyph))
-                .foregroundStyle(Theme.Accent.text)
-                .frame(width: PhoneMetrics.rulesGlyph)
-            text()
-        }
+    /// The filing rule (DateFolder.swift).
+    private var rules: String {
+        var out = ["260622_143012_VIDEO_23mm.mcraw goes into 20260622.",
+                   "A day with one project folder, such as “20260221 - Immersive Experience”, keeps filling it.",
+                   "Two projects on one day: a plain date folder.", "No date in the name: the phone’s own path."]
+        if model.phoneStockEnabledHere { out.append("Stock camera: its capture day, or Undated.") }
+        return out.joined(separator: "\n")
     }
 }
 
-/// The two switches: Verify with MD5 and Index after offload.
 private struct OptionsCard: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        let offload = model.transferMode == .offload
-        let verb = offload ? "offload" : "copy"
-        VStack(alignment: .leading, spacing: PhoneMetrics.optSecond) {
-            let iPhone = model.phoneIsIPhone
-            option(glyph: "checkmark.shield", title: "Verify with MD5",
-                   note: iPhone ? (offload ? "two readings compared · always on for Offload" : "for Offload only on iPhone · size is checked")
-                        : offload ? "after the size check · always on for Offload" : "after the size check, per file",
-                   on: offload || (!iPhone && model.copyVerifyHash), locked: offload || iPhone) {
-                model.copyVerifyHash.toggle()
-            }
-            .hint(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
-                          : "Hash both copies after the size check")
-            option(glyph: "text.magnifyingglass", title: "Index after \(verb)",
-                   note: "runs the indexer on \(model.offloadDestinationURL.lastPathComponent)",
-                   on: model.offloadIndexAfter, locked: false) {
+        let offload = model.transferMode == .offload, iPhone = model.phoneIsIPhone
+        Board(title: "Options") {
+            option("Verify with MD5",
+                   offload ? "Always on for Offload" : iPhone ? "Offload only; size is checked" : "After the size check",
+                   first: true, on: offload || (!iPhone && model.copyVerifyHash), locked: offload || iPhone,
+                   help: offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
+                                 : "Hash both copies after the size check") { model.copyVerifyHash.toggle() }
+            option("Add to the library", "When the batch ends", on: model.offloadIndexAfter,
+                   help: "Index \(model.offloadDestinationURL.lastPathComponent) when the batch ends, so the clips appear in the library") {
                 model.offloadIndexAfter.toggle()
             }
-            .hint("Index the destination when the batch ends, so the clips appear in the library")
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                .padding(.vertical, PhoneMetrics.optSecond)
-            thumbnailRow
             if let serial = model.selectedPhone {
-                Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                    .padding(.vertical, PhoneMetrics.optSecond)
                 let on = model.isPhoneStockEnabled(serial)
-                option(glyph: "camera", title: model.phoneIsIPhone ? "Photos and videos (camera roll)" : "Stock camera (DCIM/Camera)",
-                       note: model.phoneStockStatus, on: on, locked: false) {
+                option(iPhone ? "Camera roll" : "Stock camera", model.phoneStockStatus, on: on, help: stockHelp(on: on, serial: serial)) {
                     model.setPhoneStockEnabled(!on, for: serial)
                 }
-                .hint(stockHelp(on: on, serial: serial))
             }
+            thumbnails
         }
-        .inspectorBlock()
     }
 
-    /// "Fetch thumbnails": pulls each selected/visible clip once, decodes one frame and writes the tile
-    /// JPEG. MCRAW needs the raw decoder, so this is deliberately an explicit, confirmable action rather
-    /// than something the phone page does silently on every folder load.
-    @ViewBuilder private var thumbnailRow: some View {
-        VStack(alignment: .leading, spacing: PhoneMetrics.optGap) {
-            HStack(spacing: PhoneMetrics.optGap) {
-                Image(systemName: "photo.stack")
-                    .font(BrowserMetrics.symbol(PhoneMetrics.optGlyph))
-                    .foregroundStyle(Theme.Accent.text)
-                    .frame(width: PhoneMetrics.optGlyph)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("Fetch thumbnails")
-                        .font(Theme.Typography.system(Theme.Typography.body))
-                        .foregroundStyle(Theme.Text.primary)
-                    Text(thumbnailNote)
-                        .font(Theme.Typography.system(Theme.Typography.caption))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+    /// Pulls each selected or visible clip once and keeps one frame. MCRAW needs the raw decoder, so this is asked
+    /// for, never done silently on every folder.
+    @ViewBuilder private var thumbnails: some View {
+        let job = model.phoneThumbJob, n = model.phoneThumbnailCandidates.count
+        BoardRow(title: "Thumbnails", detail: thumbnailNote) {
+            if let job, job.running {
+                HWWordKey(title: job.stopping ? "Stopping…" : "Stop", tone: .reject, help: "Stop after the clip being fetched", height: 26) {
+                    model.stopPhoneThumbnails()
                 }
-                Spacer(minLength: Theme.Space.s)
-                if let job = model.phoneThumbJob, job.running {
-                    Text("\(job.done)/\(job.total)")
-                        .font(Theme.Typography.mono(10))
-                        .foregroundStyle(Theme.Text.secondary)
-                        .monospacedDigit()
-                    GhostButton(title: job.stopping ? "Stopping…" : "Stop", glyph: "stop.fill",
-                                help: "Stop after the clip being fetched") {
-                        model.stopPhoneThumbnails()
-                    }
-                    .disabled(job.stopping)
-                } else {
-                    GhostButton(title: fetchLabel, glyph: "arrow.down.circle",
-                                help: "Pull missing clips and make their thumbnails") {
-                        model.requestPhoneThumbnails()
-                    }
-                    .disabled(model.phoneThumbnailCandidates.isEmpty || model.offloadRunning)
+                .disabled(job.stopping)
+            } else {
+                HWWordKey(title: n == 0 ? "All here" : "Fetch \(n)", help: "Copy each missing clip once, keep one frame, and remove the copy", height: 26) {
+                    model.requestPhoneThumbnails()
                 }
-            }
-            if let job = model.phoneThumbJob, job.running {
-                ProgressTrack(fraction: job.total > 0 ? Double(job.done) / Double(job.total) : 0)
-                if let current = job.current {
-                    Text(current)
-                        .font(Theme.Typography.mono(9.5))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
+                .disabled(n == 0 || model.offloadRunning)
             }
         }
-        .padding(.top, PhoneMetrics.optSecond)
+        if let job, job.running {
+            UsageDots(own: job.total > 0 ? Double(job.done) / Double(job.total) : 0, colour: HW.lamp)
+                .padding(.horizontal, 13)
+                .padding(.bottom, 11)
+                .hint(job.current ?? "")
+        }
+    }
+
+    private var thumbnailNote: String {
+        if let job = model.phoneThumbJob {
+            return job.running ? "\(job.done) of \(job.total) fetched" : "\(job.saved) fetched, \(job.failed) failed"
+        }
+        return model.phoneThumbnailCandidates.isEmpty ? "Every clip has one" : "Copies each clip once"
     }
 
     private func stockHelp(on: Bool, serial: String) -> String {
@@ -743,48 +482,17 @@ private struct OptionsCard: View {
         return text
     }
 
-    private var fetchLabel: String {
-        let n = model.phoneThumbnailCandidates.count
-        return n == 0 ? "All cached" : "Fetch \(n)"
-    }
-
-    private var thumbnailNote: String {
-        if let job = model.phoneThumbJob {
-            if job.running { return "decoding \(job.done) of \(job.total) · temporary copies removed" }
-            return "Fetched \(job.saved) · \(job.failed) failed"
-        }
-        let n = model.phoneThumbnailCandidates.count
-        return n == 0 ? "Every visible clip has a thumbnail"
-                      : "pulls each clip once · temporary copies removed"
-    }
-
-    /// `.optrow`
-    private func option(glyph: String, title: String, note: String, on: Bool, locked: Bool,
+    private func option(_ title: String, _ detail: String, first: Bool = false, on: Bool, locked: Bool = false, help: String,
                         toggle: @escaping () -> Void) -> some View {
         Button(action: toggle) {
-            HStack(spacing: PhoneMetrics.optGap) {
-                Image(systemName: glyph)
-                    .font(BrowserMetrics.symbol(PhoneMetrics.optGlyph))
-                    .foregroundStyle(Theme.Accent.text)
-                    .frame(width: PhoneMetrics.optGlyph)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(Theme.Typography.system(Theme.Typography.body))
-                        .foregroundStyle(Theme.Text.primary)
-                    Text(note)
-                        .font(Theme.Typography.system(Theme.Typography.caption))
-                        .foregroundStyle(Theme.Text.tertiary)
-                        .frame(height: PhoneMetrics.optSmall)
-                }
-                .lineLimit(1)
-                Spacer(minLength: 0)
-                SwitchKnob(on: on)
-            }
-            .frame(height: PhoneMetrics.optRow)
-            .contentShape(Rectangle())
+            BoardRow(title: title, detail: detail, first: first) { HWSwitch(on: on).opacity(locked ? 0.45 : 1) }
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .allowsHitTesting(!locked)
+        .hint(help)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(on ? "On" : "Off")
     }
 }
 
@@ -794,74 +502,54 @@ private struct BatchCard: View {
 
     var body: some View {
         let phone = model.selectedDevice.map(LibraryModel.phoneName) ?? "this phone"
-        VStack(alignment: .leading, spacing: 0) {
-            if let b = model.transferBatch, b.serial == model.selectedPhone {
-                batch(b)
-            } else {
-                receiptsOnly
+        let b = model.transferBatch.flatMap { $0.serial == model.selectedPhone ? $0 : nil }
+        Board(title: b.map { $0.running ? "In flight" : $0.report?.stopped == true ? "Last batch, stopped" : "Last batch" } ?? "Receipts") {
+            if let b { batch(b) } else { receiptsOnly }
+        } note: {
+            HStack(spacing: 8) {
+                if let b, !b.running, let report = b.report {
+                    HWWordKey(title: "Batch details", help: "Every file in the batch and what happened to it", height: 26) {
+                        model.transferSummary = TransferSummary(origin: .browser, mode: b.mode, report: report, stockOnly: !b.expectsReceipt)
+                    }
+                }
+                HWWordKey(title: "All receipts", help: "Open the folder of offload receipts for \(phone) (\(ReceiptStore.directory.path))", height: 26) {
+                    model.revealReceipts()
+                }
             }
-            LinkButton(title: "All receipts for \(phone)", trail: "chevron.right",
-                       help: "Open the folder of offload receipts (\(ReceiptStore.directory.path))") {
-                model.revealReceipts()
-            }
-            .padding(.top, PhoneMetrics.linkTop)
         }
-        .inspectorBlock()
     }
 
     @ViewBuilder
     private func batch(_ b: TransferBatch) -> some View {
         let verb = b.mode == .offload ? "offloaded" : "copied"
-        CardHead(title: b.running ? "In flight" : "Last batch") {
+        let bytes = b.doneBytes + (b.running ? b.currentBytes : 0)
+        BoardRow(title: "\(b.running ? b.done : b.landed) of \(b.files.count) \(verb)", detail: model.bytesPair(bytes, b.totalBytes), first: true) {
             if b.running { StopButton(model: model) }
-            else if let r = b.report, r.stopped { HeadNote(text: "stopped") }
         }
-        HStack {
-            (Text("\(b.running ? b.done : b.landed) of \(b.files.count)").fontWeight(.semibold)
-                .foregroundStyle(Theme.Text.primary) + Text(" \(verb)"))
-            Spacer(minLength: Theme.Space.s)
-            Text(model.bytesPair(b.doneBytes + (b.running ? b.currentBytes : 0), b.totalBytes))
-                .foregroundStyle(Theme.Text.secondary)
-        }
-        .font(Theme.Typography.system(Theme.Typography.body).monospacedDigit())
-        .foregroundStyle(Theme.Text.primary)
-        .lineLimit(1)
-        ProgressTrack(fraction: b.totalBytes > 0
-                      ? Double(b.doneBytes + (b.running ? b.currentBytes : 0)) / Double(b.totalBytes)
-                      : Double(b.done) / Double(max(1, b.files.count)))
-            .padding(.top, PhoneMetrics.barTop)
-        if b.running {
-            Text("→ " + (b.currentName ?? "…"))
-                .font(Theme.Typography.mono(Theme.Typography.caption))
-                .foregroundStyle(Theme.Text.tertiary)
-                .lineLimit(1).truncationMode(.middle)
-                .padding(.top, PhoneMetrics.fileTop)
-            caption(b.stopRequested ? "Stopping after this file." : "Stop finishes the current file, then halts.")
-        } else {
-            caption(outcome(b))
-                .padding(.top, PhoneMetrics.fileTop - Theme.Space.hair)
-            if b.failed > 0 {
-                caption(b.mode == .offload ? "\(b.failed) failed and stayed on the phone." : "\(b.failed) failed.",
-                        tone: Theme.Status.error)
+        VStack(alignment: .leading, spacing: 8) {
+            UsageDots(own: b.totalBytes > 0 ? Double(bytes) / Double(b.totalBytes) : Double(b.done) / Double(max(1, b.files.count)),
+                      colour: model.selectedPhone.map(model.phoneLineColour) ?? HW.lamp)
+            if b.running {
+                Text(b.currentName ?? "…").font(Theme.Typography.mono(10.5)).foregroundStyle(HW.ink2).lineLimit(1).truncationMode(.middle)
+                Text(b.stopRequested ? "Stopping after this file." : "Stop finishes the current file first.").foregroundStyle(HW.lampDim)
+            } else {
+                Text(outcome(b)).foregroundStyle(HW.ink2)
+                if b.failed > 0 {
+                    Text(b.mode == .offload ? "\(b.failed) failed and stayed on the phone." : "\(b.failed) failed.").foregroundStyle(HW.reject)
+                }
             }
         }
-        Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-            .padding(.vertical, PhoneMetrics.ruleGap)
+        .font(Theme.Typography.system(12))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 13)
+        .padding(.bottom, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
         if b.expectsReceipt {
-            receiptRow(count: b.mode == .offload ? b.removed : b.landed - b.stockLanded,
-                       verb: b.mode == .offload ? "removed from phone" : "copied",
-                       note: b.receiptError.map { "not written: \($0)" } ?? (b.running ? "rewritten after every file" : "written"),
-                       noteTone: b.receiptError == nil ? Theme.Text.tertiary : Theme.Status.error,
-                       url: b.receiptURL)
+            receiptRow(title: "Receipt: \(b.mode == .offload ? "\(b.removed) removed" : "\(b.landed - b.stockLanded) copied")",
+                       note: b.receiptError.map { "Not written: \($0)" } ?? (b.running ? "Rewritten after every file" : "Written"),
+                       tone: b.receiptError == nil ? HW.lampDim : HW.reject, url: b.receiptURL)
         }
-        if b.hasStock { stockRow(b).padding(.top, b.expectsReceipt ? PhoneMetrics.linkTop : 0) }
-        if !b.running, let report = b.report {
-            LinkButton(title: "Batch details", lead: "list.bullet", help: "Every file in the batch and what happened to it") {
-                model.transferSummary = TransferSummary(origin: .browser, mode: b.mode, report: report,
-                                                        stockOnly: !b.expectsReceipt)
-            }
-            .padding(.top, PhoneMetrics.linkTop)
-        }
+        if b.hasStock { stockRow(b) }
     }
 
     /// The stock part of a batch: how many landed in their day folders, and what cataloguing made of them.
@@ -870,30 +558,17 @@ private struct BatchCard: View {
         let landed = b.stockLanded
         let offload = b.mode == .offload
         let note: String = {
-            if b.running { return offload ? "filed by capture day · each removed once verified" : "filed by capture day · no receipt · phone unchanged" }
-            if b.stockIndexing { return "indexing in the library…" }
+            if b.running { return offload ? "Each removed once verified" : "No receipt; phone unchanged" }
+            if b.stockIndexing { return "Indexing in the library…" }
             if let n = b.stockIndexed {
-                var s = "\(n) in the library as STOCK"
-                if b.stockIndexNew < n { s += " · \(b.stockIndexNew) new" }
-                if b.stockIndexFailures > 0 { s += " · \(b.stockIndexFailures) not catalogued" }
+                var s = "\(n) in the library"
+                if b.stockIndexNew < n { s += ", \(b.stockIndexNew) new" }
+                if b.stockIndexFailures > 0 { s += ", \(b.stockIndexFailures) not catalogued" }
                 return s
             }
-            return landed > 0 ? "filed by capture day" + (offload ? "" : " · no receipt") : "nothing landed"
+            return landed > 0 ? "Filed by capture day" + (offload ? "" : "; no receipt") : "Nothing landed"
         }()
-        return HStack(spacing: Theme.Space.s) {
-            Image(systemName: "camera")
-                .font(BrowserMetrics.symbol(InspectorMetrics.buttonGlyph))
-                .foregroundStyle(Theme.Accent.text)
-            VStack(alignment: .leading, spacing: 0) {
-                (Text("Stock · ") + Text("\(landed)").fontWeight(.semibold) + Text(" of \(b.stockCount) copied"))
-                    .font(Theme.Typography.system(Theme.Typography.callout))
-                    .foregroundStyle(Theme.Text.primary)
-                Text(note)
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(b.stockIndexFailures > 0 ? Theme.Status.warning : Theme.Text.tertiary)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        return BoardRow(title: "Stock: \(landed) of \(b.stockCount) copied", detail: note, tone: b.stockIndexFailures > 0 ? HW.amber : HW.lampDim) {
             if b.stockIndexing { Spinner() } else { StockTag() }
         }
     }
@@ -901,79 +576,40 @@ private struct BatchCard: View {
     private func outcome(_ b: TransferBatch) -> String {
         var parts: [String] = []
         if let r = b.report, r.stopped { parts.append("Stopped: \(b.files.count - r.results.count) not attempted") }
-        if let n = b.indexed { parts.append("indexed \(n) clip\(n == 1 ? "" : "s")") }
-        else if b.landed > 0 { parts.append("filed under \(b.destination.lastPathComponent) by day") }
-        return parts.isEmpty ? "Nothing was filed." : parts.joined(separator: " · ").capitalizedFirst
+        if let n = b.indexed { parts.append("Indexed \(n) clip\(n == 1 ? "" : "s")") }
+        else if b.landed > 0 { parts.append("Filed under \(b.destination.lastPathComponent) by day") }
+        return parts.isEmpty ? "Nothing was filed." : parts.joined(separator: ". ") + "."
     }
 
     @ViewBuilder
     private var receiptsOnly: some View {
         let mine = model.selectedPhone.map(model.receipts(for:)) ?? []
-        CardHead(title: "Receipts") {
-            HeadNote(text: mine.isEmpty ? "none yet" : "\(mine.count) for this phone")
-        }
         if let newest = mine.first {
             let r = newest.receipt
-            receiptRow(count: r.mode == .offload ? r.deleted : r.copied,
-                       verb: r.mode == .offload ? "removed from phone" : "copied",
-                       note: "\(InspectorFormat.shortDate.string(from: r.createdAt)) · \(r.mode == .offload ? "Offload" : "Copy") to "
-                           + (r.destination as NSString).lastPathComponent,
-                       noteTone: Theme.Text.tertiary, url: newest.url, lead: "Last")
+            receiptRow(title: "Last: \(r.mode == .offload ? "\(r.deleted) removed from phone" : "\(r.copied) copied")",
+                       note: "\(InspectorFormat.shortDate.string(from: r.createdAt)) to \((r.destination as NSString).lastPathComponent)",
+                       url: newest.url, first: true)
         } else {
-            caption("No batch from this phone yet. Every batch writes a receipt, rewritten after each file.")
+            BoardRow(title: "None yet", detail: "Every batch writes one", first: true) {}
         }
     }
 
-    private func receiptRow(count: Int, verb: String, note: String, noteTone: Color, url: URL?,
-                            lead: String = "Receipt") -> some View {
-        HStack(spacing: Theme.Space.s) {
-            Image(systemName: "doc.text")
-                .font(BrowserMetrics.symbol(InspectorMetrics.buttonGlyph))
-                .foregroundStyle(Theme.Accent.text)
-            VStack(alignment: .leading, spacing: 0) {
-                (Text("\(lead) · ") + Text("\(count)").fontWeight(.semibold) + Text(" \(verb)"))
-                    .font(Theme.Typography.system(Theme.Typography.callout))
-                    .foregroundStyle(Theme.Text.primary)
-                Text(note)
-                    .font(Theme.Typography.system(Theme.Typography.caption))
-                    .foregroundStyle(noteTone)
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func receiptRow(title: String, note: String, tone: Color = HW.lampDim, url: URL?, first: Bool = false) -> some View {
+        BoardRow(title: title, detail: note, tone: tone, first: first) {
             if let url {
-                // `#i-reveal`, drawn as the inspector's Reveal draws it.
-                InspectorButton(title: "Reveal", glyph: "folder", help: "Show the receipt in Finder") {
-                    model.revealReceipts(url)
-                }
-                .fixedSize()
+                HWKey(icon: .folder, name: "Show the receipt in Finder", width: 34, height: 28) { model.revealReceipts(url) }
             }
         }
     }
-
-    private func caption(_ text: String, tone: Color = Theme.Text.tertiary) -> some View {
-        Text(text)
-            .font(Theme.Typography.system(Theme.Typography.caption))
-            .foregroundStyle(tone)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, Theme.Space.hair)
-    }
 }
-
-private extension String {
-    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
-}
-
-
 
 // MARK: - The clip, in the column
 
-/// The phone clip under the hand, in the column where the library keeps the same thing: its picture at the
-/// same height, its name and numbers under it, the same transport row, then what the phone reports about it.
-///
-/// There is no separate preview strip any more. A preview is not another screen — it is this card playing,
-/// which is why it used to feel invented: the app already had a place for "the clip I am looking at".
+/// The phone clip under the hand, where the library keeps the same thing: its picture at the same height and the
+/// same keys under it. A preview is this card playing a temporary copy.
 private struct PhonePreviewCard: View {
     @ObservedObject var model: LibraryModel
+    let clock: PlayClock
     /// DirectLog and other movies go through ffmpeg; an MCRAW phone copy needs the raw decoder, because
     /// ffmpeg cannot read the container and used to leave the card on a black spinner.
     @StateObject private var player = MovieFrameStrip()
@@ -992,13 +628,12 @@ private struct PhonePreviewCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             viewport
+            if let clip = playing, clip.kind != .still { ruler(clip) }
             transport
                 .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 12)
-            identity
-                .padding(.horizontal, InspectorMetrics.side)
-                .padding(.top, 16)
+                .padding(.top, 10)
         }
+        .onChange(of: frame, initial: true) { _, new in clock.frame = new }
         // One player for the card, reopened when the clip it is about changes — the whole reason a switched
         // preview used to keep playing the old file.
         .onChange(of: playing?.path, initial: true) { _, _ in
@@ -1047,6 +682,21 @@ private struct PhonePreviewCard: View {
                         duration: clip.durationS ?? 0, look: model.phonePreviewLook)
         }
         .onDisappear { player.stop(); live.stop() }
+    }
+
+    /// The frame on show, 0 with nothing playing.
+    private var frame: Int {
+        guard let clip = playing, clip.kind != .still else { return 0 }
+        return rawPreview ? live.currentFrame : Int((player.position * (clip.fps ?? 24)).rounded())
+    }
+
+    private func ruler(_ clip: Clip) -> some View {
+        let fps = clip.fps ?? 24, frames = max(clip.numFrames, Int((clip.durationS ?? 0) * fps))
+        return DotRuler(frames: frames, fps: fps, position: frame, seek: frames < 2 ? nil : { frame in
+            if rawPreview { live.seek(to: frame) } else { player.seek(to: Double(frame) / fps) }
+        })
+        .padding(.horizontal, InspectorMetrics.side)
+        .padding(.top, 10)
     }
 
     /// The viewfinder's corners: what the file is, whose picture this is, and how much of it there is.
@@ -1120,157 +770,153 @@ private struct PhonePreviewCard: View {
         }
     }
 
-    private var identity: some View {
-        let name = playing.map { ($0.path as NSString).lastPathComponent } ?? focus?.name
-        let meta: String = {
-            if let clip = playing {
-                // A still is one picture: its size and type, never a duration or a frame count.
-                if clip.kind == .still {
-                    return ["STILL", clip.codec, "\(clip.width) × \(clip.height)", model.bytes(clip.fileSize)]
-                        .compactMap { $0 }.joined(separator: " · ")
-                }
-                if clip.isStock {
-                    return "\(InspectorFormat.duration(clip)) · \(clip.fps.map { String(format: "%.2f fps", $0) } ?? "— fps")"
-                        + " · \(model.bytes(clip.fileSize))"
-                }
-                return "\(InspectorFormat.duration(clip)) · \(clip.numFrames) frames · \(model.bytes(clip.fileSize))"
-            }
-            if let entry = focus {
-                let when = entry.stock.map { $0.captureDate.map(LibraryModel.dateFmt.string(from:)) ?? "undated" }
-                    ?? LibraryModel.dateFmt.string(from: entry.date)
-                return "\(model.bytes(entry.size)) · \(when)"
-            }
-            return ""
-        }()
-        let ext = ((name ?? "") as NSString).pathExtension
-        let stem = ext.isEmpty ? name ?? "" : String((name ?? "").dropLast(ext.count + 1))
-        return VStack(alignment: .leading, spacing: 7) {
-            if name == nil {
-                Text("Nothing selected")
-                    .font(Theme.Typography.display(18))
-                    .foregroundStyle(Theme.Text.primary)
-                Text("Click a clip or photo to see what the phone says about it. ⌘ or ⇧ adds more to the batch.")
-                    .font(Theme.Typography.system(Theme.Typography.callout))
-                    .foregroundStyle(Theme.Text.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                (Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary))
-                    .font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
-                    .foregroundStyle(Theme.Text.primary)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            if !meta.isEmpty { MonoLabel(text: meta, size: 10, tracking: 0.1) }
-            if player.finished {
-                Text("End of clip")
-                    .font(Theme.Typography.system(Theme.Typography.micro))
-                    .foregroundStyle(Theme.Text.tertiary)
-            }
-        }
-    }
-
-    /// `.strip`: play, stop, and the way out — the library's buttons, so the two columns agree.
+    /// The library's row of keys: play in the colour of time, then stop, which also closes the preview.
     private var transport: some View {
-        HStack(spacing: InspectorMetrics.stripGap) {
-            if pending != nil {
-                InspectorButton(title: "Cancel", glyph: "xmark",
-                                help: "Stop waiting for the copy (Esc)") { model.closePhonePreview() }
-            } else if stillPreview {
-                InspectorButton(title: "Close", glyph: "xmark",
-                                help: "Close the photo (Esc). The phone was never touched.") {
-                    model.closePhonePreview()
-                }
-            } else if playing != nil {
-                if rawPreview {
-                    InspectorButton(title: live.isStarting ? "Loading" : (live.isPlaying ? "Pause" : "Play"),
-                                    glyph: live.isStarting ? "hourglass" : (live.isPlaying ? "pause.fill" : "play.fill"),
-                                    help: live.isPlaying ? "Pause the preview — the frame stays"
-                                                         : "Play this clip from the start") {
-                        live.togglePlayback()
-                    }
-                } else {
-                    InspectorButton(title: player.playing ? "Pause" : (player.finished ? "Replay" : "Play"),
-                                    glyph: player.playing ? "pause.fill" : (player.finished ? "arrow.clockwise" : "play.fill"),
-                                    help: player.playing ? "Pause the preview — the frame stays"
-                                                         : "Play this clip from the start") {
-                        player.toggle()
-                    }
-                }
-                InspectorButton(title: "Close", glyph: "xmark",
-                                help: "Close the preview (Esc). The phone was never touched.") {
-                    model.closePhonePreview()
-                }
-                // DirectLog only: a stock movie is the phone camera's own Rec.709 video, with no log to develop.
-                if playing?.kind == .movie, playing?.isStock == false {
-                    InspectorButton(title: model.showLog ? "LOG" : "REC709", glyph: "circle.lefthalf.filled",
-                                    help: model.showLog
-                                        ? "LOG: the flat image, as recorded. Press to develop it."
-                                        : "REC709: \(model.colourLookName), the same transform the CST uses. "
-                                          + "Press for the flat image.") {
-                        model.showLog.toggle()
-                    }
-                    .frame(width: 86)
-                }
-            } else if focus?.isStill == true {
-                InspectorButton(title: "View", glyph: "photo",
-                                help: "Fetch a temporary copy of the photo and show it here") {
+        let still = focus?.isStill == true || stillPreview, open = playing != nil || pending != nil
+        let running = rawPreview ? live.isPlaying : player.playing
+        return HStack(spacing: 6) {
+            if still {
+                HWKey(icon: .still, name: "View the photo", help: "Fetch a temporary copy of the photo and show it here", cap: .round, iconSize: 16) {
                     if let entry = focus { model.previewPhone(entry) }
                 }
+                .disabled(open || focus == nil)
             } else {
-                InspectorButton(title: "Play", glyph: "play.fill", dim: focus == nil,
-                                help: focus == nil ? "Pick a clip first"
-                                                   : "Fetch a temporary copy and play it here (⌘Y)") {
-                    if let entry = focus { model.previewPhone(entry) }
+                HWKey(icon: running ? .pause : player.finished && !rawPreview && playing != nil ? .refresh : .play, name: running ? "Pause" : "Play",
+                      keys: playing == nil ? "⌘Y" : nil,
+                      help: focus == nil && playing == nil ? "Pick a clip first" : playing == nil ? "Fetch a temporary copy and play it here"
+                          : running ? "Pause on this frame" : "Play from this frame",
+                      tone: .time, cap: .round, on: running, iconSize: 16) {
+                    if playing == nil { if let entry = focus { model.previewPhone(entry) } }
+                    else if rawPreview { live.togglePlayback() } else { player.toggle() }
                 }
-                .disabled(focus == nil)
-                InspectorButton(glyph: "stop.fill", dim: true, help: "Nothing is playing") {}
-                    .frame(width: InspectorMetrics.squareButton)
-                    .disabled(true)
+                .disabled(pending != nil || (playing == nil && focus == nil) || (rawPreview && live.isStarting))
             }
+            HWKey(icon: .stop, name: pending != nil ? "Cancel" : "Close the preview", keys: "Esc",
+                  help: pending != nil ? "Stop waiting for the copy" : open ? "The phone was never touched" : "Nothing is open",
+                  cap: .round, iconSize: 14) { model.closePhonePreview() }
+                .disabled(!open)
+            Spacer(minLength: 2)
+            // DirectLog only: a stock movie is the phone camera's own Rec.709 video, with no log to develop.
+            if playing?.kind == .movie, playing?.isStock == false { LogSwitch(model: model, movie: true).fixedSize() }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// `.ledger`: what the phone says about the focused clip. From the phone's own listing, and from the clip
-/// itself once its copy has been indexed — the two are labelled apart, because they are not equally sure.
+/// What the phone says about the clip in front, and what the file itself says once a copy has been read: its name,
+/// its figures, where it is, its flag, and the rest.
 private struct PhoneClipCard: View {
     @ObservedObject var model: LibraryModel
+    let clock: PlayClock
 
     var body: some View {
-        let entry = model.phoneFocusEntry
-        let clip = model.phonePreviewClip
-        let local = entry.flatMap { model.localClip(for: $0) }
-        if entry != nil { VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: entry?.isStill == true ? "Still" : "Clip") { chips(entry: entry, local: local) }
-            if let entry, let item = entry.stock {
-                // What MediaStore says: the phone camera's facts, labelled as that, and nothing MotionCam-shaped.
-                VStack(alignment: .leading, spacing: 0) {
-                    row("Type", item.kind == .still ? "STILL · \(item.mime)" : "MOVIE · \(item.mime)")
-                    row("Shot", item.captureDate.map { LibraryModel.dateFmt.string(from: $0) } ?? "—")
-                    row("App", StockCamera.ownerLabel(item.ownerPackage) + (item.ownerConfident ? "" : " · not stated by the phone"))
-                    row("Size", model.bytes(entry.size))
-                    row("Picture", item.pictureText)
-                    row("Duration", item.duration.map { String(format: "%.1f s", $0) } ?? "—")
-                    row("Copies to", stockTarget(item))
-                    row("On the phone", entry.path)
+        if let entry = model.phoneFocusEntry {
+            let local = model.localClip(for: entry), read = local ?? model.phonePreviewClip
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 7) {
+                    ClipTitle(name: entry.name)
+                    MonoLabel(text: kindLine(entry), size: 10, tracking: 0.1)
                 }
-                .padding(.top, InspectorMetrics.metaTop)
-            } else if let entry {
-                VStack(alignment: .leading, spacing: 0) {
-                    row("Shot", LibraryModel.phoneShotTime(entry.name) ?? LibraryModel.dateFmt.string(from: entry.date))
-                    row("Lens", LibraryModel.phoneLens(entry.name) ?? "—")
-                    row("Size", model.bytes(entry.size))
-                    row("Picture", picture(local: local, clip: clip))
-                    row("Duration", duration(local: local, clip: clip))
-                    row("Format", format(local: local, clip: clip))
-                    row("Colour", colour(local: local, clip: clip))
-                    row("On the phone", entry.path)
+                if entry.isStill { DotReadouts(items: readouts(entry, read)) }
+                else { ClockReadouts(clock: clock, items: readouts(entry, read), fps: read?.fps ?? 24) }
+                route(local)
+                flags(entry)
+                VStack(alignment: .leading, spacing: 0) { details(entry, read) }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .well()
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Nothing selected").font(Theme.Typography.display(18)).foregroundStyle(HW.ink)
+                Text("Click a clip or photo to see what the phone says about it. ⌘ or ⇧ adds more to the batch.")
+                    .font(Theme.Typography.system(13)).foregroundStyle(HW.ink2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func kindLine(_ entry: AndroidOffload.RemoteEntry) -> String {
+        let when = entry.stock.map { $0.captureDate.map(LibraryModel.dateFmt.string(from:)) ?? "undated" }
+            ?? LibraryModel.dateFmt.string(from: entry.date)
+        let many = model.phoneSelectedEntries.count
+        return (many > 1 ? "\(many) selected · " : "") + "\(model.bytes(entry.size)) · \(when)"
+    }
+
+    private func readouts(_ entry: AndroidOffload.RemoteEntry, _ read: Clip?) -> [Readouts.Item] {
+        func item(_ value: String?, _ label: String) -> Readouts.Item {
+            .init(value: value ?? "—", label: label, tone: value == nil ? .mute : .normal)
+        }
+        let size = item(String(format: "%.0f", Double(entry.size) / 1_000_000), "MB")
+        if entry.isStill { return [item((entry.name as NSString).pathExtension.uppercased(), "Type"), size] }
+        let seconds = read?.durationS ?? entry.stock?.duration
+        let lens = LibraryModel.phoneLens(entry.name)?.replacingOccurrences(of: "mm", with: "").trimmingCharacters(in: .whitespaces)
+        return [item(read?.fps.map { String(format: "%.2f", $0) }, "FPS")]
+            + (entry.isStock ? [] : [item(lens, "Lens mm")]) + [item(seconds.map { String(format: "%.1f", $0) }, "Seconds"), size]
+    }
+
+    /// Where the clip is, as stops on the phone's line and its drive's.
+    private func route(_ local: Clip?) -> some View {
+        let colour = model.selectedPhone.map(model.phoneLineColour) ?? HW.place(.purple)
+        return HStack(spacing: 8) {
+            stop(colour, model.selectedDevice.map(LibraryModel.phoneName) ?? "Phone")
+            if let local {
+                HStack(spacing: 0) {
+                    Rectangle().fill(colour)
+                    Rectangle().fill(model.lineColour(local.volume))
                 }
-                .padding(.top, InspectorMetrics.metaTop)
+                .frame(minWidth: 12, maxWidth: 60)
+                .frame(height: 4)
+                stop(model.lineColour(local.volume), model.displayVolume(local.volume))
+            }
+            Spacer(minLength: 0)
+            if local == nil { Text("Not copied yet").foregroundStyle(HW.ink2) }
+        }
+        .font(Theme.Typography.system(12))
+        .foregroundStyle(HW.ink)
+        .lineLimit(1)
+        .frame(minHeight: 16)
+    }
+
+    private func stop(_ colour: Color, _ text: String) -> some View {
+        HStack(spacing: 8) {
+            LineDot(colour: colour, size: 11).overlay { Circle().stroke(.white, lineWidth: 2).frame(width: 13, height: 13) }
+            Text(text)
+        }
+    }
+
+    /// Pick and Reject, on the selection. A mark made here goes with the file when it is copied.
+    @ViewBuilder private func flags(_ entry: AndroidOffload.RemoteEntry) -> some View {
+        let chosen = model.phoneSelectedEntries.filter(\.isClip), targets = chosen.isEmpty ? [entry].filter(\.isClip) : chosen
+        if !targets.isEmpty {
+            let marks = model.phoneFlags(targets), first = marks[targets[0].path] ?? 0
+            let flag = targets.allSatisfy { (marks[$0.path] ?? 0) == first } ? first : 0
+            FlagKeys(flag: flag, count: targets.count) { model.setPhoneFlag($0, on: targets) }
+                .disabled(model.offloadRunning || model.phoneDeleting)
+        }
+    }
+
+    @ViewBuilder private func details(_ entry: AndroidOffload.RemoteEntry, _ read: Clip?) -> some View {
+        if let item = entry.stock {
+            // What MediaStore says: the phone camera's facts, labelled as that, and nothing MotionCam-shaped.
+            DataRow(key: "Source", value: item.kind == .still ? "Stock camera · still" : "Stock camera · movie")
+            DataRow(key: "App", value: StockCamera.ownerLabel(item.ownerPackage), aside: item.ownerConfident ? nil : "NOT REPORTED")
+            DataRow(key: "Type", value: item.mime)
+            DataRow(key: "Picture", value: item.pictureText)
+            DataRow(key: "Copies to", value: stockTarget(item))
+        } else {
+            DataRow(key: "Shot", value: LibraryModel.phoneShotTime(entry.name) ?? LibraryModel.dateFmt.string(from: entry.date))
+            if let read {
+                DataRow(key: "Picture", value: picture(read))
+                DataRow(key: "Frames", value: "\(read.numFrames)")
+                DataRow(key: "Format", value: format(read))
+                DataRow(key: "Colour", value: colour(read))
+            } else {
+                DataRow(key: "Format", value: ClipFormat.short(entry.mediaFormat), aside: "PLAY READS THE REST")
             }
         }
-        .inspectorBlock() }
+        DataRow(key: "Folder", value: (entry.path as NSString).deletingLastPathComponent).hint(entry.path)
     }
 
     /// `20260314/` under the destination, as `StockCamera.copy` will file it.
@@ -1280,42 +926,17 @@ private struct PhoneClipCard: View {
         return dest.lastPathComponent + "/" + target.deletingLastPathComponent().lastPathComponent + "/"
     }
 
-    private func chips(entry: AndroidOffload.RemoteEntry?, local: Clip?) -> some View {
-        HStack(spacing: Theme.Space.xs) {
-            if entry?.isStock == true { StockTag(size: 8.5) }
-            if entry == nil {
-                Text("—").foregroundStyle(Theme.Text.tertiary)
-            } else if local != nil {
-                Text("On disk").foregroundStyle(Theme.Status.ok)
-            } else {
-                Text("On the phone").foregroundStyle(Theme.Text.tertiary)
-            }
-        }
-        .font(Theme.Typography.system(Theme.Typography.micro, weight: Theme.Typography.weightSemibold))
-        .lineLimit(1)
-    }
-
-    private func picture(local: Clip?, clip: Clip?) -> String {
-        guard let c = [local, clip].compactMap({ $0 }).first(where: { $0.width > 0 }) else { return "—" }
-        // The display matrix is only known once a copy has been read, so the size is labelled: stored until
-        // then, turned after — the same distinction that made a squashed player possible.
+    private func picture(_ c: Clip) -> String {
+        guard c.width > 0 else { return "—" }
+        // The display matrix is only known once a copy has been read: stored until then, turned after.
         guard model.phonePreviewClip != nil else { return "\(c.width) × \(c.height) stored" }
         let turned = model.phonePreviewRotation % 180 != 0
-        let w = turned ? c.height : c.width, h = turned ? c.width : c.height
-        return "\(w) × \(h)" + (turned ? " · turned" : "")
+        return turned ? "\(c.height) × \(c.width) · turned" : "\(c.width) × \(c.height)"
     }
 
-    private func duration(local: Clip?, clip: Clip?) -> String {
-        guard let c = [local, clip].compactMap({ $0 }).first else { return "—" }
-        let fps = c.fps.map { String(format: " · %.2f fps", $0) } ?? ""
-        return "\(InspectorFormat.duration(c)) · \(c.numFrames) frames\(fps)"
-    }
-
-    private func format(local: Clip?, clip: Clip?) -> String {
-        guard let c = local ?? clip else { return "not read yet — Play reads it" }
-        let kind = c.format == .blackmagic ? "Blackmagic Camera movie" : c.kind == .movie ? "DirectLog movie" : "MCRAW container"
-        guard let codec = c.codec else { return kind }
-        return "\(Self.codecName(codec)) · \(kind)"
+    private func format(_ c: Clip) -> String {
+        let kind = c.format == .blackmagic ? "Blackmagic Camera" : c.kind == .movie ? "DirectLog" : "MCRAW"
+        return c.codec.map { "\(Self.codecName($0)) · \(kind)" } ?? kind
     }
 
     /// The container's fourcc reads as `cfhd`; the card says what people call it.
@@ -1330,19 +951,7 @@ private struct PhoneClipCard: View {
         }
     }
 
-    /// `colourBadge` needs both a space and a transfer; the container tags often name only one, and the one
-    /// that matters for a phone recording is the transfer (the platform metadata is the only trustworthy
-    /// source — an ARRI Log C3 file measures as `bt709`/`unknown` in the stream).
-    private func colour(local: Clip?, clip: Clip?) -> String {
-        guard let c = local ?? clip else { return "—" }
-        // The transfer is what a phone recording is about ("ARRI Log C3"); the gamut rides along in the
-        // container tags and is often wrong or absent. Name the transfer first.
-        if let transfer = c.transfer { return transfer }
-        if let badge = c.colourBadge { return badge }
-        return c.colorSpace ?? "—"
-    }
-
-    private func row(_ key: String, _ value: String) -> some View {
-        LedgerRow(key: key, value: value)
-    }
+    /// The transfer is what a phone recording is about ("ARRI Log C3"). The gamut beside it in the container tags is
+    /// often wrong or absent, so the transfer is named first.
+    private func colour(_ c: Clip) -> String { c.transfer ?? c.colourBadge ?? c.colorSpace ?? "—" }
 }

@@ -40,7 +40,7 @@ enum CalendarMetrics {
     static let dayHas = Color(nsColor: Theme.color("#161719"))
     static let dayHasHover = Color(nsColor: Theme.color("#1e1f23"))
     static let dayPicked = Color(nsColor: Theme.color("#202125"))
-    static let dayKeyEdge = Color(nsColor: Theme.color("#2c2e33"))
+    static let dayKeyEdge = Color(nsColor: Theme.color("#222224"))
 }
 
 @MainActor

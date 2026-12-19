@@ -19,74 +19,17 @@ import SwiftUI
 
 /// The inspector's literals. The phone column and the movie player still read the older names.
 enum InspectorMetrics {
-    static let gap: CGFloat = 10
-    static let padV: CGFloat = 14
-    static let padH: CGFloat = 16
-    static let headHeight: CGFloat = 16
-    static let headBottom: CGFloat = 10
-    static let heroGap: CGFloat = 14
-    static let previewWidth: CGFloat = 108
-    static let previewHeight: CGFloat = 144
-    /// The viewfinder is square-cornered: it is a monitor, not a card.
-    static let previewRadius: CGFloat = 0
-    static let disc: CGFloat = 30
-    static let discLine: CGFloat = 1.5
-    static let discGlyph: CGFloat = 12
-    static let artInset: CGFloat = 6
-    static let tcRadius: CGFloat = 4
-    static let tcHeight: CGFloat = 15
-    static let badgeRadius: CGFloat = 5
-    static let badgeTracking: CGFloat = 0.06
-    static let badgeWeight: CGFloat = 600
-    static let nameLine: CGFloat = 17
-    static let metaTop: CGFloat = 4
-    static let fillHeight: CGFloat = 32
-    static let fillGap: CGFloat = 8
-    static let fillGlyph: CGFloat = 13
-    static let buttonHeight: CGFloat = 32
-    static let buttonGap: CGFloat = 8
-    static let buttonPad: CGFloat = 10
-    static let buttonGlyph: CGFloat = 14
-    static let stripTop: CGFloat = 8
-    static let stripGap: CGFloat = 8
-    static let rotateWidth: CGFloat = 62
-    static let squareButton: CGFloat = 32
     static let star: CGFloat = 20
     static let starGap: CGFloat = 3
     static let reviewRow: CGFloat = 24
     /// `.labels button{12px;border-radius:3px}`
     static let label: CGFloat = 18
     static let labelGap: CGFloat = 8
-    static let labelRing: CGFloat = 2
-    static let flagHeight: CGFloat = 32
-    static let flagGlyph: CGFloat = 13
     static let rowTop: CGFloat = 10
     static let rowGap: CGFloat = 8
-    static let tagWidth: CGFloat = 118
-    static let fieldPad: CGFloat = 10
-    static let fieldGlyph: CGFloat = 13
     static let ledgerKey: CGFloat = 104
-    static let ledgerRow: CGFloat = 22
-    static let attrTop: CGFloat = 12
-    static let attrGap: CGFloat = 10
-    static let plateInset: CGFloat = 12
-    static let revealWidth: CGFloat = 100
-    static let onlineGap: CGFloat = 5
-    static let onlineDot: CGFloat = 6
-    static let stackWidth: CGFloat = 112
-    static let stackHeight: CGFloat = 120
-    static let stackPoster = CGSize(width: 72, height: 96)
-    static let stackRadius: CGFloat = 2
-    static let bulkTitleLine: CGFloat = 28
-    static let warnPadV: CGFloat = 9
-    static let warnPadH: CGFloat = 12
-    static let warnRadius: CGFloat = 8
     /// `.vf{height:240px}`: the viewfinder, idle or playing.
     static let playerHeight: CGFloat = 190
-    static let timelineHeight: CGFloat = 22
-    /// `.barrel{height:46px}`, `.transport{height:48px}`
-    static let barrelHeight: CGFloat = 46
-    static let transportHeight: CGFloat = 48
     /// `.ititle{padding:16px 20px 14px}`, `.data`/`.blk{padding:… 20px}`
     static let side: CGFloat = 14
 }
@@ -254,112 +197,7 @@ struct InspectorBulk {
     var isBulk: Bool { count > 1 }
 }
 
-// MARK: - Shared pieces (also the phone column's)
-
-extension View {
-    /// A block of the phone column, set like the library inspector's: flat on the panel, at its side margins.
-    func inspectorBlock() -> some View {
-        self
-            .padding(.horizontal, InspectorMetrics.side)
-            .padding(.top, 18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// A mono eyebrow.
-struct Eyebrow: View {
-    let text: String
-    var ink: Color = Theme.Text.tertiary
-
-    var body: some View {
-        MonoLabel(text: text, size: 9.5, tracking: 0.12, ink: ink)
-    }
-}
-
-/// A group's eyebrow, and a note or status at the trailing end.
-struct CardHead<Trailing: View>: View {
-    let title: String
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: Theme.Space.s) {
-            Eyebrow(text: title)
-            Spacer(minLength: 0)
-            trailing
-        }
-        .frame(height: InspectorMetrics.headHeight)
-        .padding(.bottom, InspectorMetrics.headBottom)
-    }
-}
-
-/// The quiet note at the trailing end of a group's head.
-struct HeadNote: View {
-    let text: String
-
-    var body: some View {
-        MonoLabel(text: text, size: 9.5, tracking: 0.1)
-    }
-}
-
-/// The phone column's and the movie player's button: Aperture's `.btn`.
-struct InspectorButton: View {
-    var title: String?
-    let glyph: String
-    var keys: String?
-    var dim = false
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        ApertureButton(title: title, glyph: glyph, keys: keys, dim: dim, help: help, action: action)
-    }
-}
-
-/// The one filled button in a phone group (Offload, Copy): the graphite accent's default — white, with
-/// dark ink. Never orange: orange is Send.
-struct FillButton: View {
-    let title: String
-    let glyph: String
-    var keys: String?
-    var dim = false
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        Button {
-            LibraryModel.log("click: \(glyph) — \(help)")
-            action()
-        } label: {
-            HStack(spacing: InspectorMetrics.fillGap) {
-                Image(systemName: glyph).font(.system(size: 12.5, weight: .semibold))
-                Text(title).lineLimit(1)
-                if let keys { Kbd(keys: keys) }
-            }
-            .font(Theme.Typography.system(12.5, weight: Theme.Typography.weightSemibold))
-            .foregroundStyle(dim ? Theme.Text.tertiary : Color(nsColor: Theme.color("#0c0d0e")))
-            .frame(maxWidth: .infinity)
-            .frame(height: InspectorMetrics.fillHeight)
-            .background(shape.fill(dim ? Theme.Surface.field : Color(nsColor: Theme.color("#f3f4f6"))))
-            .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .hint(help)
-    }
-}
-
-/// A key and its value: the phone column's ledger, in Aperture's mono.
-struct LedgerRow: View {
-    let key: String
-    let value: String
-    var small: String?
-    /// A row that reports a problem, drawn in the warning ink instead of the primary one.
-    var tone: Color?
-
-    var body: some View {
-        DataRow(key: key, value: value, aside: small, tone: tone)
-    }
-}
+// MARK: - Shared pieces
 
 /// The MotionCam lockup, `brand/lockup-horizontal.png`, used unmodified (design/FEATURE-COVERAGE.md N4).
 /// Read from the bundle's Resources, as `AppMark` reads the icon: one copy of the artwork, never redrawn.
@@ -677,13 +515,47 @@ final class PlayClock: ObservableObject {
     @Published var frame = 0
 }
 
-private struct ClockReadouts: View {
+struct ClockReadouts: View {
     @ObservedObject var clock: PlayClock
     let items: [Readouts.Item]
     let fps: Double
 
     var body: some View {
         DotReadouts(items: items, timecode: InspectorFormat.timecode(frame: clock.frame, fps: fps))
+    }
+}
+
+/// A file's name: the stem large with the extension quieter, or a long one in mono, wrapped so all of it is legible.
+struct ClipTitle: View {
+    let name: String
+
+    var body: some View {
+        let ext = (name as NSString).pathExtension
+        let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+        Group {
+            if stem.count > 12 {
+                // One line when the name fits at 14 or 12.5 pt (a MotionCam name at the narrow inspector),
+                // so the extension never breaks mid-word; a name too long for either (DirectLog) wraps.
+                let name = Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary)
+                ViewThatFits(in: .horizontal) {
+                    name.font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
+                        .lineLimit(1).fixedSize()
+                    name.font(Theme.Typography.mono(12.5, weight: Theme.Typography.weightMedium))
+                        .lineLimit(1).fixedSize()
+                    name.font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                (Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
+                    .font(Theme.Typography.display(24))
+                    .tracking(Theme.Typography.tracking(-0.02, size: 24))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .foregroundStyle(Theme.Text.primary)
+        .textSelection(.enabled)
     }
 }
 
@@ -732,38 +604,9 @@ private struct ClipPanel: View {
         .onChange(of: clip.id) { clock.frame = 0 }
     }
 
-    /// `.ititle`: the stem in SF Pro Display with the extension quieter; a long name (a DirectLog file)
-    /// in SF Mono 14, wrapped, so the whole of it is legible.
     private var title: some View {
-        let name = (clip.path as NSString).lastPathComponent
-        let ext = (name as NSString).pathExtension
-        let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
-        let long = stem.count > 12
-        return VStack(alignment: .leading, spacing: 7) {
-            Group {
-                if long {
-                    // One line when the name fits at 14 or 12.5 pt (a MotionCam name at the narrow inspector),
-                    // so the extension never breaks mid-word; a name too long for either (DirectLog) wraps.
-                    let name = Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary)
-                    ViewThatFits(in: .horizontal) {
-                        name.font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
-                            .lineLimit(1).fixedSize()
-                        name.font(Theme.Typography.mono(12.5, weight: Theme.Typography.weightMedium))
-                            .lineLimit(1).fixedSize()
-                        name.font(Theme.Typography.mono(14, weight: Theme.Typography.weightMedium))
-                            .lineSpacing(4)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } else {
-                    (Text(stem) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary).fontWeight(.medium))
-                        .font(Theme.Typography.display(24))
-                        .tracking(Theme.Typography.tracking(-0.02, size: 24))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            }
-            .foregroundStyle(Theme.Text.primary)
-            .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 7) {
+            ClipTitle(name: (clip.path as NSString).lastPathComponent)
             MonoLabel(text: InspectorFormat.kindLine(clip), size: 10, tracking: 0.1)
             if clip.isStock {
                 // The origin, said once and plainly, so a stock file is never read as MotionCam footage.
@@ -1306,6 +1149,25 @@ private struct ToolKeys: View {
     }
 }
 
+/// Pick and Reject: "keep this" and "drop it", apart from the stars. Pressing the one that is set clears it.
+struct FlagKeys: View {
+    let flag: Int
+    var count = 1
+    let set: (Int) -> Void
+
+    var body: some View {
+        let many = count > 1
+        HStack(spacing: 8) {
+            HWKey(icon: .flag, name: many ? "Pick \(count) clips" : "Pick", keys: "P",
+                  help: flag == 1 ? "Picked: click to clear" : "Pick: keep \(many ? "these clips" : "this clip")",
+                  tone: .pick, on: flag == 1, iconSize: 17, showsKeys: true) { set(flag == 1 ? 0 : 1) }
+            HWKey(icon: .reject, name: many ? "Reject \(count) clips" : "Reject", keys: "X",
+                  help: flag == -1 ? "Rejected: click to clear" : "Reject: mark for dropping",
+                  tone: .reject, on: flag == -1, iconSize: 14, showsKeys: true) { set(flag == -1 ? 0 : -1) }
+        }
+    }
+}
+
 /// `.blk#review`: stars, labels, Pick and Reject, tags and the note. In bulk it applies to the selection
 /// and says where the selection disagrees. The expanded viewer's Review tab shows the same block.
 struct ReviewBlock: View {
@@ -1356,19 +1218,7 @@ struct ReviewBlock: View {
                     .padding(.top, 4)
             }
 
-            // Culling flags, separate from stars: a pick is "keep this", a reject is "drop it".
-            HStack(spacing: 8) {
-                HWKey(icon: .flag, name: bulk.isBulk ? "Pick \(bulk.count) clips" : "Pick", keys: "P",
-                      help: flag == 1 ? "Picked: click to clear" : "Pick: keep \(bulk.isBulk ? "these clips" : "this clip")",
-                      tone: .pick, on: flag == 1, iconSize: 17, showsKeys: true) {
-                    model.setFlag(flag == 1 ? 0 : 1)
-                }
-                HWKey(icon: .reject, name: bulk.isBulk ? "Reject \(bulk.count) clips" : "Reject", keys: "X",
-                      help: flag == -1 ? "Rejected: click to clear" : "Reject: mark for dropping",
-                      tone: .reject, on: flag == -1, iconSize: 14, showsKeys: true) {
-                    model.setFlag(flag == -1 ? 0 : -1)
-                }
-            }
+            FlagKeys(flag: flag, count: bulk.count) { model.setFlag($0) }
             .padding(.top, 9)
 
             let tags = currentTags
@@ -1501,7 +1351,7 @@ struct ReviewBlock: View {
             .frame(height: 20)
             .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.Surface.field))
             .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(Color(nsColor: Theme.color("#34363b")), lineWidth: 1))
+                .strokeBorder(Color(nsColor: Theme.color("#28282a")), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1991,7 +1841,7 @@ struct ResolveSendSheet: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(on ? Color(nsColor: Theme.color("#25262a")) : .clear))
+                .fill(on ? Color(nsColor: Theme.color("#1c1c1e")) : .clear))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(on ? Color(nsColor: Theme.color("#45474d")) : Theme.Surface.hairline, lineWidth: 1))
             .contentShape(Rectangle())
