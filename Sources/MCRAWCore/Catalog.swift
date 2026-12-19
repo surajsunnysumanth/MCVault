@@ -74,7 +74,7 @@ public struct Clip: Sendable {
     /// One chip's worth of colour description, e.g. `AWG3 · Log C3`; nil for a container we name no space for,
     /// and always nil for a stock-camera movie, which is not DirectLog and was not recorded in a named log.
     public var colourBadge: String? {
-        guard kind == .movie, origin == .motionCam, let space = colorSpace, let transfer else { return nil }
+        guard kind == .movie, origin != .stockCamera, let space = colorSpace, let transfer else { return nil }
         func short(_ name: String) -> String { DirectLog.Recording.names[name] ?? name }
         return space == transfer ? short(space) : "\(short(space)) · \(short(transfer))"
     }

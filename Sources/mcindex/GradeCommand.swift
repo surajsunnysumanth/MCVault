@@ -189,8 +189,9 @@ enum GradeCommand {
     static func logInput(path: String, known: Clip?) throws -> DirectLogCST.Profile? {
         if path.lowercased().hasSuffix(".mcraw") { return nil }
         let name = (path as NSString).lastPathComponent
-        guard let p = known.map(\.logProfile) ?? DirectLogCST.profile(filename: name, colorSpace: nil, transfer: nil) else {
-            throw Failure("\(name) is neither MotionCam raw nor DirectLog in ARRI LogC3, Panasonic V-Log or Apple Log")
+        let clip = known ?? (try? Scanner.indexOne(url: URL(fileURLWithPath: path)))?.clip
+        guard let p = clip.map(\.logProfile) ?? DirectLogCST.profile(filename: name, colorSpace: nil, transfer: nil) else {
+            throw Failure("\(name) is neither MotionCam raw nor a movie in ARRI LogC3, Panasonic V-Log, Apple Log or Samsung Log")
         }
         return p
     }

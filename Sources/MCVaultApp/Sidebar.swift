@@ -461,7 +461,7 @@ struct Sidebar: View {
                     model.selectDrive(name)
                 }
                 .help(empty
-                      ? "\(name) was scanned and holds no MotionCam clips. Open it to read it again."
+                      ? "\(name) was scanned and holds no camera clips. Open it to read it again."
                       : "Open \(name): see whether it has been read, and read it if you want")
                 .contextMenu {
                     Button(empty ? "Scan Again" : "Catalogue…") { model.catalogueDrive(name) }

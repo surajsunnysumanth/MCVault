@@ -38,7 +38,7 @@ extension LibraryModel {
         let chosen = ids.compactMap { byId[$0] }
         let raw = chosen.filter { $0.canDevelop && !isOffline($0) }
         guard !raw.isEmpty else {
-            notice = "Graded export makes movies of MotionCam raw and DirectLog clips that are online"
+            notice = "Graded export makes movies of online MotionCam raw clips, and of DirectLog and Blackmagic Camera clips in a log it knows"
             noticeIsProblem = true
             return
         }
@@ -51,7 +51,7 @@ extension LibraryModel {
             exportQueue.append(QueuedExport(clip: clip, preset: preset, size: size, look: lookCube, lookID: look.userID))
         }
         let skipped = chosen.count - raw.count
-        if skipped > 0 { notice = "\(skipped) clip\(skipped == 1 ? "" : "s") left out: not MotionCam raw or DirectLog, or offline" }
+        if skipped > 0 { notice = "\(skipped) clip\(skipped == 1 ? "" : "s") left out: offline, or not in a format that can be graded" }
         runExportQueue()
     }
 

@@ -42,15 +42,15 @@ extension DirectLogCST {
 }
 
 extension Clip {
-    /// The log profile of a DirectLog recording Develop can grade; nil for everything else, including a
-    /// DirectLog file in an encoding MCVault has no transform for.
+    /// The log profile of a DirectLog or Blackmagic Camera recording Develop can grade; nil for everything else,
+    /// including a file in an encoding MCVault has no transform for.
     public var logProfile: DirectLogCST.Profile? {
-        guard format == .directLog else { return nil }
+        guard format == .directLog || format == .blackmagic else { return nil }
         return DirectLogCST.profile(filename: (path as NSString).lastPathComponent,
                                     colorSpace: colorSpace, transfer: transfer)
     }
 
-    /// MotionCam raw, and DirectLog in a known log.
+    /// MotionCam raw, and DirectLog or Blackmagic Camera footage in a known log.
     public var canDevelop: Bool { kind == .mcraw || logProfile != nil }
 
     /// What a grade is stored under: the recording, not the row, so copies share it and a move keeps it.
@@ -62,6 +62,7 @@ extension Clip {
         switch format {
         case .mcraw: return fingerprint
         case .directLog: return fileSize > 0 ? "directlog-\((path as NSString).lastPathComponent)-\(fileSize)" : ""
+        case .blackmagic: return fileSize > 0 ? "blackmagic-\((path as NSString).lastPathComponent)-\(fileSize)" : ""
         default: return ""
         }
     }

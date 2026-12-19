@@ -311,7 +311,7 @@ struct DevelopPanel: View {
                     .help("Off: each clip keeps its own white balance. On: the copied temperature and tint go too")
 
                     if let log = develop.input {
-                        section("DirectLog")
+                        section("Log movie")
                         note("Graded from the \(log.transferName) file as recorded. There is no raw data left for a DNG still.")
                     } else {
                         section("DNG still")

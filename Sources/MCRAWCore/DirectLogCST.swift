@@ -28,6 +28,8 @@ public enum DirectLogCST {
         case arriLogC3
         case panasonicVLog
         case appleLog
+        /// Samsung Log, from the Blackmagic Camera app on Galaxy phones.
+        case samsungLog
 
         /// The transfer's full name, as `DirectLog.Recording` spells it.
         public var transferName: String {
@@ -35,6 +37,7 @@ public enum DirectLogCST {
             case .arriLogC3: "ARRI Log C3"
             case .panasonicVLog: "Panasonic V-Log"
             case .appleLog: "Apple Log"
+            case .samsungLog: "Samsung Log"
             }
         }
 
@@ -43,7 +46,7 @@ public enum DirectLogCST {
             switch self {
             case .arriLogC3: "ARRI Wide Gamut 3"
             case .panasonicVLog: "Panasonic V-Gamut"
-            case .appleLog: "BT.2020"
+            case .appleLog, .samsungLog: "BT.2020"
             }
         }
 
@@ -55,6 +58,7 @@ public enum DirectLogCST {
             case .arriLogC3: .logC3
             case .panasonicVLog: .vLog
             case .appleLog: .appleLog
+            case .samsungLog: .samsungLog
             }
         }
 
@@ -62,7 +66,7 @@ public enum DirectLogCST {
             switch self {
             case .arriLogC3: .arriWideGamut3
             case .panasonicVLog: .vGamut
-            case .appleLog: .rec2020
+            case .appleLog, .samsungLog: .rec2020
             }
         }
     }
@@ -103,6 +107,11 @@ public enum DirectLogCST {
             case nil, "BT.2020"?, "bt2020"?: return .appleLog
             default: return nil
             }
+        case "Samsung Log":
+            switch colorSpace {
+            case nil, "BT.2020"?, "bt2020"?: return .samsungLog
+            default: return nil
+            }
         default:
             return nil
         }
@@ -115,6 +124,7 @@ public enum DirectLogCST {
         case logC3
         case vLog
         case appleLog
+        case samsungLog
 
         /// ARRI Log C3 (SUP 3.x, EI 800), published constants.
         private static let c3: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)
@@ -122,6 +132,12 @@ public enum DirectLogCST {
         /// Panasonic V-Log, published constants.
         private static let vl: (cut: Double, b: Double, c: Double, d: Double, e: Double, f: Double)
             = (0.01, 0.00873, 0.241514, 0.598206, 5.6, 0.125)
+
+        /// Samsung Log, read off Samsung's own "Samsung Log to Linear 1DLUT v1.0" (the table Resolve installs),
+        /// which these reproduce to 1.3e-5 across its whole range, -0.05…12. The toe is not a straight line but
+        /// a second log, mirrored: `v = tc·log10(to - x) + td` at or below the cut.
+        static let sl: (cut: Double, b: Double, c: Double, d: Double, tc: Double, to: Double, td: Double)
+            = (0.01, 0.00036451, 0.25898495, 0.72050489, -0.20942, 0.016904, -0.24597)
 
         /// Encoded -> linear. Both curves are published in this direction; the encode is here so the
         /// published anchors (18 % grey) can be tested rather than re-derived.
@@ -139,6 +155,10 @@ public enum DirectLogCST {
                 return (v - k.f) / k.e
             case .appleLog:
                 return AppleLog.toLinear(v)
+            case .samsungLog:
+                let k = Self.sl
+                if v >= k.tc * log10(k.to - k.cut) + k.td { return pow(10, (v - k.d) / k.c) - k.b }
+                return k.to - pow(10, (v - k.td) / k.tc)
             }
         }
 
@@ -155,15 +175,21 @@ public enum DirectLogCST {
                 return k.c * log10(x + k.b) + k.d
             case .appleLog:
                 return AppleLog.fromLinear(x)
+            case .samsungLog:
+                let k = Self.sl
+                if x > k.cut { return k.c * log10(x + k.b) + k.d }
+                return k.tc * log10(k.to - x) + k.td
             }
         }
 
-        /// The constants as the shader takes them: `x > cut ? c·log10(a·x + b) + d : e·x + f`. Nil for Apple
-        /// Log, whose toe is a square and which the shader already has.
-        var shaderConstants: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double)? {
+        /// The constants as the shader takes them: `x > cut ? c·log10(a·x + b) + d : e·x + f`, with `toe` 0. A
+        /// non-zero `toe` makes the lower part `e·log10(toe - x) + f`. Nil for Apple Log, whose toe is a square and
+        /// which the shader already has.
+        var shaderConstants: (cut: Double, a: Double, b: Double, c: Double, d: Double, e: Double, f: Double, toe: Double)? {
             switch self {
-            case .logC3: return Self.c3
-            case .vLog: return (Self.vl.cut, 1, Self.vl.b, Self.vl.c, Self.vl.d, Self.vl.e, Self.vl.f)
+            case .logC3: let k = Self.c3; return (k.cut, k.a, k.b, k.c, k.d, k.e, k.f, 0)
+            case .vLog: return (Self.vl.cut, 1, Self.vl.b, Self.vl.c, Self.vl.d, Self.vl.e, Self.vl.f, 0)
+            case .samsungLog: let k = Self.sl; return (k.cut, 1, k.b, k.c, k.d, k.tc, k.td, k.to)
             case .appleLog: return nil
             }
         }

@@ -136,11 +136,14 @@ public enum DateFiler {
             switch url.pathExtension.lowercased() {
             case "mcraw", "mlv": break
             case "mov" where DirectLog.recognise(filename: url.lastPathComponent) != nil: break
+            case "mov", "mp4":
+                guard BlackmagicCamera.recognise(path: url.path), BlackmagicCamera.isRecording(at: url) else { return nil }
             default: return nil
             }
             let mtime = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))
                 .flatMap(\.contentModificationDate)?.timeIntervalSince1970 ?? 0
             guard let day = DateFolderOrganiser.folderName(forFileName: url.lastPathComponent)
+                    ?? BlackmagicCamera.day(forFileName: url.lastPathComponent, writtenAt: mtime)
                     ?? DateFolderOrganiser.folderName(forTimestamp: mtime) else { return nil }
             let folder = root.appendingPathComponent(day, isDirectory: true)
             let to = folder.appendingPathComponent(url.lastPathComponent)

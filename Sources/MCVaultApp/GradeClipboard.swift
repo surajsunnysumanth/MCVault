@@ -50,7 +50,7 @@ extension LibraryModel {
         let skipped = chosen.count - raw.count
         let wb = develop.pasteWhiteBalance ? "" : ", white balance kept"
         notice = raw.isEmpty
-            ? "Grades apply to MotionCam raw and DirectLog clips only"
+            ? "Grades apply to MotionCam raw clips and to log movies only"
             : "Pasted the grade onto \(raw.count == 1 ? raw[0].label : "\(raw.count) clips")\(wb)"
               + (skipped > 0 ? " · \(skipped) other clip\(skipped == 1 ? "" : "s") left alone" : "")
         Self.log("pasteGrade: \(raw.count) clips, skipped \(skipped), wb \(develop.pasteWhiteBalance)")

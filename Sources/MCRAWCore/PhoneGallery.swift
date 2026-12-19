@@ -46,6 +46,7 @@ public enum PhoneGallery {
     public static func shotTime(_ e: AndroidOffload.RemoteEntry) -> Int64 {
         if e.isStock { return e.mtime }
         if let named = FilenameTimestamp.parse(e.name) { return Int64(named.timeIntervalSince1970) }
+        if let named = BlackmagicCamera.date(forFileName: e.name, writtenAt: TimeInterval(e.mtime)) { return Int64(named.timeIntervalSince1970) }
         return e.mtime
     }
 

@@ -807,7 +807,7 @@ final class LibraryModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Catalogue"
-        panel.message = "Choose a folder of MotionCam clips, or a drive that holds them."
+        panel.message = "Choose a folder of MotionCam or Blackmagic Camera clips, or a drive that holds them."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         indexInBackground(roots: [url], label: url.lastPathComponent)
     }
@@ -2201,6 +2201,7 @@ final class LibraryModel: ObservableObject {
         switch clip.format {
         case .mcraw, .mlv: return true
         case .directLog: notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
+        case .blackmagic: notice = "The Blackmagic Camera app records an ordinary movie, so there are no raw frames to \(action)."
         case .stockMovie: notice = "A stock camera movie is an ordinary movie, so there are no raw frames to \(action)."
         case .still: notice = "A stock camera still is one photograph, so there are no raw frames to \(action)."
         }
