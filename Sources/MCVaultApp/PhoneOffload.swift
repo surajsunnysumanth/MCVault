@@ -303,12 +303,14 @@ private struct ModeCard: View {
         let chosen = model.phoneSelectedEntries
         let bytes = chosen.reduce(Int64(0)) { $0 + $1.size }
         let stock = chosen.filter(\.isStock).count
-        let offload = model.transferMode == .offload
+        let offload = model.phoneMode == .offload
         VStack(alignment: .leading, spacing: 0) {
             CardHead(title: "Mode") { HeadNote(text: "per batch") }
             HStack(spacing: PhoneMetrics.modeGap) {
                 tile(.copy, title: "Copy", glyph: "doc.on.doc", note: "Phone left untouched")
-                tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
+                if !model.phoneIsIPhone {
+                    tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
+                }
             }
             Text(note(offload: offload, stock: stock))
                 .font(Theme.Typography.system(Theme.Typography.caption))
@@ -322,7 +324,7 @@ private struct ModeCard: View {
                        help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
                                      : "Copy the selected items; the phone keeps them") {
                 guard !chosen.isEmpty, !model.offloadRunning else { return }
-                model.requestPhoneBatch(chosen, mode: model.transferMode)
+                model.requestPhoneBatch(chosen, mode: model.phoneMode)
             }
             .padding(.top, InspectorMetrics.rowTop)
             if model.offloadStatus.hasPrefix("Refusing") {
@@ -348,7 +350,7 @@ private struct ModeCard: View {
         else if stock == count { what = "\(count) stock item\(count == 1 ? "" : "s")" }
         else { what = "\(count) items" }
         let noun = "\(what) · \(model.bytes(bytes))"
-        return model.transferMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
+        return model.phoneMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
     }
 
     private func note(offload: Bool, stock: Int) -> String {
@@ -365,7 +367,7 @@ private struct ModeCard: View {
     /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
     /// "Destructive" notched into the edge. Copy chosen is the app's ordinary choice: `--wash` in `--brandLine`.
     private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String) -> some View {
-        let on = model.transferMode == mode
+        let on = model.phoneMode == mode
         let destructive = mode == .offload
         let shape = RoundedRectangle(cornerRadius: PhoneMetrics.modeRadius, style: .continuous)
         let ink: Color = on ? (destructive ? Theme.Status.error : Theme.Accent.text) : Theme.Text.primary
@@ -630,12 +632,14 @@ private struct OptionsCard: View {
     @ObservedObject var model: LibraryModel
 
     var body: some View {
-        let offload = model.transferMode == .offload
+        let offload = model.phoneMode == .offload
         let verb = offload ? "offload" : "copy"
         VStack(alignment: .leading, spacing: PhoneMetrics.optSecond) {
+            let iPhone = model.phoneIsIPhone
             option(glyph: "checkmark.shield", title: "Verify with MD5",
-                   note: offload ? "after the size check · always on for Offload" : "after the size check, per file",
-                   on: offload || model.copyVerifyHash, locked: offload) {
+                   note: iPhone ? "not available on iPhone · size is checked"
+                        : offload ? "after the size check · always on for Offload" : "after the size check, per file",
+                   on: !iPhone && (offload || model.copyVerifyHash), locked: offload || iPhone) {
                 model.copyVerifyHash.toggle()
             }
             .help(offload ? "Offload always verifies size and MD5 before deleting; there is no way to switch it off"
@@ -649,9 +653,9 @@ private struct OptionsCard: View {
             Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
                 .padding(.vertical, PhoneMetrics.optSecond)
             thumbnailRow
-            Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
-                .padding(.vertical, PhoneMetrics.optSecond)
-            if let serial = model.selectedPhone {
+            if let serial = model.selectedPhone, !model.phoneIsIPhone {
+                Rectangle().fill(Theme.Surface.hairline).frame(height: Theme.Layout.stroke)
+                    .padding(.vertical, PhoneMetrics.optSecond)
                 let on = model.isPhoneStockEnabled(serial)
                 option(glyph: "camera", title: "Stock camera (DCIM/Camera)",
                        note: model.phoneStockStatus, on: on, locked: false) {
@@ -1097,7 +1101,7 @@ private struct PhonePreviewCard: View {
                     .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
                     .foregroundStyle(Color.white)
                     .lineLimit(1).truncationMode(.middle)
-                Text("\(model.bytes(entry.size)) over adb — "
+                Text("\(model.bytes(entry.size)) over USB — "
                      + (entry.isStill ? "shown when the copy lands" : "playing starts when the copy lands"))
                     .font(Theme.Typography.system(Theme.Typography.micro))
                     .foregroundStyle(Color.white.opacity(0.62))

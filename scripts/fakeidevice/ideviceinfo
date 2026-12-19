@@ -1,0 +1,7 @@
+#!/bin/bash
+# Stand-in for ideviceinfo: FAKE_IPHONE_LOCKED=1 answers like a phone that has not trusted this Mac.
+if [ "$FAKE_IPHONE_LOCKED" = 1 ]; then echo "ERROR: Could not connect to lockdownd: Password protected (-17)" >&2; exit 255; fi
+case "$*" in
+  *disk_usage*) printf 'AmountDataAvailable: 21000000000\nTotalDiskCapacity: 64000000000\nTotalDataAvailable: 23000000000\n' ;;
+  *) printf 'DeviceName: Test iPhone\nProductType: iPhone11,2\nProductVersion: 18.7\n' ;;
+esac

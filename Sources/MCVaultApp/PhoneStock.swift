@@ -15,7 +15,7 @@ import SwiftUI
 
 extension LibraryModel {
     func isPhoneStockEnabled(_ serial: String?) -> Bool {
-        serial.map { phoneStockEnabled[$0] == true } ?? false
+        serial.map { phoneStockEnabled[$0] == true && !IPhone.isIPhone($0) } ?? false
     }
 
     /// The Options switch. On: the source chip comes on and the roll is read. Off: the listing, any stock rows
@@ -100,6 +100,12 @@ extension LibraryModel {
     var phoneStockItemsHere: [StockCamera.StockItem] { selectedPhone.flatMap { phoneStockItems[$0] } ?? [] }
 
     var phoneStockEnabledHere: Bool { isPhoneStockEnabled(selectedPhone) }
+
+    /// The page shows an iPhone: app folders only, and Copy only.
+    var phoneIsIPhone: Bool { IPhone.isIPhone(selectedPhone) }
+
+    /// What the batch's button does here. An iPhone is only ever copied from.
+    var phoneMode: AndroidOffload.Mode { phoneIsIPhone ? .copy : transferMode }
 
     /// A MotionCam folder's top: the combined view, or one of the phone's MotionCam folders itself. The stock
     /// source has no folders of its own, so it is only listed here, never inside a subfolder.

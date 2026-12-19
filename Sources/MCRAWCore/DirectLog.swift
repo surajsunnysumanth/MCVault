@@ -266,7 +266,7 @@ public enum DirectLog {
         let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let facts = try probe(url: url)
 
-        let clip = Clip(
+        var clip = Clip(
             path: url.path,
             // No container fingerprint to share with an .mcraw: a movie is identified by its path, and the
             // duplicates view is about the same recording on two drives, which a re-encode is not.
@@ -293,6 +293,8 @@ public enum DirectLog {
             colorSpace: recording.colorSpace ?? facts.taggedSpace,
             transfer: recording.transfer ?? facts.taggedTransfer
         )
+        // Newer builds write the phone into the file: make `MotionCam`, model `Apple iPhone XS`.
+        if facts.tags["make"] == "MotionCam" { clip.deviceModel = facts.tags["model"] }
         return Catalog.IndexResult(clip: clip, frames: [], rotation: facts.rotation)
     }
 }

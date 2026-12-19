@@ -87,6 +87,8 @@ file extension.
   ever removes the files you picked; anything the filter is hiding stays where it is.
 - Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
   folders (DCIM and Documents) and the Blackmagic Camera folder are read together, and the copy reports speed, bytes and time left.
+- Copy MotionCam and Blackmagic Camera clips off an iPhone the same way. The iPhone is only read, never changed.
+  Install the free tools it needs once with `brew install libimobiledevice`, then unlock the phone and tap Trust.
 - **Browse the phone the way you browse the library**: the same grid, list and filters. Show only videos or only
   photos, and tick which cameras are listed.
 - **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
@@ -144,7 +146,8 @@ cd MCVault
 
 - It is not notarised by Apple, so the first launch needs right-click → Open.
 - It runs on macOS only, not Windows or Linux.
-- Copying clips straight off a phone works with Android phones.
+- From an iPhone, MCVault copies MotionCam and Blackmagic Camera clips. It does not read the Photos library or
+  delete anything, and it checks each copy by size, not MD5.
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
   straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
