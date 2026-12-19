@@ -12,9 +12,9 @@ extension AndroidOffload {
     /// Every candidate folder that holds anything, in priority order. One root nested inside another is
     /// listed once (as the outer one), so no file can appear twice.
     public static func discoverSources(serial: String? = nil,
-                                       candidates: [String] = candidateSources) -> [String] {
+                                       candidates: [String]? = nil) -> [String] {
         var found: [String] = []
-        for candidate in candidates.map(trimSlash) {
+        for candidate in (candidates ?? (IPhone.isIPhone(serial) ? IPhone.roots : candidateSources)).map(trimSlash) {
             if found.contains(where: { isUnder(candidate, root: $0) || isUnder($0, root: candidate) }) { continue }
             if let entries = try? listFolder(candidate, serial: serial), !entries.isEmpty {
                 found.append(candidate)
@@ -58,7 +58,7 @@ extension AndroidOffload {
         let r = trimSlash(root)
         let last = (r as NSString).lastPathComponent
         let parent = ((r as NSString).deletingLastPathComponent as NSString).lastPathComponent
-        let storage = ["sdcard", "0", "primary", "emulated", "self", ""]
+        let storage = ["sdcard", "0", "primary", "emulated", "self", "iPhone", ""]
         if last.caseInsensitiveCompare("MotionCam") == .orderedSame, !storage.contains(parent) { return parent }
         return last.isEmpty ? r : last
     }

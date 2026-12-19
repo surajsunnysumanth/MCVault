@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+# Stand-in for afcclient, as far as MCVault uses it: `-u UDID --documents BUNDLE -- ls -l PATH | get PATH LOCAL`.
+# Like the real one it exits 0 on a refusal and says so in an "Error:" line, and anything else it is asked to do
+# (rm above all) fails loudly. Two ways to lose the phone, read from FAKE_IPHONE_ROOT and used up once each:
+#   drop   a byte count: that much of the next `get` arrives, then the phone leaves the bus (`gone` = content 2)
+#   hang   the same, but the tool waits for ever instead of exiting
+import os, sys, time
+root = os.environ["FAKE_IPHONE_ROOT"]
+a = sys.argv[1:]
+if a[0] != "-u" or a[2] != "--documents" or a[4] != "--": sys.exit("fake afcclient: unexpected arguments %r" % a)
+bundle, cmd = a[3], a[5:]
+def fail(why): print("Error: " + why); sys.exit(0)
+def local(p):
+    if not p.startswith("/Documents"): fail("Failed to list '%s': Permission denied (10)" % p)
+    return os.path.join(root, bundle) + p
+if not os.path.isdir(os.path.join(root, bundle)):
+    print("ERROR: InstallationLookupFailed", file=sys.stderr); sys.exit(1)
+if cmd[:2] == ["ls", "-l"]:
+    p = local(cmd[2])
+    if not os.path.isdir(p): fail("Failed to list '%s': Not found (8)" % cmd[2])
+    for n in os.listdir(p):
+        s = os.stat(os.path.join(p, n)); d = os.path.isdir(os.path.join(p, n))
+        print("%s %4d mobile mobile %10d %s %s" % ("drwxr-xr-x" if d else "-rw-r--r--", s.st_nlink, s.st_size,
+              time.strftime("%d %b %Y %H:%M:%S", time.localtime(s.st_mtime)), n))
+elif cmd[0] == "get":
+    p = local(cmd[1])
+    if not os.path.isfile(p): fail("Failed to read from file '%s': Not found (8)" % cmd[1])
+    data = open(p, "rb").read()
+    for how in ("drop", "hang"):
+        f = os.path.join(root, how)
+        if os.path.exists(f):
+            n = int(open(f).read()); os.remove(f)
+            open(cmd[2], "wb").write(data[:n])
+            open(os.path.join(root, "gone"), "w").write("2")
+            if how == "hang": time.sleep(600)
+            sys.exit(130)
+    open(cmd[2], "wb").write(data)
+    sys.stdout.write("100% (29.0 MB/s)\r")
+else:
+    sys.exit("fake afcclient: refusing %r" % cmd)

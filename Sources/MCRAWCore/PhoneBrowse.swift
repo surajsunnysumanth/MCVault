@@ -80,6 +80,7 @@ extension AndroidOffload {
     /// Every entry directly inside `dir`, in one adb call. An empty folder is an empty list; a missing or
     /// unreadable one throws with the phone's own message.
     public static func listFolder(_ dir: String, serial: String?, timeout: TimeInterval = 20) throws -> [RemoteEntry] {
+        if let serial, IPhone.isIPhone(serial) { return try IPhone.listFolder(dir, serial: serial, timeout: timeout) }
         let d = trimSlash(dir)
         // `set -- *` leaves a literal "*" in an empty folder, hence the existence test.
         let script = "cd \(shQuote(d)) || exit 2; set -- *; [ -e \"$1\" ] || [ -L \"$1\" ] || exit 0; "
@@ -103,6 +104,7 @@ extension AndroidOffload {
     }
 
     public static func storage(serial: String?, path: String = "/sdcard/") throws -> Storage {
+        if let serial, IPhone.isIPhone(serial) { return try IPhone.storage(serial: serial) }
         let out = try shell("df -k \(shQuote(path))", serial: serial, timeout: 15)
         guard let s = parseDF(out) else { throw Failure.command("df -k \(path)", "unrecognised output") }
         return s
@@ -133,7 +135,7 @@ extension AndroidOffload {
     /// Pull one small file (a sidecar preview) to `local`.
     public static func pullSmall(_ remote: String, to local: URL, serial: String?) throws {
         try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try run(["pull", remote, local.path], serial: serial, timeout: 30)
+        try pull(remote, to: local, size: nil, serial: serial, timeout: 30)
     }
 
     // MARK: Previewing what has not been copied
@@ -168,11 +170,11 @@ extension AndroidOffload {
         let url = previewCacheURL(remote: remote, size: size, serial: serial)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
-        try run(["pull", remote, url.path], serial: serial, timeout: 900)
+        try pull(remote, to: url, size: size, serial: serial, timeout: 900)
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         let have = (attrs?[.size] as? NSNumber)?.int64Value ?? -1
         guard have == size else {
-            throw Failure.command("adb pull", "\(remote): copied \(have) of \(size) bytes")
+            throw Failure.command("copy", "\(remote): copied \(have) of \(size) bytes")
         }
         evictPreviewCache()
         return url

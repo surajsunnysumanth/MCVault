@@ -5,6 +5,10 @@
 - **Blackmagic Camera footage**: clips shot with Blackmagic's phone app are found on a connected phone and in your
   folders, filed by shooting day, and listed with their ISO, shutter, lens, device and colour. Samsung Log and
   Apple Log clips can be graded in Develop and exported; clips in other formats play as recorded.
+- **iPhone support**: an iPhone on a cable appears beside Android phones and opens the same page. MotionCam and
+  Blackmagic Camera clips can be browsed, previewed and copied, filed by shooting day. The phone is only read; nothing
+  on it can be deleted. A copy cut short by a loose cable is tried again and never left half-finished. Needs the free
+  `libimobiledevice` tools.
 - **Offload for the phone's own camera roll**: stock videos and stills can now be offloaded like other clips. Each is
   deleted from the phone only after a fresh copy matches its size and MD5, and every batch writes a receipt.
 - **The phone page now works like the library**: the same filter strip, contact sheet with every picture at its true
@@ -15,6 +19,8 @@
 - **Develop and graded exports for DirectLog**: clips recorded in ARRI LogC3, Panasonic V-Log or Apple Log now get
   the same sliders, Looks, copy and paste, graded thumbnails and movie export as RAW. Grading works on the file's
   own log values, so highlights brighter than Apple Log can hold are kept.
+- **Fixed:** MotionCam clips recorded as CineForm, as an iPhone does, now get thumbnails in the library, and iPhone
+  clips show which phone shot them.
 - **Fixed:** DirectLog frame counts now come from the file, so the timeline no longer runs past the last frame when
   the sound is longer than the picture.
 - **Send to Resolve brings your review with it**: picks and rejects as flags, labels as clip colours, tags and

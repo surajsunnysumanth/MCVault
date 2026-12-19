@@ -320,7 +320,7 @@ extension LibraryModel {
             }
             let found = await Task.detached(priority: .utility) { () -> Found in
                 var f = Found()
-                guard AndroidOffload.adbPath != nil else { f.adbMissing = true; return f }
+                guard AndroidOffload.canReadPhones else { f.adbMissing = true; return f }
                 do { f.devices = try AndroidOffload.devices() } catch { f.error = "\(error)"; return f }
                 let receipts = ReceiptStore.load().map(\.receipt)
                 for d in f.devices where d.isUsable {
@@ -387,7 +387,7 @@ extension LibraryModel {
     func phoneRootList(for serial: String) -> [String] {
         if let chosen = chosenPhoneRoots()[serial] { return [chosen] }
         if let found = phoneRoots[serial], !found.isEmpty { return found }
-        return [offloadSource]
+        return [IPhone.isIPhone(serial) ? IPhone.roots[0] : offloadSource]
     }
 
     /// The first of them, where one folder is all a control has room for.
@@ -1023,6 +1023,7 @@ extension LibraryModel {
     /// The phone page's Copy / Offload button: the selection split by source.
     func requestPhoneBatch(_ entries: [AndroidOffload.RemoteEntry], mode: AndroidOffload.Mode) {
         guard let serial = selectedPhone else { return }
+        let mode = IPhone.isIPhone(serial) ? .copy : mode
         let batch = PhoneGallery.batch(entries)
         guard !batch.isEmpty else { return }
         // Every root of the phone, not just the one in view: a selection may span DCIM and Documents, and
@@ -1047,7 +1048,7 @@ extension LibraryModel {
         do { try checkSpace(p) } catch { offloadStatus = "Refusing to start: \(error)"; return }
 
         // Offload always verifies md5; there is deliberately no way to switch that off here.
-        let verify = p.mode == .offload ? true : copyVerifyHash
+        let verify = p.mode == .offload ? true : copyVerifyHash && !IPhone.isIPhone(p.serial)
         let model = offloadDevices.first { $0.serial == p.serial }?.model
         let used = p.usedRoots
         let stockReceipted = p.mode == .offload && !p.stock.isEmpty
@@ -1584,7 +1585,7 @@ struct PhonesSection: View {
                                     .font(Theme.Typography.system(Theme.Typography.body))
                                     .foregroundStyle(Theme.Text.primary)
                                     .lineLimit(1)
-                                Text(device.state == "unauthorized" ? "Accept the USB debugging prompt" : device.state)
+                                Text(IPhone.isIPhone(device.serial) ? device.state : device.state == "unauthorized" ? "Accept the USB debugging prompt" : device.state)
                                     .font(Theme.Typography.system(Theme.Typography.caption))
                                     .foregroundStyle(Theme.Status.warning)
                                     .lineLimit(1)
@@ -1593,7 +1594,8 @@ struct PhonesSection: View {
                         }
                         .padding(.horizontal, Theme.Space.s)
                         .frame(height: SidebarMetrics.navTwoHeight)
-                        .help("Unlock the phone and accept the USB debugging prompt, then Refresh")
+                        .help(IPhone.isIPhone(device.serial) ? IPhone.help(for: device.state)
+                                                             : "Unlock the phone and accept the USB debugging prompt, then Refresh")
                     }
                 }
                 if model.offloadDevices.isEmpty {

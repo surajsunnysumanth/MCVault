@@ -215,9 +215,21 @@ public enum AndroidOffload {
     @discardableResult
     static func run(_ args: [String], serial: String? = nil,
                     timeout: TimeInterval? = nil) throws -> (status: Int32, out: String) {
+        // Every adb command passes here, `rm` included, so none can ever be aimed at an iPhone.
+        guard !IPhone.isIPhone(serial) else { throw IPhone.Failure.refused }
         guard let adb = adbPath else { throw Failure.noADB }
-        let argv = [adb] + (serial.map { ["-s", $0] } ?? []) + args
-        let label = args.joined(separator: " ")
+        return try spawn(adb, (serial.map { ["-s", $0] } ?? []) + args, label: args.joined(separator: " "), timeout: timeout)
+    }
+
+    /// Ends a copy whose file has stopped growing: a tool waiting on a phone that has gone never returns.
+    struct StallWatch: Sendable {
+        var file: URL
+        var limit: TimeInterval
+    }
+
+    static func spawn(_ tool: String, _ args: [String], label: String, timeout: TimeInterval? = nil,
+                      stall: StallWatch? = nil) throws -> (status: Int32, out: String) {
+        let argv = [tool] + args
 
         var outPipe: [Int32] = [0, 0], errPipe: [Int32] = [0, 0]
         guard pipe(&outPipe) == 0, pipe(&errPipe) == 0 else { throw Failure.command(label, "pipe failed") }
@@ -236,7 +248,7 @@ public enum AndroidOffload {
         let cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
         defer { cArgs.forEach { free($0) } }
         var pid: pid_t = 0
-        let spawned = posix_spawn(&pid, adb, &actions, &attr, cArgs, environ)
+        let spawned = posix_spawn(&pid, tool, &actions, &attr, cArgs, environ)
         close(outPipe[1]); close(errPipe[1])
         let outHandle = FileHandle(fileDescriptor: outPipe[0], closeOnDealloc: true)
         let errHandle = FileHandle(fileDescriptor: errPipe[0], closeOnDealloc: true)
@@ -250,6 +262,19 @@ public enum AndroidOffload {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: item)
             watchdog = item
         }
+        let finished = Flag(), stalled = Flag()
+        if let stall {
+            let child = pid
+            DispatchQueue.global().async {
+                var last: Int64 = -1, since = Date()
+                while !finished.isSet {
+                    let size = localSize(stall.file) ?? 0
+                    if size != last { last = size; since = Date() }
+                    if Date().timeIntervalSince(since) > stall.limit { stalled.set(); kill(child, SIGTERM); return }
+                    usleep(250_000)
+                }
+            }
+        }
         // stderr is drained concurrently so a chatty command cannot fill its pipe and stall stdout.
         let errBox = DataBox()
         let group = DispatchGroup()
@@ -257,9 +282,11 @@ public enum AndroidOffload {
         DispatchQueue.global().async { errBox.data = errHandle.readDataToEndOfFile(); group.leave() }
         let data = outHandle.readDataToEndOfFile()
         group.wait()
+        finished.set()      // before the reap: after it the pid may belong to someone else
         var status: Int32 = 0
         while waitpid(pid, &status, 0) == -1 && errno == EINTR {}
         watchdog?.cancel()
+        if stalled.isSet, let stall { throw Failure.timedOut(label, stall.limit) }
         if expired.isSet, let timeout { throw Failure.timedOut(label, timeout) }
 
         // WIFEXITED / WEXITSTATUS by hand: the macros do not import into Swift.
@@ -279,14 +306,28 @@ public enum AndroidOffload {
     }
 
     public static func devices() throws -> [Device] {
-        guard adbPath != nil else { throw Failure.noADB }
-        return parseDevices(try run(["devices", "-l"], timeout: 15).out)
+        let iPhones = IPhone.devices()
+        do {
+            return parseDevices(try run(["devices", "-l"], timeout: 15).out) + iPhones
+        } catch {
+            // adb missing or broken is no reason to hide an iPhone.
+            if !iPhones.isEmpty { return iPhones }
+            throw error
+        }
     }
+
+    /// Something on this Mac can read a phone.
+    public static var canReadPhones: Bool { adbPath != nil || IPhone.isAvailable }
 
     /// Every `.mcraw` under `source`, recursively, with sizes and dates. One adb round trip: `find` hands
     /// every match to a single batched `stat`. Older toyboxes fall back to `find -printf`, then a loop.
     public static func list(source: String = defaultSource, serial: String? = nil,
                             timeout: TimeInterval? = nil) throws -> [RemoteFile] {
+        if let serial, IPhone.isIPhone(serial) {
+            let files = try IPhone.list(source, serial: serial, timeout: timeout)
+            if files.isEmpty { throw Failure.nothingFound(trimSlash(source)) }
+            return files
+        }
         let q = shQuote(trimSlash(source))
         if let out = try? shell("find \(q) -type f \\( -name '*.mcraw' -o -name '*.mov' -o -name '*.mp4' \\) -exec stat -c '%s %Y %n' {} +",
                                 serial: serial, timeout: timeout) {
@@ -302,6 +343,12 @@ public enum AndroidOffload {
         let parsed = parseSized(try shell(script, serial: serial, timeout: timeout))
         if parsed.isEmpty { throw Failure.nothingFound(trimSlash(source)) }
         return parsed
+    }
+
+    /// Copy one file off a phone of either kind.
+    static func pull(_ path: String, to local: URL, size: Int64?, serial: String?, timeout: TimeInterval? = nil) throws {
+        if let serial, IPhone.isIPhone(serial) { try IPhone.pull(path, to: local, size: size, serial: serial) }
+        else { try run(["pull", path, local.path], serial: serial, timeout: timeout) }
     }
 
     // MARK: Copy vs Offload
@@ -399,7 +446,23 @@ public enum AndroidOffload {
                                 shouldStop: (() -> Bool)? = nil,
                                 fileStarted: ((Int, URL) -> Void)? = nil,
                                 fileFinished: ((Int, FileResult) -> Void)? = nil) -> Report {
+        // An iPhone is only ever copied from, and it cannot hash a file for us: size is the check.
+        let iPhone = IPhone.isIPhone(serial)
+        let verifyHash = verifyHash && !iPhone
         var report = Report()
+        if iPhone, mode == .offload {
+            for (index, file) in files.enumerated() {
+                let result = FileResult(remotePath: file.path, localPath: nil, size: file.size, mtime: file.mtime,
+                                        outcome: .failed, note: "Offload is not available for iPhones; left on the phone")
+                report.failed += 1
+                report.messages.append("\(file.name): \(result.note ?? "")")
+                report.results.append(result)
+                receipt?.record(result)
+                fileFinished?(index, result)
+            }
+            report.receiptURL = receipt?.finish(stopped: false)
+            return report
+        }
         let base = trimSlash(source)
         let fm = FileManager.default
         // Where each day's clips go, decided once per batch: a libary organised by shooting day is
@@ -459,7 +522,7 @@ public enum AndroidOffload {
                     try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? fm.removeItem(at: temp)
                     fileStarted?(index, temp)
-                    try run(["pull", file.path, temp.path], serial: serial)
+                    try pull(file.path, to: temp, size: file.size, serial: serial)
                     evidence.pull = .pulled(localSize: localSize(temp) ?? 0)
                 } catch {
                     evidence.pull = .failed("\(error)")

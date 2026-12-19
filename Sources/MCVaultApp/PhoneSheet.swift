@@ -79,6 +79,8 @@ struct PhoneBrowserView: View {
             message("Nothing matches “\(model.search)”", detail: model.phoneFiltered ? "Some items are also hidden by the filters above." : nil) {
                 if model.phoneFiltered { showEverything }
             }
+        } else if model.phoneMedia == .photos, model.phoneIsIPhone {
+            message("No photos listed", detail: "MCVault reads the MotionCam and Blackmagic Camera folders on an iPhone, not its Photos library.") { showEverything }
         } else if model.phoneMedia == .photos, !model.phoneStockEnabledHere {
             message("No photos listed", detail: "Photos are in the phone’s own camera roll, which MCVault reads only when you turn it on.") {
                 if let serial = model.selectedPhone {
@@ -404,7 +406,7 @@ private struct PhoneStrip: View {
         if model.phoneStockEnabledHere, !model.phoneStockLoading, let serial = model.selectedPhone {
             out.append(("Re-read the Camera Roll", { model.refreshPhoneStock(for: serial) }))
         }
-        out.append(("Source Folder…", onSourceFolder))
+        if !model.phoneIsIPhone { out.append(("Source Folder…", onSourceFolder)) }
         if model.phoneHasChosenRoot, let serial = model.selectedPhone {
             out.append(("Use All Camera Folders", { model.useAllPhoneRoots(for: serial) }))
         }
@@ -712,8 +714,10 @@ private struct PhoneItemMenu: View {
         Divider()
         Button("Copy\(what) to Destination") { model.requestPhoneBatch(chosen, mode: .copy) }
             .disabled(model.offloadRunning)
-        Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
-            .disabled(model.offloadRunning)
+        if !model.phoneIsIPhone {
+            Button("Offload\(what)…") { model.requestPhoneBatch(chosen, mode: .offload) }
+                .disabled(model.offloadRunning)
+        }
     }
 }
 
@@ -1068,7 +1072,7 @@ private struct PhoneLedgerRow: View {
 
     /// "This batch": what the transfer reported for the row, or before a batch, what Start would do to it.
     @ViewBuilder private func batch(_ state: TransferBatch.RowState?) -> some View {
-        let offload = (model.transferBatch?.mode ?? model.transferMode) == .offload
+        let offload = (model.transferBatch?.mode ?? model.phoneMode) == .offload
         switch state {
         case .copied(let removed)?:
             // A stock Copy is checked against MediaStore's size alone; only its Offload has an MD5 pass.
@@ -1089,10 +1093,10 @@ private struct PhoneLedgerRow: View {
             BatchPill(text: "Not attempted · stopped", tone: .queued)
         case nil:
             if selected && !model.offloadRunning {
-                BatchPill(text: model.transferMode == .offload ? "Will offload" : "Will copy", tone: .queued)
+                BatchPill(text: model.phoneMode == .offload ? "Will offload" : "Will copy", tone: .queued)
             } else {
                 // Copy leaves every file on the phone, so only Offload has anything to say about the rest.
-                BatchPill(text: model.transferMode == .offload || model.offloadRunning ? "Stays on phone" : "—", tone: .none)
+                BatchPill(text: model.phoneMode == .offload || model.offloadRunning ? "Stays on phone" : "—", tone: .none)
             }
         }
     }

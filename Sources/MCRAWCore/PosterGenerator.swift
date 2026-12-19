@@ -135,8 +135,24 @@ public enum PosterGenerator {
             guard writeJPEG(image, to: url) else { return .failed("could not write JPEG") }
             return .written(url)
         } catch {
-            return .failed("frame: \(error)")
+            // CineForm (MotionCam's log clips from an iPhone) and APV: ffmpeg reads what AVFoundation cannot.
+            return renderMovieWithFFmpeg(r, at: at, to: url, maxWidth: maxWidth)
+                ? .written(url) : .failed("frame: \(error)")
         }
+    }
+
+    /// The same frame through ffmpeg, which applies the recorder's rotation by itself.
+    private static func renderMovieWithFFmpeg(_ r: Request, at seconds: Double, to url: URL, maxWidth: Int) -> Bool {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).jpg")
+        defer { try? fm.removeItem(at: temp) }
+        Tool.run(Tool.locate("ffmpeg"), ["-nostdin", "-v", "error", "-y", "-ss", String(format: "%.3f", seconds), "-i", r.path,
+                                         "-frames:v", "1", "-vf", "scale='min(\(maxWidth),iw)':-2", "-q:v", "3", temp.path],
+                 timeout: 60)
+        guard let image = CGImageSourceCreateWithURL(temp as CFURL, nil), CGImageSourceGetCount(image) > 0 else { return false }
+        try? fm.removeItem(at: url)
+        return (try? fm.moveItem(at: temp, to: url)) != nil
     }
 
     /// A still's poster: the photograph itself, downscaled by ImageIO with its EXIF orientation applied, so a

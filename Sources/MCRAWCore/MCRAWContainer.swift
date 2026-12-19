@@ -210,8 +210,11 @@ public struct MCRAWContainer {
     public var postProcess: [String: Any] {
         extraData["postProcessSettings"] as? [String: Any] ?? [:]
     }
+    /// The iPhone app writes `unknown` in the device profile and names the phone in its build facts instead.
     public var deviceModel: String? {
-        (metadata["deviceSpecificProfile"] as? [String: Any])?["deviceModel"] as? String
+        let profile = (metadata["deviceSpecificProfile"] as? [String: Any])?["deviceModel"] as? String
+        guard profile == nil || profile == "unknown" else { return profile }
+        return (postProcess["metadata"] as? [String: Any])?["buildModel"] as? String ?? string("uniqueCameraModel") ?? profile
     }
     public var cameraId: String? {
         (metadata["deviceSpecificProfile"] as? [String: Any])?["cameraId"] as? String
