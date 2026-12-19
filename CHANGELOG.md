@@ -6,6 +6,9 @@
   which follows its clips through the sidebar, the grid and the details, and shows which clips have a second copy and
   which are the only one. Right-click a location to change its colour.
 - **Labels when you point at a key**: its name, its shortcut, and why it cannot be used when it is dark.
+- **The large viewer** has a dot timecode and ruler, sliders that light up from where they rest, and zoom up to 400% on
+  its own switch. Double-click a slider to reset it.
+- **Fixed:** Stop in the large viewer now goes back to the first frame, as it says.
 - **Copies filter**: show only the clips that exist in one place, or only those with another copy.
 - Mount, Unmount and Reveal in Finder are now in the right-click menu.
 - **Auto and a grey picker in Develop**: Auto sets the white balance from what looks grey in the frame, or the exposure

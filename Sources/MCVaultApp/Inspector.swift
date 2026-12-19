@@ -640,6 +640,38 @@ private struct OfflineNotice: View {
 
 // MARK: - One clip
 
+extension Readouts {
+    /// FPS · ISO · LENS (or SAMPLING, or TRANSFER) · DURATION.
+    static func of(_ clip: Clip) -> [Item] {
+        let fps = Item(value: clip.fps.map { String(format: "%.2f", $0) } ?? "—", label: "FPS",
+                                tone: clip.fps == nil ? .mute : .normal)
+        let dur = Item(value: clip.durationS.map { String(format: "%.1f", $0) } ?? "—", label: "Seconds")
+        func item(_ v: String?, _ label: String) -> Item {
+            Item(value: v ?? "—", label: label, tone: v == nil ? .mute : .normal)
+        }
+        switch clip.format {
+        case .directLog, .blackmagic:
+            // The badge is "space · transfer" in the short names, or one name when they agree.
+            return [fps, item(clip.colourBadge?.components(separatedBy: " · ").last, "Transfer"),
+                    item("\(clip.numFrames)", "Frames"), dur]
+        case .mlv:
+            return [fps, item(clip.iso.map(String.init), "ISO"),
+                    item(InspectorFormat.sampling(clip)?.replacingOccurrences(of: " sampling", with: ""), "Sampling"), dur]
+        case .mcraw:
+            return [fps, item(clip.iso.map(String.init), "ISO"),
+                    item(clip.lensMM.map { String(format: "%.0f", $0) }, "Lens mm"), dur]
+        case .stockMovie:
+            // An ordinary movie: its codec where DirectLog shows its transfer, and frames only when known.
+            return [fps, item(clip.codec?.uppercased(), "Codec"),
+                    item(clip.numFrames > 0 ? "\(clip.numFrames)" : nil, "Frames"), dur]
+        case .still:
+            // One picture: what it is and how big, never a rate, a frame count or a length.
+            return [item(clip.codec?.uppercased(), "Type"), item(InspectorFormat.megapixels(clip), "MP"),
+                    item(String(format: "%.1f", Double(clip.fileSize) / 1_000_000), "Size MB")]
+        }
+    }
+}
+
 /// The frame on show, so the dot timecode can follow the player without redrawing the rest of the panel.
 final class PlayClock: ObservableObject {
     @Published var frame = 0
@@ -682,8 +714,8 @@ private struct ClipPanel: View {
                 if !offline.isEmpty {
                     OfflineNotice(volumes: offline, bulk: one, offlineCount: 1)
                 }
-                if clip.kind == .still { DotReadouts(items: readouts) }
-                else { ClockReadouts(clock: clock, items: readouts, fps: clip.fps ?? 24) }
+                if clip.kind == .still { DotReadouts(items: Readouts.of(clip)) }
+                else { ClockReadouts(clock: clock, items: Readouts.of(clip), fps: clip.fps ?? 24) }
                 Route(clips: [clip], model: model)
                 ReviewBlock(clip: clip, model: model, bulk: one, headed: false)
                     .inspectorSection(InspectorScroll.review)
@@ -744,36 +776,6 @@ private struct ClipPanel: View {
                 }
                 .padding(.top, 2)
             }
-        }
-    }
-
-    /// FPS · ISO · LENS (or SAMPLING, or TRANSFER) · DURATION.
-    private var readouts: [Readouts.Item] {
-        let fps = Readouts.Item(value: clip.fps.map { String(format: "%.2f", $0) } ?? "—", label: "FPS",
-                                tone: clip.fps == nil ? .mute : .normal)
-        let dur = Readouts.Item(value: clip.durationS.map { String(format: "%.1f", $0) } ?? "—", label: "Seconds")
-        func item(_ v: String?, _ label: String) -> Readouts.Item {
-            Readouts.Item(value: v ?? "—", label: label, tone: v == nil ? .mute : .normal)
-        }
-        switch clip.format {
-        case .directLog, .blackmagic:
-            // The badge is "space · transfer" in the short names, or one name when they agree.
-            return [fps, item(clip.colourBadge?.components(separatedBy: " · ").last, "Transfer"),
-                    item("\(clip.numFrames)", "Frames"), dur]
-        case .mlv:
-            return [fps, item(clip.iso.map(String.init), "ISO"),
-                    item(InspectorFormat.sampling(clip)?.replacingOccurrences(of: " sampling", with: ""), "Sampling"), dur]
-        case .mcraw:
-            return [fps, item(clip.iso.map(String.init), "ISO"),
-                    item(clip.lensMM.map { String(format: "%.0f", $0) }, "Lens mm"), dur]
-        case .stockMovie:
-            // An ordinary movie: its codec where DirectLog shows its transfer, and frames only when known.
-            return [fps, item(clip.codec?.uppercased(), "Codec"),
-                    item(clip.numFrames > 0 ? "\(clip.numFrames)" : nil, "Frames"), dur]
-        case .still:
-            // One picture: what it is and how big, never a rate, a frame count or a length.
-            return [item(clip.codec?.uppercased(), "Type"), item(InspectorFormat.megapixels(clip), "MP"),
-                    item(String(format: "%.1f", Double(clip.fileSize) / 1_000_000), "Size MB")]
         }
     }
 
@@ -996,7 +998,7 @@ struct EnlargeKey: View {
 
 /// LOG or 709: the flat image as recorded, or the developed look a "Ready to post" proxy bakes. While a user
 /// look plays neither is lit; the look is named in the details and on the header's key.
-private struct LogSwitch: View {
+struct LogSwitch: View {
     @ObservedObject var model: LibraryModel
     /// A movie has its own player, which keeps the same choice separately.
     let movie: Bool
@@ -1760,12 +1762,7 @@ struct DNGNoticeBar: View {
             }
             Spacer(minLength: 0)
             if let url = notice.url {
-                Button("Reveal") {
-                    NSWorkspace.shared.activateFileViewerSelecting([url])
-                }
-                .buttonStyle(.plain)
-                .font(Theme.Typography.mono(9))
-                .foregroundStyle(Theme.Text.secondary)
+                HWWordKey(title: "Show in Finder", height: 24) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
             Button {
                 dismiss()
@@ -1780,9 +1777,7 @@ struct DNGNoticeBar: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.Surface.field))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .strokeBorder(notice.isError ? Theme.Status.warningEdge : Theme.Surface.hairline, lineWidth: 1))
+        .screen(radius: 7)
     }
 }
 

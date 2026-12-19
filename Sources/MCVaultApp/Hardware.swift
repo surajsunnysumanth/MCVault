@@ -350,6 +350,7 @@ struct HWKeyStyle: ButtonStyle {
         case .pick where on: .lit(HW.pick)
         case .reject where on: .lit(HW.reject)
         case .time where on: .lit(HW.time)
+        case .dark where on: .tile(HW.lamp)
         case .dark, .pick, .reject, .time: .cap
         }
     }
@@ -403,6 +404,8 @@ struct HWKey: View {
     var height: CGFloat = 34
     /// The shortcut beside the icon, for keys pressed all day.
     var showsKeys = false
+    /// Its short name printed under it whatever the setting, where the icon alone would be a guess.
+    var named = false
     /// A line through the icon: what it stands for is off.
     var struck = false
     let action: () -> Void
@@ -430,7 +433,7 @@ struct HWKey: View {
             .hint(Hint(title: name, keys: keys, detail: help))
             .accessibilityLabel(name)
             .accessibilityAddTraits(on == true ? .isSelected : [])
-            if names, let short {
+            if names || named, let short {
                 Text(short)
                     .font(Theme.Typography.system(11))
                     .foregroundStyle(HW.ink2)
