@@ -207,7 +207,7 @@ enum AppSnapshot {
             guard let n = parts.first else { fail("--batch must be <n> or <n>:<done>") }
             // `--batch-mode copy` stages a Copy instead of the default Offload.
             let mode: AndroidOffload.Mode = value("--batch-mode") == "copy" ? .copy : .offload
-            // `--batch-stock k`: k stock items after the n MotionCam clips (the batch is then a Copy).
+            // `--batch-stock k`: k stock items after the n MotionCam clips.
             let stock = Int(value("--batch-stock") ?? "") ?? 0
             model.simulateBatch(count: n, done: parts.count > 1 ? parts[1] : (n + stock) / 2, mode: mode, stock: stock)
         }

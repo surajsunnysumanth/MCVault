@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// Two sources share one gallery. MotionCam's folders are listed over adb and their recordings are clips in
 /// the old sense — counted, "new since", offloadable. The phone's own camera roll (the stock source, opt-in
 /// per phone) arrives from MediaStore as `StockItem`s and travels as `RemoteEntry(stock:)`: the same list and
-/// grid, the same selection and sorting, but never in a MotionCam total and never deleted from the phone.
+/// grid, the same selection and sorting, but never in a MotionCam total.
 public enum PhoneGallery {
 
     /// The stock source's id where the page needs one beside its MotionCam folders (the source chips, a
@@ -78,22 +78,8 @@ public enum PhoneGallery {
         return t
     }
 
-    public enum BatchError: Error, Equatable, CustomStringConvertible {
-        /// Offload asked for with stock items in the selection. The stock source has no delete path.
-        case stockIsCopyOnly(Int)
-
-        public var description: String {
-            switch self {
-            case .stockIsCopyOnly(let n):
-                return "\(n) stock camera item\(n == 1 ? " is" : "s are") copy only — the phone’s camera roll is never "
-                    + "deleted from. Choose Copy, or leave \(n == 1 ? "it" : "them") out."
-            }
-        }
-    }
-
     /// A selection split for the transfer: MotionCam recordings for `AndroidOffload.transfer`, stock items for
-    /// `StockCamera.copy`. Offload is refused outright when any stock item is in it — mixed or not — rather
-    /// than quietly copying those and deleting the rest.
+    /// `StockCamera.copy`. Both take either mode.
     public struct Batch: Sendable, Equatable {
         public var motionCam: [AndroidOffload.RemoteFile] = []
         public var stock: [StockCamera.StockItem] = []
@@ -103,23 +89,22 @@ public enum PhoneGallery {
         }
     }
 
-    public static func batch(_ entries: [AndroidOffload.RemoteEntry], mode: AndroidOffload.Mode) throws -> Batch {
+    public static func batch(_ entries: [AndroidOffload.RemoteEntry]) -> Batch {
         var b = Batch()
         for e in entries where e.isClip {
             if let item = e.stock { b.stock.append(item) } else { b.motionCam.append(e.remoteFile) }
         }
-        if mode == .offload, !b.stock.isEmpty { throw BatchError.stockIsCopyOnly(b.stock.count) }
         return b
     }
 
     /// The whole batch against the destination's free space — MotionCam files where `AndroidOffload.transfer`
-    /// will put them, stock items where `StockCamera.copy` will — so a mixed Copy is refused up front rather
+    /// will put them, stock items where `StockCamera.copy` will — so a mixed batch is refused up front rather
     /// than running out half-way through its second part.
     public static func checkSpace(_ batch: Batch, source: String, sourceRoots: [String], destination: URL,
                                   mode: AndroidOffload.Mode) throws {
         let needed = AndroidOffload.bytesNeeded(batch.motionCam, source: source, sourceRoots: sourceRoots,
                                                 destination: destination, mode: mode)
-            + StockCamera.bytesNeeded(batch.stock, destination: destination)
+            + StockCamera.bytesNeeded(batch.stock, destination: destination, mode: mode)
         guard let available = AndroidOffload.availableBytes(at: destination) else { return }
         if AndroidOffload.spaceShortfall(needed: needed, available: available) != nil {
             throw AndroidOffload.Failure.insufficientSpace(needed: needed, available: available,
@@ -127,7 +112,7 @@ public enum PhoneGallery {
         }
     }
 
-    /// One stock copy's result as the phone page's batch records a file: never deleted from the phone, filed
+    /// One stock copy's result as the phone page's batch records a file, filed
     /// under the stock source rather than a MotionCam folder.
     public static func fileResult(_ r: StockCamera.CopyResult, item: StockCamera.StockItem?) -> AndroidOffload.FileResult {
         let outcome: AndroidOffload.FileResult.Outcome = switch r.outcome {
@@ -137,7 +122,7 @@ public enum PhoneGallery {
         }
         return AndroidOffload.FileResult(remotePath: r.remotePath, localPath: r.localPath, size: item?.size ?? r.bytes,
                                          mtime: item?.captureDate.map { Int64($0.timeIntervalSince1970) },
-                                         outcome: outcome, phoneDeleted: false, note: r.note, sourceRoot: stockSource)
+                                         md5: r.md5, outcome: outcome, phoneDeleted: r.phoneDeleted, note: r.note, sourceRoot: stockSource)
     }
 
     // MARK: stills

@@ -499,7 +499,7 @@ struct PhoneBrowserView: View {
             if model.phoneStockEnabledHere {
                 sourceCheck(PhoneGallery.stockSource, name: "Stock",
                             count: model.phoneStockListing[model.selectedPhone ?? ""] == nil ? nil : model.phoneStockItemsHere.count,
-                            detail: "the phone’s own camera roll, DCIM/Camera · copy only",
+                            detail: "the phone’s own camera roll, DCIM/Camera",
                             loading: model.phoneStockLoading, failed: model.phoneStockError != nil)
             }
         }
@@ -865,8 +865,8 @@ struct PhoneOffloadTable: View {
         let offload = (model.transferBatch?.mode ?? model.transferMode) == .offload
         switch state {
         case .copied(let removed)?:
-            // A stock copy is checked against MediaStore's size; it has no MD5 pass and is never removed.
-            let verified = model.transferBatch?.verified == true && !stock
+            // A stock Copy is checked against MediaStore's size alone; only its Offload has an MD5 pass.
+            let verified = model.transferBatch?.verified == true && (!stock || offload)
             BatchPill(text: removed ? "Verified · removed" : (verified ? "Verified · copied" : "Copied · size checked"),
                       tone: .ok, glyph: "checkmark")
         case .skipped?:
@@ -882,11 +882,7 @@ struct PhoneOffloadTable: View {
         case .notAttempted?:
             BatchPill(text: "Not attempted · stopped", tone: .queued)
         case nil:
-            if chosen && !model.offloadRunning && stock && model.transferMode == .offload {
-                // Picked, but Offload will not take it: said on the row, not discovered at Start.
-                BatchPill(text: "Copy only", tone: .queued, glyph: "doc.on.doc")
-                    .help("Stock camera items are copied, never deleted from the phone. Choose Copy to include it.")
-            } else if chosen && !model.offloadRunning {
+            if chosen && !model.offloadRunning {
                 BatchPill(text: model.transferMode == .offload ? "Will offload" : "Will copy", tone: .queued)
             } else {
                 // Copy leaves every file on the phone, so only Offload has anything to say about the rest.
@@ -929,29 +925,24 @@ private struct ModeCard: View {
         let bytes = chosen.reduce(Int64(0)) { $0 + $1.size }
         let stock = chosen.filter(\.isStock).count
         let offload = model.transferMode == .offload
-        // Stock in the selection makes it a Copy-only batch: Offload is not offered, and if it was already the
-        // mode, Start says why it will not go rather than quietly doing half of it.
-        let blocked = offload && stock > 0
         VStack(alignment: .leading, spacing: 0) {
-            CardHead(title: "Mode") { HeadNote(text: stock > 0 ? "copy only · stock selected" : "per batch") }
+            CardHead(title: "Mode") { HeadNote(text: "per batch") }
             HStack(spacing: PhoneMetrics.modeGap) {
                 tile(.copy, title: "Copy", glyph: "doc.on.doc", note: "Phone left untouched")
-                tile(.offload, title: "Offload", glyph: "trash",
-                     note: stock > 0 ? "Not for stock camera" : "Deletes from phone", unavailable: stock > 0)
+                tile(.offload, title: "Offload", glyph: "trash", note: "Deletes from phone")
             }
-            Text(note(offload: offload, stock: stock, mixed: stock > 0 && stock < chosen.count))
+            Text(note(offload: offload, stock: stock))
                 .font(Theme.Typography.system(Theme.Typography.caption))
-                .foregroundStyle(blocked ? Theme.Status.warning : Theme.Text.secondary)
+                .foregroundStyle(Theme.Text.secondary)
                 .lineSpacing(PhoneMetrics.noteLine - Theme.Typography.caption - 2)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, PhoneMetrics.noteTop)
-            FillButton(title: blocked ? "Stock is copy only — choose Copy" : startLabel(count: chosen.count, stock: stock, bytes: bytes),
+            FillButton(title: startLabel(count: chosen.count, stock: stock, bytes: bytes),
                        glyph: offload ? "trash" : "doc.on.doc",
-                       dim: chosen.isEmpty || model.offloadRunning || blocked,
-                       help: blocked ? "Stock camera items are never deleted from the phone; Offload cannot take them"
-                           : offload ? "Copy, verify, then delete each file from the phone (asks first)"
+                       dim: chosen.isEmpty || model.offloadRunning,
+                       help: offload ? "Copy, verify, then delete each file from the phone (asks first)"
                                      : "Copy the selected items; the phone keeps them") {
-                guard !chosen.isEmpty, !model.offloadRunning, !blocked else { return }
+                guard !chosen.isEmpty, !model.offloadRunning else { return }
                 model.requestPhoneBatch(chosen, mode: model.transferMode)
             }
             .padding(.top, InspectorMetrics.rowTop)
@@ -977,12 +968,11 @@ private struct ModeCard: View {
         return model.transferMode == .offload ? "Offload \(noun)…" : "Copy \(noun)"
     }
 
-    private func note(offload: Bool, stock: Int, mixed: Bool) -> String {
-        if offload && stock > 0 {
-            return "Stock camera items are copy only — the phone’s camera roll is never deleted from. "
-                + "Choose Copy\(mixed ? ", or leave them out to offload the other clips" : "")."
+    private func note(offload: Bool, stock: Int) -> String {
+        if offload {
+            return "A file is deleted from the phone only after its own pull verifies — size first, then MD5."
+                + (stock > 0 ? " This includes \(stock) from the phone’s own camera roll." : "")
         }
-        if offload { return "A file is deleted from the phone only after its own pull verifies — size first, then MD5." }
         if stock > 0 {
             return "The phone is left as it is. Stock items file by capture day and join the library as STOCK."
         }
@@ -991,9 +981,7 @@ private struct ModeCard: View {
 
     /// `.mode` / `.mode.on`. Offload chosen is the mockup's: `--errorWash` in a 1.5 pt `--error` edge, with
     /// "Destructive" notched into the edge. Copy chosen is the app's ordinary choice: `--wash` in `--brandLine`.
-    /// `unavailable`: Offload with stock in the selection — dimmed and not clickable.
-    private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String,
-                      unavailable: Bool = false) -> some View {
+    private func tile(_ mode: AndroidOffload.Mode, title: String, glyph: String, note: String) -> some View {
         let on = model.transferMode == mode
         let destructive = mode == .offload
         let shape = RoundedRectangle(cornerRadius: PhoneMetrics.modeRadius, style: .continuous)
@@ -1038,10 +1026,8 @@ private struct ModeCard: View {
         }
         .buttonStyle(.plain)
         // Not `.disabled`: that greys the tiles, and the mockup draws the batch's mode at full strength.
-        .allowsHitTesting(!model.offloadRunning && !unavailable)
-        .opacity(unavailable && !on ? 0.45 : 1)
-        .help(unavailable ? "Stock camera items are copy only; take them out of the selection to offload"
-              : destructive ? "Copy, verify size and MD5, then delete each file from the phone"
+        .allowsHitTesting(!model.offloadRunning)
+        .help(destructive ? "Copy, verify size and MD5, then delete each file from the phone"
                             : "Copy and verify; the phone keeps its files")
     }
 }
@@ -1352,7 +1338,7 @@ private struct OptionsCard: View {
     private func stockHelp(on: Bool, serial: String) -> String {
         var text = "List what the phone’s own camera app saved in DCIM/Camera — by MediaStore owner and type, never "
             + "MotionCam files — in this gallery, tagged STOCK. Copy files them by capture day into the destination "
-            + "and catalogues them as STOCK. Copy only: nothing is ever deleted from the phone."
+            + "and catalogues them as STOCK. Offload does the same, then deletes each verified file from the phone."
         if on, let listing = model.phoneStockListing[serial] {
             if let left = LibraryModel.stockLeftOut(listing) { text += "\n" + left }
             if listing.degraded {
@@ -1486,11 +1472,12 @@ private struct BatchCard: View {
     }
 
     /// The stock part of a batch: how many landed in their day folders, and what cataloguing made of them.
-    /// No receipt — receipts are MotionCam's, and the phone keeps every stock file.
+    /// A Copy of stock writes no receipt, because the phone keeps every file; an Offload's is in the batch's own.
     private func stockRow(_ b: TransferBatch) -> some View {
         let landed = b.stockLanded
+        let offload = b.mode == .offload
         let note: String = {
-            if b.running { return "filed by capture day · no receipt · phone unchanged" }
+            if b.running { return offload ? "filed by capture day · each removed once verified" : "filed by capture day · no receipt · phone unchanged" }
             if b.stockIndexing { return "indexing in the library…" }
             if let n = b.stockIndexed {
                 var s = "\(n) in the library as STOCK"
@@ -1498,7 +1485,7 @@ private struct BatchCard: View {
                 if b.stockIndexFailures > 0 { s += " · \(b.stockIndexFailures) not catalogued" }
                 return s
             }
-            return landed > 0 ? "filed by capture day · no receipt" : "nothing landed"
+            return landed > 0 ? "filed by capture day" + (offload ? "" : " · no receipt") : "nothing landed"
         }()
         return HStack(spacing: Theme.Space.s) {
             Image(systemName: "camera")

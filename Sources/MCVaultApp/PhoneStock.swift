@@ -205,12 +205,12 @@ extension LibraryModel {
     /// The Options switch's second line: what the source is doing now.
     var phoneStockStatus: String {
         guard let serial = selectedPhone, isPhoneStockEnabled(serial) else {
-            return "off · lists DCIM/Camera from MediaStore · copy only"
+            return "off · lists DCIM/Camera from MediaStore"
         }
         if phoneStockLoading { return "reading MediaStore…" }
         if phoneStockError != nil { return "could not read the camera roll" }
         guard let listing = phoneStockListing[serial] else { return "on · not read yet" }
-        let base = "\(listing.videos) video · \(listing.stills) still\(listing.stills == 1 ? "" : "s") · copy only"
+        let base = "\(listing.videos) video · \(listing.stills) still\(listing.stills == 1 ? "" : "s")"
         return listing.degraded ? base + " · owners unknown" : base
     }
 
@@ -243,7 +243,7 @@ struct StockSourceTag: View {
             .overlay(Capsule().strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))
             .fixedSize()
             .help("Stock camera · \(StockCamera.ownerLabel(item.ownerPackage)) · "
-                  + (still ? "a photograph" : "a video") + " · copy only, never deleted from the phone")
+                  + (still ? "a photograph" : "a video"))
     }
 }
 

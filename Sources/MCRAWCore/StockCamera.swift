@@ -1,19 +1,21 @@
 import Foundation
 
 /// The phone's own camera roll — what the stock camera app (Samsung Camera, Pixel Camera, …) wrote to
-/// `DCIM/Camera` — read from Android's MediaStore, and copied, never moved.
+/// `DCIM/Camera` — read from Android's MediaStore, and copied or offloaded.
 ///
 /// This is deliberately a separate source from the MotionCam roots (`AndroidOffload`):
 ///
 /// - items are identified by MediaStore metadata — owner package, bucket, MIME, duration and dimensions —
 ///   not by file extension or folder guessing. `com.motioncam.pro` is never accepted, and MotionCam's own
 ///   predicate (`AndroidOffload.isRecording`) is not used here, nor is this used there;
-/// - there is no delete path at all. `copy` pulls each file to a hidden `.part` sibling in the destination's
+/// - `copy` in Offload mode deletes a phone file only through `AndroidOffload.decide`, the same table the other
+///   cameras use: a fresh pull of that very file, its size and MD5 matched, and the copy in place;
+/// - `copy` pulls each file to a hidden `.part` sibling in the destination's
 ///   ordinary day folder (`<destination>/<yyyyMMdd>/`, the same `DateFolderOrganiser` rule MotionCam offloads
 ///   use, dated by MediaStore), checks the size against MediaStore, renames it into place and records it in
 ///   that folder's stock marker (`Marker`);
 /// - the phone page lists these items beside MotionCam's (as `RemoteEntry`s carrying their `StockItem`), but
-///   they never count as MotionCam clips, never enter a MotionCam transfer and can never be offloaded.
+///   they never count as MotionCam clips and never enter a MotionCam transfer.
 ///   Cataloguing is `StockCamera.index`, run by the app after a copy.
 ///
 /// `content query` prints `Row: N key=value, key=value, …`, which is not a machine format: a file name may
@@ -495,10 +497,14 @@ public enum StockCamera {
         public let localPath: String?
         public let bytes: Int64
         public let outcome: Outcome
-        public let note: String?
-        public init(remotePath: String, localPath: String?, bytes: Int64, outcome: Outcome, note: String? = nil) {
+        public var note: String?
+        /// Offload only: the hash both sides agreed on, and whether the phone's file was then removed.
+        public var md5: String?
+        public var phoneDeleted = false
+        public init(remotePath: String, localPath: String?, bytes: Int64, outcome: Outcome, note: String? = nil,
+                    md5: String? = nil, phoneDeleted: Bool = false) {
             self.remotePath = remotePath; self.localPath = localPath; self.bytes = bytes
-            self.outcome = outcome; self.note = note
+            self.outcome = outcome; self.note = note; self.md5 = md5; self.phoneDeleted = phoneDeleted
         }
     }
 
@@ -507,6 +513,8 @@ public enum StockCamera {
         public var copied = 0
         public var skipped = 0
         public var failed = 0
+        /// Files removed from the phone (Offload only).
+        public var deleted = 0
         /// Bytes actually pulled (skipped files moved nothing).
         public var bytes: Int64 = 0
         public var stopped = false
@@ -567,16 +575,23 @@ public enum StockCamera {
             .appendingPathComponent(name)
     }
 
-    /// What a copy will write: items already present at their MediaStore size cost nothing.
-    public static func bytesNeeded(_ items: [StockItem], destination: URL) -> Int64 {
+    /// What a batch will write: items already present at their MediaStore size cost nothing in Copy mode;
+    /// Offload pulls them again to verify them, one at a time, so the largest of them is enough.
+    public static func bytesNeeded(_ items: [StockItem], destination: URL, mode: AndroidOffload.Mode = .copy) -> Int64 {
         var organiser = DateFolderOrganiser(root: destination)
-        return items.reduce(0) { sum, item in
-            guard let t = target(for: item, in: destination, organiser: &organiser) else { return sum }
-            return AndroidOffload.localSize(t) == item.size ? sum : sum + item.size
+        var needed: Int64 = 0, largestPresent: Int64 = 0
+        for item in items {
+            guard let t = target(for: item, in: destination, organiser: &organiser) else { continue }
+            if AndroidOffload.localSize(t) == item.size { largestPresent = max(largestPresent, item.size) }
+            else { needed += item.size }
         }
+        return needed + (mode == .offload ? largestPresent : 0)
     }
 
-    /// Copy each item to `<destination>/<day>/<name>`. The phone is never written to; there is no Offload.
+    /// Copy each item to `<destination>/<day>/<name>`. In Copy mode the phone is never written to.
+    ///
+    /// In Offload mode nothing already on disk is trusted: every item is pulled afresh and its MD5 compared with
+    /// the phone's, and only then is that one phone file removed (see `offloadOne`).
     ///
     /// Each file is pulled to `.<name>.mcvault-part` beside its target, its size checked against MediaStore's,
     /// and only then renamed into place, so a file at its final name is always complete. A same-size file
@@ -587,6 +602,7 @@ public enum StockCamera {
     /// marker (`.mcvault-stock.json`, see `Marker`): that, not the folder's name or the file's extension, is
     /// what lets the library tell this file apart from the MotionCam clips beside it.
     public static func copy(_ items: [StockItem], to destination: URL, serial: String?,
+                            mode: AndroidOffload.Mode = .copy,
                             progress: ((Int, Int, Int64) -> Void)? = nil,
                             shouldStop: (() -> Bool)? = nil,
                             fileStarted: ((Int, URL) -> Void)? = nil,
@@ -619,6 +635,7 @@ public enum StockCamera {
                 case .skipped: report.skipped += 1; done += item.size
                 case .failed: report.failed += 1
                 }
+                if r.phoneDeleted { report.deleted += 1 }
                 report.results.append(r)
                 fileFinished?(index, r)
             }
@@ -637,6 +654,10 @@ public enum StockCamera {
             guard claimed.insert(key).inserted else {
                 finish(CopyResult(remotePath: item.remotePath, localPath: nil, bytes: 0, outcome: .failed,
                                   note: "another item in this batch lands on the same name"))
+                continue
+            }
+            if mode == .offload {
+                finish(offloadOne(item, to: target, serial: serial) { fileStarted?(index, $0) })
                 continue
             }
             if let existing = AndroidOffload.localSize(target) {
@@ -671,5 +692,61 @@ public enum StockCamera {
             }
         }
         return report
+    }
+
+    /// One item of an Offload: pull, check size and MD5 against the phone, store, record its stock marker, and
+    /// only then remove the phone's file. Every way out before the last step leaves the phone as it was.
+    private static func offloadOne(_ item: StockItem, to target: URL, serial: String?,
+                                   started: (URL) -> Void) -> CopyResult {
+        typealias A = AndroidOffload
+        let fm = FileManager.default
+        let part = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).mcvault-part")
+        defer { try? fm.removeItem(at: part) }
+        let existing = A.localSize(target)
+        var evidence = A.Evidence(expectedSize: item.size, pull: .skippedExisting)
+        var hash: String?
+        var identical = false
+        do {
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.removeItem(at: part)
+            started(part)
+            try A.run(["pull", item.remotePath, part.path], serial: serial)
+            evidence.pull = .pulled(localSize: A.localSize(part) ?? -1)
+        } catch {
+            evidence.pull = .failed("\(error)")
+        }
+        if case .pulled(let got) = evidence.pull, got == item.size {
+            (evidence.hash, hash) = A.checkHash(remote: A.RemoteFile(path: item.remotePath, size: item.size, mtime: nil),
+                                                local: part, serial: serial)
+            if existing != nil {
+                // The same bytes already on disk stand; anything else with this name is left alone.
+                if existing == item.size, let hash, A.md5(target) == hash { identical = true }
+                else { evidence.conflict = true }
+            }
+        }
+        if A.decide(mode: .offload, requireHash: true, evidence).outcome == .copied, !identical {
+            do { try fm.moveItem(at: part, to: target) } catch { evidence.stored = false }
+        }
+        let verdict = A.decide(mode: .offload, requireHash: true, evidence)
+        guard verdict.outcome == .copied, verdict.deletePhoneCopy else {
+            return CopyResult(remotePath: item.remotePath, localPath: nil, bytes: 0, outcome: .failed,
+                              note: verdict.note, md5: hash)
+        }
+        var result = CopyResult(remotePath: item.remotePath, localPath: target.path, bytes: item.size, outcome: .copied,
+                                note: identical ? "already on disk; identical to the phone copy" : nil, md5: hash)
+        // The marker carries what MediaStore knew (who shot it, when), and that goes with the phone's file.
+        do { try Marker.record(item, at: target) } catch {
+            result.note = "copied and verified, but kept on the phone: stock marker not written: \(error)"
+            return result
+        }
+        do {
+            let q = A.shQuote(item.remotePath)
+            // `rm -f` exits 0 for a name it never found, so ask whether the file is really gone.
+            _ = try A.shell("rm -f \(q) && [ ! -e \(q) ]", serial: serial, timeout: 30)
+            result.phoneDeleted = true
+        } catch {
+            result.note = "copied and verified, but the phone copy could not be removed: \(error)"
+        }
+        return result
     }
 }

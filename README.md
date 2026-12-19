@@ -88,8 +88,8 @@ file extension.
 - Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
   folders (DCIM and Documents) and the Blackmagic Camera folder are read together, and the copy reports speed, bytes and time left.
 - **Bring the phone's own camera roll with it.** Turn on the stock camera for a phone and its videos and stills
-  join the same phone gallery, marked **STOCK**. They are Copy only, so the phone is left untouched, and they
-  are never mistaken for MotionCam recordings.
+  join the same phone gallery, marked **STOCK**, and they are never mistaken for MotionCam recordings. Copy leaves the phone
+  as it is. Offload asks first, then deletes each file from the phone once its copy matches in size and MD5.
 - Unplug a drive without losing track: its clips stay in the library, marked as offline, rather than
   disappearing.
 - Use `mcindex`, a command-line tool built from this repository, for the same cataloguing without the app,

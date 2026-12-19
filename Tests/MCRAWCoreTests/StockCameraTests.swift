@@ -488,4 +488,72 @@ final class StockCameraFakeADBTests: XCTestCase {
         XCTAssertEqual(report.results.count, 1)
         XCTAssertEqual(report.copied, 1)
     }
+
+    // MARK: Offload
+
+    private func onPhone(_ item: S.StockItem) -> Bool { FileManager.default.fileExists(atPath: phone.path + item.remotePath) }
+    private func local(_ item: S.StockItem) -> URL { dest.appendingPathComponent("\(S.dayFolder(for: item))/\(item.displayName)") }
+    private func parts() -> [String] {
+        ((try? FileManager.default.subpathsOfDirectory(atPath: dest.path)) ?? []).filter { $0.contains("mcvault-part") }
+    }
+
+    func testOffloadRemovesOnlyTheVerifiedItems() throws {
+        try stage()
+        let items = try S.list(serial: nil, timeout: 30).items
+        let report = S.copy(items, to: dest, serial: nil, mode: .offload)
+        XCTAssertEqual([report.copied, report.deleted, report.failed], [3, 3, 0], "\(report.results)")
+        for item in items {
+            XCTAssertFalse(onPhone(item), "\(item.displayName) is gone, odd names included")
+            XCTAssertEqual(AndroidOffload.localSize(local(item)), item.size)
+            XCTAssertTrue(S.isStockPath(local(item).path))
+        }
+        XCTAssertTrue(report.results.allSatisfy { AndroidOffload.isMD5($0.md5 ?? "") })
+        for kept in ["DCIM/MotionCam/261205_101512_VIDEO_23mm_LogC3_ARRI-WG3.mov", "DCIM/Screenshots/Screenshot_20260314.png"] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: phone.path + "/storage/emulated/0/" + kept), kept)
+        }
+        XCTAssertEqual(parts(), [])
+    }
+
+    func testOffloadKeepsWhateverDoesNotVerify() throws {
+        defer { unsetenv("FAKE_ADB_CORRUPT_MD5") }
+        try stage()
+        let items = try S.list(serial: nil, timeout: 30).items
+        for fault in ["FAKE_ADB_CORRUPT_MD5", "FAKE_ADB_TRUNCATE_PULL", "FAKE_ADB_FAIL_PULL"] {
+            setenv(fault, "DCIM/Camera", 1)
+            let report = S.copy(items, to: dest, serial: nil, mode: .offload)
+            unsetenv(fault)
+            XCTAssertEqual([report.failed, report.deleted], [3, 0], fault)
+            XCTAssertTrue(items.allSatisfy(onPhone), fault)
+            XCTAssertTrue(items.allSatisfy { AndroidOffload.localSize(local($0)) == nil }, "\(fault): nothing half-copied is left")
+            XCTAssertEqual(parts(), [], fault)
+        }
+        XCTAssertFalse(try String(contentsOf: log, encoding: .utf8).contains("shell rm"))
+    }
+
+    func testOffloadComparesWhatIsAlreadyOnDisk() throws {
+        try stage()
+        let items = try S.list(serial: nil, timeout: 30).items
+        XCTAssertEqual(S.copy(items, to: dest, serial: nil).copied, 3)
+        // Same name and size, other bytes; and same name, other size. Neither may cost the phone its file.
+        try Data(repeating: 9, count: Int(items[0].size)).write(to: local(items[0]))
+        try Data(repeating: 9, count: 3).write(to: local(items[1]))
+        let report = S.copy(items, to: dest, serial: nil, mode: .offload)
+        XCTAssertEqual([report.copied, report.deleted, report.failed], [1, 1, 2], "\(report.results)")
+        XCTAssertEqual(items.map(onPhone), [true, true, false])
+        XCTAssertEqual(try Data(contentsOf: local(items[0])).first, 9, "the file on disk is left alone")
+        XCTAssertEqual(AndroidOffload.localSize(local(items[1])), 3)
+        XCTAssertEqual(S.bytesNeeded([items[2]], destination: dest), 0)
+        XCTAssertEqual(S.bytesNeeded([items[2]], destination: dest, mode: .offload), items[2].size, "pulled again to verify")
+    }
+
+    func testAStockOnlyReceiptDoesNotMoveMotionCamsHistoryOn() {
+        func receipt(_ at: TimeInterval, _ root: String) -> OffloadReceipt {
+            OffloadReceipt(createdAt: Date(timeIntervalSince1970: at), serial: "X", model: nil, source: "/s", destination: "/D",
+                           mode: .offload, hashVerified: true,
+                           clips: [.init(remotePath: "/s/a", localPath: "/D/a", size: 1, outcome: .copied, phoneDeleted: true, sourceRoot: root)])
+        }
+        let clips = receipt(100, "/sdcard/DCIM/MotionCam"), roll = receipt(200, PhoneGallery.stockSource)
+        XCTAssertEqual(ReceiptStore.newest(for: "X", in: [clips, roll]), clips)
+        XCTAssertNil(ReceiptStore.newest(for: "X", in: [roll]))
+    }
 }

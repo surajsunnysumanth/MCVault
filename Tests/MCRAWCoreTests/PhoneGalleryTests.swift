@@ -107,21 +107,9 @@ final class PhoneGalleryTests: XCTestCase {
 
     // MARK: batches
 
-    func testOffloadIsRefusedForStockAndForAMixedSelection() throws {
+    func testASelectionIsSplitBySource() throws {
         let rows = PhoneGallery.arrange(listing, stock: roll, includeStock: true).filter(\.isClip)
-        let stockOnly = rows.filter(\.isStock)
-        XCTAssertThrowsError(try PhoneGallery.batch(stockOnly, mode: .offload)) { error in
-            XCTAssertEqual(error as? PhoneGallery.BatchError, .stockIsCopyOnly(2))
-        }
-        XCTAssertThrowsError(try PhoneGallery.batch(rows, mode: .offload)) { error in
-            XCTAssertEqual(error as? PhoneGallery.BatchError, .stockIsCopyOnly(2), "mixed: refused whole, not halved")
-        }
-        // MotionCam alone may still be offloaded.
-        let motionCam = try PhoneGallery.batch(rows.filter(\.isRecording), mode: .offload)
-        XCTAssertEqual(motionCam.motionCam.count, 2)
-        XCTAssertTrue(motionCam.stock.isEmpty)
-        // Copy takes the mixed selection and splits it by source.
-        let copy = try PhoneGallery.batch(rows, mode: .copy)
+        let copy = PhoneGallery.batch(rows)
         XCTAssertEqual(copy.motionCam.map(\.path).sorted(), rows.filter(\.isRecording).map(\.path).sorted())
         XCTAssertEqual(copy.stock.map(\.displayName).sorted(), roll.map(\.displayName).sorted())
     }
