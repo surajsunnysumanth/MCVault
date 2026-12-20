@@ -443,8 +443,8 @@ struct HWKey: View {
     var iconSize: CGFloat = 18
     var width: CGFloat?
     var height: CGFloat = 34
-    /// The shortcut beside the icon, for keys pressed all day.
-    var showsKeys = false
+    /// A word beside the icon, for keys pressed all day. Not the shortcut: a cross beside an X reads as two crosses.
+    var word: String?
     /// Its short name printed under it whatever the setting, where the icon alone would be a guess.
     var named = false
     /// A line through the icon: what it stands for is off.
@@ -463,8 +463,8 @@ struct HWKey: View {
                         .opacity(struck ? 0.55 : 1)
                         .overlay { if struck { Capsule().frame(width: 1.6, height: iconSize + 3).rotationEffect(.degrees(-45)) } }
                         .offset(x: icon == .play ? 1 : 0)
-                    if showsKeys, let keys {
-                        Text(keys).font(Theme.Typography.system(11)).opacity(0.8)
+                    if let word {
+                        Text(word).font(Theme.Typography.system(13)).lineLimit(1).fixedSize()
                     }
                 }
                 .frame(width: cap == .round ? height : width)

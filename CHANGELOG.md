@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **A new app icon**, redrawn to match the app's new look.
+- The Pick and Reject keys now say Pick and Reject. Their shortcuts, P and X, show when you point at them.
 - **Fixed:** Send to Resolve no longer warns that frame rates differ when every clip is the same rate.
 
 ## 0.7.0 — 20 December 2026
