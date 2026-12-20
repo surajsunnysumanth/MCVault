@@ -7,7 +7,7 @@ editor.
 
 ![MCVault's grid over a demo library spread across several drives, with a picked clip in the inspector](docs/screenshots/grid.png)
 
-**Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
+**Website:** <https://mcvault.nocturnalsun.co/> — the same story with the pictures in it.
 
 *The screenshots show a demo library spread over several drives and shooting days, so nothing private is on
 show.
