@@ -10,7 +10,7 @@ own folder. Relative URLs only, no external requests, no analytics. Dark only, l
 
 | path | what it is |
 | --- | --- |
-| `index.html` | the whole page: hero, formats, library, culling, drives, edit, limits, download |
+| `index.html` | the whole page: hero, formats, library, grading, looks, phone, culling, Resolve, safety, drives, limits, download |
 | `404.html` | GitHub Pages' not-found page |
 | `assets/site.css` | the design tokens and every rule; tokens mirror `HW` in `Sources/MCVaultApp/Hardware.swift` |
 | `assets/site.js` | draws the line from the MCVault screen to each `data-line` section; nothing else |

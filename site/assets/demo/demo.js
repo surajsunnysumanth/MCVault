@@ -464,6 +464,11 @@
     addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up);
   };
 
+  /* Hold each demo's height before it starts, so links further down the page land where they should. On narrow screens
+     that is an estimate: so much per unit of width for the pictures, plus the controls. */
+  var TALL = { grid: [1.69, 818], cull: [1.69, 818], phone: [1.69, 869], list: [.56, 1122], cal: [.25, 831], develop: [.75, 1093], looks: [.75, 529] };
+  function reserve(el) { var w = el.clientWidth, k = TALL[el.dataset.demo]; el.style.height = Math.round(el.dataset.demo === "looks" || w < 760 ? w * k[0] + k[1] : w < 1180 ? w * .75 : w * .625) + "px"; }
+
   /* ---------- start each one as it comes near ---------- */
   var apps = {}, start = function (el) {
     if (el._app) return el._app;
@@ -473,8 +478,9 @@
   };
   document.addEventListener("input", function (e) { if ("size" in e.target.dataset) { var el = e.target.closest(".demo"), a = el && el._app; if (a) { a.s.cols = 9 - e.target.value; a.s.pg = 0; a.main(); a = a.el.querySelector("[data-size]"); if (a) a.focus({ preventScroll: true }); } } });
   var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) start(e.target); else if (e.target._app && e.boundingClientRect.bottom < -50 | e.boundingClientRect.top > innerHeight + 50) e.target._app.pic.v.pause(); }); }, { rootMargin: "500px 0px" });
+  addEventListener("resize", function () { document.querySelectorAll(".demo:not(.on)").forEach(reserve); });
   var ready = function () {
-    document.querySelectorAll(".demo").forEach(function (d) { io.observe(d); });
+    document.querySelectorAll(".demo").forEach(function (d) { reserve(d); io.observe(d); });
     document.querySelectorAll("[data-cull]").forEach(function (b) { b.addEventListener("click", function () { var a = start(document.querySelector('[data-demo="cull"]')); if (!a) return; if (!a.sel.length) a.go(0); if (b.dataset.cull === "x") a.flag(-1, true); else a.flag(b.dataset.cull === "p" ? 1 : 0); }); });
   };
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(ready); else ready();
