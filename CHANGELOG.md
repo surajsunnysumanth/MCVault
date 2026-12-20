@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 20 December 2026
+
+A new look for the whole app, iPhone support, Blackmagic Camera footage, and grading for log clips as well as RAW.
 
 - **A new look for the Library**: keys, screens and dot displays, in dark only. Each drive and phone has its own colour,
   which follows its clips through the sidebar, the grid and the details, and shows which clips have a second copy and
