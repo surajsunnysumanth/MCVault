@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A new app icon**, redrawn to match the app's new look.
 - **Fixed:** Send to Resolve no longer warns that frame rates differ when every clip is the same rate.
 
 ## 0.7.0 — 20 December 2026
