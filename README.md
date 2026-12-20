@@ -5,13 +5,13 @@ A Mac app for cataloguing, reviewing and organising video shot with MotionCam an
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
 
-![MCVault's Aperture grid over a demo library spread across several drives, with a picked clip in the inspector](docs/screenshots/grid.png)
+![MCVault's grid over a demo library spread across several drives, with a picked clip in the inspector](docs/screenshots/grid.png)
 
 **Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
 
-*The screenshots were taken before the 0.7.0 redesign. They show a demo library spread over several drives and shooting days, so nothing private is on
+*The screenshots show a demo library spread over several drives and shooting days, so nothing private is on
 show.
-[Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
+[Grading a clip](docs/screenshots/develop.png) · [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
 [the phone gallery](docs/screenshots/phone.png) · [the Looks sheet](docs/screenshots/looks.png).*
 
