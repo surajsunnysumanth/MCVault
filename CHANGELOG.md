@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 20 December 2026
 
 - **A new app icon**, redrawn to match the app's new look.
 - The Pick and Reject keys now say Pick and Reject. Their shortcuts, P and X, show when you point at them.
