@@ -17,7 +17,7 @@
   function draw() {
     var box = main.getBoundingClientRect(), sections = [].slice.call(document.querySelectorAll("[data-line]"));
     var screen = document.querySelector(".hero .screen").getBoundingClientRect();
-    var wide = window.innerWidth >= 900, gap = 8, n = sections.length;
+    var wide = window.innerWidth >= 900, n = sections.length, gap = window.innerWidth < 1300 ? 6.5 : 8;
     svg.textContent = "";
     svg.setAttribute("width", box.width);
     svg.setAttribute("height", box.height);
