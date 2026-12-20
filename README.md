@@ -9,7 +9,7 @@ editor.
 
 **Website:** <https://surajsunnysumanth.github.io/MCVault/> — the same story with the pictures in it.
 
-*The screenshots show a demo library spread over several drives and shooting days, so nothing private is on
+*The screenshots were taken before the 0.7.0 redesign. They show a demo library spread over several drives and shooting days, so nothing private is on
 show.
 [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
@@ -163,7 +163,7 @@ cd MCVault
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
 - Blackmagic Camera clips that have been renamed are not recognised.
-  A grade is not carried into proxies or Send to Resolve.
+- A grade is not carried into proxies or Send to Resolve.
 - Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits
