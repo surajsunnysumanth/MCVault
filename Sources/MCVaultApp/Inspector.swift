@@ -337,6 +337,11 @@ enum InspectorFormat {
     }
 
     static func fps(_ value: Double) -> String { String(format: "%.2f fps", value) }
+    /// Compared as they are shown: a phone's own clock makes every 24 fps clip a hair different (24.003, 23.998),
+    /// and that is not a mix of rates.
+    static func ratesDiffer(_ clips: [Clip]) -> Bool {
+        Set(clips.compactMap(\.fps).map(fps)).count > 1
+    }
 
     static func lens(_ mm: Double) -> String { String(format: "%.1f mm", mm) }
 
@@ -1519,7 +1524,7 @@ private struct BulkPanel: View {
             DataRow(key: "Shot", value: InspectorFormat.shotRange(clips))
             DataRow(key: "Sensor", value: InspectorFormat.distinct(clips.map(model.res)))
             DataRow(key: "Frame rate", value: InspectorFormat.distinct(clips.compactMap(\.fps).map(InspectorFormat.fps)),
-                    tone: Set(clips.compactMap(\.fps)).count > 1 ? Theme.Status.warning : nil)
+                    tone: InspectorFormat.ratesDiffer(clips) ? Theme.Status.warning : nil)
             DataRow(key: "ISO", value: InspectorFormat.range(clips.compactMap(\.iso)))
             DataRow(key: "Shutter", value: InspectorFormat.distinct(clips.map { InspectorFormat.shutter($0, model: model) }))
             DataRow(key: "Lens", value: InspectorFormat.distinct(clips.compactMap(\.lensMM).map(InspectorFormat.lens), counted: true))
@@ -1772,7 +1777,7 @@ struct ResolveSendSheet: View {
                         }
                     }
 
-                    if Set(clips.compactMap(\.fps)).count > 1 {
+                    if InspectorFormat.ratesDiffer(clips) {
                         ApertureNotice(text: Text("Frame rates differ across the selection: ").fontWeight(.medium)
                             .foregroundStyle(Theme.Text.primary)
                             + Text(fps + ". Check the timeline rate in Resolve after sending."))
