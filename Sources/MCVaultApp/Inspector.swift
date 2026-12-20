@@ -1165,10 +1165,10 @@ struct FlagKeys: View {
         HStack(spacing: 8) {
             HWKey(icon: .flag, name: many ? "Pick \(count) clips" : "Pick", keys: "P",
                   help: flag == 1 ? "Picked: click to clear" : "Pick: keep \(many ? "these clips" : "this clip")",
-                  tone: .pick, on: flag == 1, iconSize: 17, showsKeys: true) { set(flag == 1 ? 0 : 1) }
+                  tone: .pick, on: flag == 1, iconSize: 17, word: "Pick") { set(flag == 1 ? 0 : 1) }
             HWKey(icon: .reject, name: many ? "Reject \(count) clips" : "Reject", keys: "X",
                   help: flag == -1 ? "Rejected: click to clear" : "Reject: mark for dropping",
-                  tone: .reject, on: flag == -1, iconSize: 14, showsKeys: true) { set(flag == -1 ? 0 : -1) }
+                  tone: .reject, on: flag == -1, iconSize: 14, word: "Reject") { set(flag == -1 ? 0 : -1) }
         }
     }
 }
