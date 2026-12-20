@@ -3,27 +3,28 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCVault — find, preview and send MotionCam footage on your Mac</title>
-<meta name="description" content="Catalogue, preview and send MotionCam RAW, DirectLog and MLV footage, plus the phone's stock camera roll, to Resolve from your Mac. Free, MIT-licensed, for Apple silicon and macOS 14+.">
-<meta name="color-scheme" content="dark light">
-<meta name="theme-color" content="#061320" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f7f6f2" media="(prefers-color-scheme: light)">
+<title>MCVault: find, grade and send phone footage on your Mac</title>
+<meta name="description" content="Catalogue, grade and send MotionCam, Blackmagic Camera and MLV footage to Resolve from your Mac, with Android and iPhone copy-in. Free, MIT-licensed, for Apple silicon and macOS 14+.">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1c1c1e">
 <link rel="canonical" href="https://surajsunnysumanth.github.io/MCVault/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="MCVault">
-<meta property="og:title" content="MCVault — find, preview and send MotionCam footage on your Mac">
-<meta property="og:description" content="RAW, DirectLog and MLV in one library, with the phone's stock camera alongside. Audition Apple Log looks, then send a mixed selection to Resolve.">
+<meta property="og:title" content="MCVault: find, grade and send phone footage on your Mac">
+<meta property="og:description" content="MotionCam, Blackmagic Camera and MLV clips in one library, with Android and iPhone copy-in. Grade them, then export or send to Resolve.">
 <meta property="og:url" content="https://surajsunnysumanth.github.io/MCVault/">
 <meta property="og:image" content="https://surajsunnysumanth.github.io/MCVault/assets/images/social.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="MCVault — find, preview and send MotionCam footage on your Mac">
-<meta name="twitter:description" content="RAW, DirectLog and MLV in one library. The phone's camera roll too. Preview looks, cull fast, send to Resolve.">
+<meta name="twitter:title" content="MCVault: find, grade and send phone footage on your Mac">
+<meta name="twitter:description" content="MotionCam, Blackmagic Camera and MLV clips in one library. Pick fast, grade, export or send to Resolve.">
 <meta name="twitter:image" content="https://surajsunnysumanth.github.io/MCVault/assets/images/social.jpg">
-<link rel="icon" href="assets/favicon.png" type="image/png">
+<link rel="icon" href="assets/images/mark.svg" type="image/svg+xml">
+<link rel="alternate icon" href="assets/favicon.png" type="image/png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="preload" as="image" href="assets/images/hero.webp" fetchpriority="high">
+<link rel="preload" as="font" type="font/woff2" href="assets/fonts/michroma.woff2" crossorigin>
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/site.js" defer></script>
 </head>
@@ -31,21 +32,17 @@
 <a class="skip-link" href="#main">Skip to content</a>
 
 <header class="site-header"><div class="container">
-  <a class="brand" href="./"><img src="assets/favicon.png" alt="" width="30" height="30">MCVault</a>
+  <a class="brand" href="./"><img src="assets/images/brand.svg" alt="MCVault" width="152" height="38"></a>
   <nav aria-label="Main">
     <ul>
       <li><a href="#library">Library</a></li>
-      <li><a href="#looks">Looks</a></li>
+      <li><a href="#develop">Grading</a></li>
       <li><a href="#phone">Phone</a></li>
       <li><a href="#culling">Culling</a></li>
       <li><a href="#drives">Drives</a></li>
       <li><a href="https://github.com/surajsunnysumanth/MCVault">GitHub</a></li>
     </ul>
   </nav>
-  <button class="theme-toggle" type="button" aria-label="Switch to the light appearance">
-    <svg data-icon-moon width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M16.5 12.4A7 7 0 0 1 7.6 3.5a7 7 0 1 0 8.9 8.9Z" stroke-linejoin="round"/></svg>
-    <svg data-icon-sun width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 2.2v1.8M10 16v1.8M2.2 10H4M16 10h1.8M4.5 4.5l1.3 1.3M14.2 14.2l1.3 1.3M15.5 4.5l-1.3 1.3M5.8 14.2l-1.3 1.3" stroke-linecap="round"/></svg>
-  </button>
   <a class="button" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.7.0.dmg">Download</a>
 </div></header>
 
@@ -53,19 +50,21 @@
 
 <section class="hero">
   <div class="container">
-    <img class="app-mark" src="assets/images/app-icon.png" width="104" height="104" alt="">
-    <h1>MCVault</h1>
-    <p class="hero-pitch">Find, preview and send the footage worth keeping.</p>
-    <p class="lead">MotionCam leaves you a drive of files like
-      <code>260101_093012_VIDEO_35mm.mcraw</code>. MCVault gives each one a cover picture, a rating and a
-      place in a library you can search — RAW <code>.mcraw</code>, DirectLog <code>.mov</code> and Magic
-      Lantern MLV together, with the phone's own camera roll beside them. Audition a look made for Apple Log,
-      cull quickly, then send the keepers to Resolve.</p>
-    <p class="facts">Free · MIT · Apple silicon · macOS 14+ · first launch:
-      <strong>right-click → Open</strong></p>
-    <div class="hero-actions">
+    <h1 class="screen"><img src="assets/images/wordmark.svg" width="1200" height="318" alt="MCVault"></h1>
+    <div class="hero-copy">
+      <div>
+        <p class="hero-pitch">Find, grade and send the footage worth keeping.</p>
+        <div class="hero-actions">
       <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.7.0.dmg">Download for Mac</a>
       <a class="text" href="https://github.com/surajsunnysumanth/MCVault">Read the source</a>
+    </div>
+      </div>
+      <div>
+        <p class="lead">MotionCam leaves you a drive of files like <code>260101_093012_VIDEO_35mm.mcraw</code>.
+          MCVault gives each one a cover picture, a rating and a place in a library you can search. RAW, DirectLog,
+          Blackmagic Camera and Magic Lantern clips sit together, beside the phone's own camera roll.</p>
+        <p class="facts">Free · MIT · Apple silicon · macOS 14+ · first launch: <strong>right-click → Open</strong></p>
+      </div>
     </div>
   </div>
 
@@ -75,7 +74,7 @@
   </figure>
 </section>
 
-<section id="formats"><div class="container">
+<section id="formats" data-line="yellow" style="--c:var(--yellow)"><div class="container">
   <div class="section-head">
     <h2>A negative, a print, and an archive.</h2>
     <p>MotionCam records two ways; Magic Lantern gives you a third. All of them land in the library, and every
@@ -84,7 +83,7 @@
   <div class="formats formats--three">
     <article class="card">
       <span class="tag">RAW · .mcraw</span>
-      <h3>RAW — keep the sensor data</h3>
+      <h3>Keep the sensor data</h3>
       <p>Every frame's sensor data is kept, so the picture can be graded again later. The files are large,
         and they need a decoder.</p>
       <ul>
@@ -96,7 +95,7 @@
     </article>
     <article class="card">
       <span class="tag">DirectLog · .mov</span>
-      <h3>DirectLog — play it now</h3>
+      <h3>Play it now</h3>
       <p>The phone encodes while you record, so you get an ordinary movie in a flat log look: smaller files
         that play instantly.</p>
       <ul>
@@ -106,7 +105,7 @@
     </article>
     <article class="card">
       <span class="tag">MLV · .mlv</span>
-      <h3>MLV — the Canon archive</h3>
+      <h3>The Canon archive</h3>
       <p>Magic Lantern recordings from Canon cameras join the same library, with their date, poster and
         settings rather than a folder of anonymous files.</p>
       <ul>
@@ -118,8 +117,8 @@
   </div>
 </div></section>
 
-<section id="library">
-  <div class="container">
+<section id="library" data-line="blue" style="--c:var(--blue)">
+  <div class="container split">
     <div class="section-head">
       <h2>Recognise clips by their frames.</h2>
       <p>Each cover picture is made from the clip itself, so a folder of timestamps becomes something you can
@@ -127,8 +126,8 @@
     </div>
     <div class="feature-copy">
       <h3>Read the details. Browse the pictures.</h3>
-      <p>The list for clip details, the grid for pictures, the calendar for the days you shot — under one
-        quiet interface, with the tools on the clip you have selected.</p>
+      <p>The list for clip details, the grid for pictures, the calendar for the days you shot. All of them
+        keep the tools on the clip you have selected.</p>
       <ul>
         <li><strong>Search</strong> by file name, lens, device or folder. <strong>Filter</strong> by lens, frame
           rate, resolution, tag, rating, pick or reject, shooting day, media type, or whether a proxy exists.</li>
@@ -142,11 +141,13 @@
     <img src="assets/images/list.webp" width="1600" height="1000" alt="MCVault's list view: a shooting day's rows with filename, picks and stars, shot time, duration, frame rate, resolution, ISO, shutter, lens and device, with the selected clip's keys and details in the inspector." loading="lazy" decoding="async">
   </figure>
 
-  <div class="container">
+  <div class="container split">
     <div class="feature-copy">
       <h3>See the days you shot</h3>
       <p>Only days with footage fill the calendar. Pick one and it totals the day: time range, size, lenses,
         and how many clips you rated, picked or rejected.</p>
+      </div>
+    <div class="feature-copy">
       <ul>
         <li>Jump from a day to its clips</li>
         <li>Days you did not shoot stay empty</li>
@@ -158,8 +159,8 @@
   </figure>
 </section>
 
-<section id="develop">
-  <div class="container">
+<section id="develop" data-line="sand" style="--c:var(--sand)">
+  <div class="container split">
     <div class="section-head">
       <h2>Grade it without leaving the library.</h2>
       <p>Open a clip in the large viewer and set white balance, light, clarity and colour while it plays. The
@@ -179,14 +180,15 @@
   </figure>
 </section>
 
-<section id="looks">
-  <div class="container">
+<section id="looks" data-line="lime" style="--c:var(--lime)">
+  <div class="container split">
+    <div>
     <div class="section-head">
       <h2>Preview a look. Keep the original.</h2>
       <p>Import a <code>.cube</code> LUT made for Apple Log, audition it on the picture, and leave the
         footage untouched.</p>
     </div>
-    <div class="feature-copy">
+    <div class="feature-copy" style="margin-top:32px">
       <h3>A look library of your own</h3>
       <p>MCVault keeps imported looks on this Mac and offers them from the toolbar's look control and the
         expanded player. Switch back to the standard
@@ -199,28 +201,29 @@
         <li><strong>Local by design:</strong> looks are never bundled with the app or sent to Resolve.</li>
       </ul>
     </div>
-  </div>
+    </div>
   <figure class="shot shot--narrow">
     <img src="assets/images/looks.webp" width="648" height="600" alt="MCVault's Looks sheet: imported Apple Log looks in groups, one switched on, and a look for another log format marked as unusable." loading="lazy" decoding="async">
     <figcaption>Looks never change the original clip.</figcaption>
   </figure>
+  </div>
 </section>
 
-<section id="phone">
-  <div class="container">
+<section id="phone" data-line="purple" style="--c:var(--purple)">
+  <div class="container split">
     <div class="section-head">
-      <h2>The phone's own camera roll.</h2>
-      <p>MotionCam's two folders and the stock camera's video and stills, in the same phone page.</p>
+      <h2>Choose on the phone, then copy.</h2>
+      <p>Plug in an Android phone or an iPhone and look through it like the library. Pick and reject first, then
+        copy only what is worth keeping.</p>
     </div>
     <div class="feature-copy">
-      <h3>Don't forget the clips shot outside MotionCam.</h3>
+      <h3>Bring the phone's own camera roll too</h3>
       <p>Turn on the stock camera for a phone and its videos and stills appear beside the MotionCam clips,
         marked <strong>STOCK</strong> so they are never mistaken for recordings.</p>
       <ul>
-        <li><strong>One destination, one copy.</strong> The phone page's Destination card files everything by
-          shooting day; Copy leaves the phone untouched, and Offload deletes a file
+        <li><strong>Filed by shooting day.</strong> Copy leaves the phone untouched, and Offload deletes a file
             from the phone only after its copy is verified.</li>
-        <li><strong>Both MotionCam folders</strong> are read together — DCIM and Documents — with speed, bytes
+        <li><strong>Both MotionCam folders</strong> (DCIM and Documents) are read together, with speed, bytes
           and time left during a copy.</li>
         <li><strong>Stock goes to Resolve too:</strong> video arrives as a movie, stills as stills, in the same
           batch as RAW, MLV and DirectLog.</li>
@@ -232,16 +235,16 @@
   </figure>
 </section>
 
-<section id="culling">
-  <div class="container">
+<section id="culling" data-line="pink" style="--c:var(--pink)">
+  <div class="container split">
     <div class="section-head">
       <h2>Reject a clip. Move on.</h2>
       <p>X rejects and advances. P picks, or ⇧X. U clears. Lightroom hands already know all three.</p>
     </div>
     <div class="feature-copy">
       <div class="keys">
-        <span class="key-item"><kbd>X</kbd> reject and advance</span>
-        <span class="key-item"><kbd>P</kbd> pick</span>
+        <span class="key-item"><kbd class="reject">X</kbd> reject and advance</span>
+        <span class="key-item"><kbd class="pick">P</kbd> pick</span>
         <span class="key-item"><kbd>U</kbd> clear the flag</span>
       </div>
       <ul>
@@ -278,7 +281,7 @@
   </ul>
 </div></section>
 
-<section id="drives"><div class="container">
+<section id="drives" data-line="offline" style="--c:var(--offline)"><div class="container split">
   <div class="section-head">
     <h2>Every drive, connected or not.</h2>
     <p>One index over the cards, the SSDs and the archive disk, with a count of what sits where.</p>
@@ -293,40 +296,31 @@
       <li><strong>Rename a folder;</strong> the library follows.</li>
       <li><strong>Delete a folder</strong> after a sheet counts what goes with it, and restore it if you
         change your mind.</li>
-      <li><strong>Copy footage off an Android phone</strong> over USB, filed by date. Both MotionCam folders
-        are read together, and the stock camera can join the same copy.</li>
+      <li><strong>Copy footage off an Android phone or iPhone,</strong> filed by shooting day.</li>
     </ul>
   </div>
 </div></section>
 
 <section id="limits"><div class="container">
   <div class="limits">
-    <h2>Disclaimers</h2>
-    <p class="sub">Check these requirements before downloading.</p>
+    <h2>Before you download</h2>
+    <p class="sub">What MCVault needs, and what it does not do yet.</p>
     <ul>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Not notarised by Apple.</strong> The first launch needs right-click → Open, once.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>RAW playback needs the decoder.</strong> Settings installs mcraw4vulkan
-          for you, with no administrator password. Until then, RAW clips are catalogued but not playable.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>DNG sequences need a mount engine.</strong> Presenting RAW to Resolve uses macFUSE or
-          MotionCam Tools, installed separately.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Phone copy-in is Android.</strong> Nothing comes off an iPhone over the cable.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Log conversion is technical, not a grade.</strong> Log C3 and V-Log become a normal
-          Rec.709 picture: no tone mapping, no look beyond it. An imported Look never changes the
-          original.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Looks are Apple Log only.</strong> LUTs built for another input are refused rather than
-          guessed at, and imported looks stay on your Mac.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Stock camera media is Copy only.</strong> MCVault never deletes it from the phone; it
-          files it by shooting day and can send it to Resolve with the rest.</span></li>
-      <li><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10" cy="10" r="7.6"/><path d="M10 6.2v4.6M10 13.6v.2" stroke-linecap="round"/></svg>
-        <span><strong>Young software.</strong> One person builds it, in the open. Issues and pull requests are
-          read.</span></li>
+      <li><strong>Not notarised by Apple.</strong> The first launch needs right-click → Open, once.</li>
+      <li><strong>RAW playback needs the decoder.</strong> Settings installs mcraw4vulkan
+          for you, with no administrator password. Until then, RAW clips are catalogued but not playable.</li>
+      <li><strong>DNG sequences need a mount engine.</strong> Presenting RAW to Resolve uses macFUSE or
+          MotionCam Tools, installed separately.</li>
+      <li><strong>iPhone needs free tools.</strong> Install them once with <code>brew install libimobiledevice</code>.
+          The camera roll needs the cable, with the iPhone unlocked.</li>
+      <li><strong>Some phone makers' logs are not converted.</strong> Samsung Log, Apple Log, ARRI LogC, V-Log and
+          S-Log3 are. Clips in other logs play as recorded.</li>
+      <li><strong>Looks are Apple Log only.</strong> LUTs built for another input are refused rather than
+          guessed at, and imported looks stay on your Mac.</li>
+      <li><strong>Some iPhone photos stay on the phone.</strong> Live Photos and edited photos are copied, but Offload
+          does not delete them.</li>
+      <li><strong>Young software.</strong> One person builds it, in the open. Issues and pull requests are
+          read.</li>
     </ul>
   </div>
 </div></section>
@@ -372,8 +366,8 @@ cd MCVault
 <footer class="site-footer"><div class="container">
   <div class="cols">
     <div>
-      <div class="brandline"><img src="assets/favicon.png" alt="" width="28" height="28"><strong>MCVault</strong></div>
-      <p>Find, preview and send MotionCam footage on your Mac.</p>
+      <a class="brand" href="./"><img src="assets/images/brand.svg" alt="MCVault" width="152" height="38"></a>
+      <p>Find, grade and send phone footage on your Mac.</p>
     </div>
     <div>
       <h3>On this page</h3>

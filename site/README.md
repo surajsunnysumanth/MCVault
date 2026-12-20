@@ -3,8 +3,8 @@
 The marketing page for MCVault, served from GitHub Pages at
 <https://surajsunnysumanth.github.io/MCVault/>.
 
-Framework-free on purpose: one CSS file, one small JS file (the appearance toggle), relative URLs only, no
-external requests, no analytics, no webfonts. Everything a visitor's browser fetches is in this folder.
+Framework-free on purpose: one CSS file, one small JS file (the coloured lines), relative URLs only, no
+external requests, no analytics. Dark only, like the app. Everything a visitor's browser fetches is in this folder.
 
 ## Layout
 
@@ -12,8 +12,10 @@ external requests, no analytics, no webfonts. Everything a visitor's browser fet
 | --- | --- |
 | `index.html` | the whole page: hero, formats, library, culling, drives, edit, limits, download |
 | `404.html` | GitHub Pages' not-found page |
-| `assets/site.css` | the design tokens and every rule — tokens mirror `Sources/MCVaultApp/Theme.swift` |
-| `assets/site.js` | remembers light/dark; nothing else |
+| `assets/site.css` | the design tokens and every rule; tokens mirror `HW` in `Sources/MCVaultApp/Hardware.swift` |
+| `assets/site.js` | draws the line from the MCVault screen to each `data-line` section; nothing else |
+| `assets/fonts/` | Michroma (titles), Geist (text), Geist Mono (figures), self-hosted, with their OFL licences |
+| `make-marks.py` | draws the dot-matrix `wordmark.svg`, `brand.svg` and `mark.svg` from the app's own `DotFont` |
 | `assets/images/*.webp` | screenshots, 2240 px wide with a 1120 px pair for `srcset` |
 | `assets/images/social.jpg` | the 1200×630 link-preview card |
 
