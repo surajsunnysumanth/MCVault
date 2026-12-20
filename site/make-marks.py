@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Draws the site's dot-matrix marks with the app's own lettering (DotFont in DotMatrix.swift).
-   Run from site/:  python3 make-marks.py   Writes assets/images/wordmark.svg, brand.svg and mark.svg."""
+   Run from site/:  python3 make-marks.py   Writes assets/images/wordmark.svg and brand.svg."""
 import re, pathlib
 here = pathlib.Path(__file__).parent
 swift = (here / "../Sources/MCVaultApp/DotMatrix.swift").read_text()
@@ -25,5 +25,3 @@ def svg(name, cols, rows, dots, radius=0, off="#202223", extra="", r=.4, pad=0):
 word = "MCVAULT"; wide = len(word) * 6 - 1
 svg("wordmark.svg", wide + 8, 13, lamps(word, 4, 3))
 svg("brand.svg", wide + 4, 11, lamps(word, 2, 2), radius=1.6, pad=.5)
-svg("mark.svg", 11, 11, lamps("M", 3, 2), radius=2.6, pad=1, r=.46,
-    extra='<circle cx="9.5" cy="8.5" r=".75" fill="#ff6a2b"/>')
