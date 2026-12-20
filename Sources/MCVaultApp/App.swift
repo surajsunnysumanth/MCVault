@@ -1345,6 +1345,7 @@ final class LibraryModel: ObservableObject {
         let boot = (try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeNameKey]).volumeName)
             ?? "Macintosh HD"
         let known = Set(volumes.map(\.name))
+        guard !AppSnapshot.hideOtherDrives else { uncataloguedVolumes = []; return }
         uncataloguedVolumes = VolumeCatalog.mountedNames()
             .subtracting(known)
             .subtracting([boot])

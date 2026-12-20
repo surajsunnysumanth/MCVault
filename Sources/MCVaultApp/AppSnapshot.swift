@@ -54,6 +54,9 @@ enum AppSnapshot {
     /// `--hover` draws every key as if the pointer were on it.
     static let hovering = active && CommandLine.arguments.contains("--hover")
     static var armPicker = false
+    /// `--library-drives-only`: leaves attached drives that hold no clips out of the picture, so a published
+    /// screenshot never names a drive of the person taking it.
+    static let hideOtherDrives = CommandLine.arguments.contains("--snapshot") && CommandLine.arguments.contains("--library-drives-only")
 
     /// `--hover <clip>` leaves one phone tile's Preview pill up, because a pointer cannot be hovered
     /// over an offscreen window: the only other way to see that state is to ask a person to look.
