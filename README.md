@@ -1,7 +1,7 @@
 # MCVault site
 
 The marketing page for MCVault, served from GitHub Pages at
-<https://surajsunnysumanth.github.io/MCVault/>.
+<https://mcvault.nocturnalsun.co/>.
 
 Framework-free on purpose: one CSS file, one small JS file (the coloured lines), and the working demos in their
 own folder. Relative URLs only, no external requests, no analytics. Dark only, like the app. Everything a visitor's browser fetches is in this folder.
@@ -10,6 +10,7 @@ own folder. Relative URLs only, no external requests, no analytics. Dark only, l
 
 | path | what it is |
 | --- | --- |
+| `CNAME` | the custom domain; GitHub Pages drops the domain if a publish leaves this out |
 | `index.html` | the whole page: hero, formats, library, grading, looks, phone, culling, Resolve, safety, drives, limits, download |
 | `404.html` | GitHub Pages' not-found page |
 | `assets/site.css` | the design tokens and every rule; tokens mirror `HW` in `Sources/MCVaultApp/Hardware.swift` |
