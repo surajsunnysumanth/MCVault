@@ -126,9 +126,9 @@ with its version and carries a `VERSION.txt` with the build and release tag. It 
 with macOS 14 or newer.
 
 The first time you open it, macOS will say it cannot check the app for malicious software — MCVault is
-signed locally but not notarised, which needs a paid Apple developer account. Open it once via
-**right-click → Open** (or System Settings → Privacy & Security → *Open Anyway*), and it will launch
-normally from then on.
+signed locally but not notarised, which needs a paid Apple developer account. Close that message. On
+macOS 15 or later, go to **System Settings → Privacy & Security** and choose **Open Anyway**; on macOS 14, right-click
+the app and choose **Open**. It will launch normally from then on.
 
 The decoder that RAW clips need is not something you have to find: **Settings** (`⌘,`) installs
 it for you with no administrator password. DirectLog files play without it.
@@ -148,7 +148,7 @@ cd MCVault
 
 ## What it does not do yet
 
-- It is not notarised by Apple, so the first launch needs right-click → Open.
+- It is not notarised by Apple, so macOS warns you the first time you open it (see Getting started).
 - It runs on macOS only, not Windows or Linux.
 - An iPhone cannot give a checksum, so Copy checks each file by size, and Offload reads each file twice before deleting it. Live Photos
   and edited photos are copied but stay on the iPhone. An iPhone's own photos and
@@ -164,6 +164,7 @@ cd MCVault
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
 - Blackmagic Camera clips that have been renamed are not recognised.
 - A grade is not carried into proxies or Send to Resolve.
+- Send to Resolve needs DaVinci Resolve Studio. With the free version, drag the files into Resolve yourself.
 - Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits
