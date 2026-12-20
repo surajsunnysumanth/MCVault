@@ -3,8 +3,8 @@
 The marketing page for MCVault, served from GitHub Pages at
 <https://surajsunnysumanth.github.io/MCVault/>.
 
-Framework-free on purpose: one CSS file, one small JS file (the coloured lines), relative URLs only, no
-external requests, no analytics. Dark only, like the app. Everything a visitor's browser fetches is in this folder.
+Framework-free on purpose: one CSS file, one small JS file (the coloured lines), and the working demos in their
+own folder. Relative URLs only, no external requests, no analytics. Dark only, like the app. Everything a visitor's browser fetches is in this folder.
 
 ## Layout
 
@@ -14,10 +14,27 @@ external requests, no analytics. Dark only, like the app. Everything a visitor's
 | `404.html` | GitHub Pages' not-found page |
 | `assets/site.css` | the design tokens and every rule; tokens mirror `HW` in `Sources/MCVaultApp/Hardware.swift` |
 | `assets/site.js` | draws the line from the MCVault screen to each `data-line` section; nothing else |
+| `assets/demo/` | the working demos that stand in the figures: see below |
 | `assets/fonts/` | Michroma (titles), Geist (text), Geist Mono (figures), self-hosted, with their OFL licences |
-| `make-marks.py` | draws the dot-matrix `wordmark.svg`, `brand.svg` and `mark.svg` from the app's own `DotFont` |
-| `assets/images/*.webp` | screenshots, 2240 px wide with a 1120 px pair for `srcset` |
+| `make-marks.py` | draws the dot-matrix `wordmark.svg` and `brand.svg` from the app's own `DotFont` |
+| `assets/images/*.webp` | app screenshots, shown until a demo starts, or instead of it without JavaScript or WebGL 2 |
 | `assets/images/social.jpg` | the 1200×630 link-preview card |
+
+## The working demos
+
+Each `<div class="demo" data-demo="grid|list|cal|develop|looks|phone|cull">` becomes a small working MCVault, opened
+in that state, when it comes within 500 px of the screen. The screenshot inside it is the placeholder and the fallback.
+
+- `clips.js`: the demo library. Real clips with made-up drives and dates; every count on screen is computed from it.
+- `demo.js`, `demo.css`: the library, inspector, large viewer, phone page and sheets. Above 1180 px it lays out at
+  1600×1000 and scales to the figure; from 760 px, 1200×900; below that, a stacked layout at full size.
+- `pic.js`: the picture. The movies are **Apple Log**, developed in WebGL with formulas ported from `Grade.swift`,
+  `LocalTone.swift` and `StandardLook`. If the app's grading changes, change this too. White balance is an
+  approximation: the app re-develops the raw, and a browser cannot.
+- `N.mp4` (640×480) and `N.webp` (graded first frame) per clip, plus one larger movie for the Develop figure.
+
+Keys (X, P, U, 0 to 5, arrows, space) act only while focus is inside a demo. Nothing is saved or sent.
+Use only footage the owner has cleared: no recognisable people, no venue names, no real drive names.
 
 ## Where the pictures come from
 
