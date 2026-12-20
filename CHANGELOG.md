@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** Send to Resolve no longer warns that frame rates differ when every clip is the same rate.
+
 ## 0.7.0 — 20 December 2026
 
 A new look for the whole app, iPhone support, Blackmagic Camera footage, and grading for log clips as well as RAW.
