@@ -114,6 +114,9 @@ ul { color: var(--ink2); }
 .keys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 30px; }
 .key-item { color: var(--ink2); font-size: 15px; display: grid; gap: 12px; }
 kbd { display: grid; place-items: center; height: 64px; border-radius: 9px; font: 500 24px/1 var(--mono); color: var(--k, var(--ink)); }
+.key-item button { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 9px; }
+.key-item button:hover kbd { filter: brightness(1.15); }
+.key-item button:active kbd { transform: translateY(1px); filter: brightness(.9); }
 kbd.pick { color: #fff; background: linear-gradient(#3da774, #2b8159); box-shadow: inset 0 1px 0 #a8f3cf80, 0 0 0 2px #101011, 0 0 20px #48d59738; }
 kbd.reject { --k: var(--reject); }
 
