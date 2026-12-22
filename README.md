@@ -85,8 +85,11 @@ file extension.
 - Cull a shoot. Mark the takes you do not want as rejects, filter to them, and send the batch to the Trash —
   or delete it permanently when you want the space back. Permanent deletion asks you to type DELETE, and only
   ever removes the files you picked; anything the filter is hiding stays where it is.
-- Copy clips off an Android phone over a USB cable, filed by shooting day as they come off. Both MotionCam
+- Copy clips off an Android phone over a USB cable or Wi-Fi, filed by shooting day as they come off. Both MotionCam
   folders (DCIM and Documents) and the Blackmagic Camera folder are read together, and the copy reports speed, bytes and time left.
+  For Wi-Fi (Android 11 or later), turn on Developer options → Wireless debugging on the phone, then use the Wi-Fi key
+  above Locations and scan the QR code, or type the pairing code. Allow MCVault on the local network when macOS asks.
+  The cable is usually much faster, and 5 GHz Wi-Fi is much faster than 2.4 GHz.
 - Copy MotionCam and Blackmagic Camera clips off an iPhone the same way. It works over the cable or,
   with “Show this iPhone when on Wi-Fi” turned on in the Finder, over Wi-Fi. The cable is usually much faster. Install the free tools it needs once with `brew install libimobiledevice`, then unlock the phone and tap Trust.
 - **Delete bad takes straight from the phone** while reviewing them, without copying them first. MCVault asks
