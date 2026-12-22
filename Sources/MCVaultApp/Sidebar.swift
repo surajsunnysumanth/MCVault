@@ -344,6 +344,7 @@ struct Sidebar: View {
                         } else {
                             headerButton("arrow.clockwise", help: "Look for phones again") { model.discoverPhones(force: true) }
                         }
+                        headerButton("wifi", help: "Connect an Android phone over Wi-Fi") { model.showWirelessPair = true }
                     }
                     headerButton("plus", help: "Catalogue a drive or folder (⌘O)", disabled: model.refreshing) {
                         model.catalogueFolder()
@@ -459,7 +460,7 @@ struct Sidebar: View {
         let colour = model.phoneLineColour(d.serial), partner = shares?.drive.map(model.lineColour) ?? HW.place(.blue)
         let n = Double(max(1, (shares?.new ?? 0) + (shares?.known ?? 0)))
         // adb names a network phone `host:port`; anything else came over the cable.
-        let way = d.wireless ? "by Wi-Fi" : d.serial.contains(":") ? "by network" : "by cable"
+        let way = d.wireless ? "by Wi-Fi" : "by cable"
         let fresh = model.phoneNew[d.serial].flatMap { $0.count > 0 ? model.newSinceText($0) : nil }
         let refresh = { model.discoverPhones(force: true); if selected { model.reloadPhoneFolder() } }
         return PlaceCell(device: .phone, name: name, colour: colour, count: shares.map { $0.new > 0 ? "+\($0.new)" : "0" },
@@ -488,14 +489,16 @@ struct Sidebar: View {
             .compactMap { $0 }.joined(separator: " · "))
         .contextMenu {
             Button("Refresh", action: refresh)
-            lineColourMenu(d.serial, current: model.lineColours[d.serial] ?? .purple)
+            lineColourMenu(d.key, current: model.lineColours[d.key] ?? .purple)
             // adb can only drop a phone it reached over the network; a USB phone is unplugged by hand.
-            if d.serial.contains(":") {
+            if d.wireless, !IPhone.isIPhone(d.serial) {
                 Button("Disconnect") {
-                    let serial = d.serial
-                    Task.detached { try? AndroidOffload.disconnect(serial: serial) }
+                    let serials = [d.serial] + d.aliases
                     if selected { model.leavePhone() }
-                    model.discoverPhones(force: true)
+                    Task { @MainActor in
+                        await Task.detached { for serial in serials { try? AndroidOffload.disconnect(serial: serial) } }.value
+                        model.discoverPhones(force: true)
+                    }
                 }
             }
         }

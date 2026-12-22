@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Android phones over Wi-Fi**: pair with Wireless debugging (Android 11 or later) by scanning a QR code, typing a
+  pairing code, or reconnecting a phone paired before. Use the Wi-Fi key above Locations, or File → Connect a Phone
+  over Wi-Fi. A phone on Wi-Fi browses, previews, copies and offloads as it does on the cable, and keeps its receipts
+  and colour from the cable. A phone on both is listed once, on the cable.
+- **Fixed:** a copy or offload to a drive that is not plugged in now stops before it starts and says so, instead of
+  failing on every file with "permission denied".
+- The stock camera source now starts off every time a phone connects, and is no longer remembered.
+
 ## 0.7.1 — 20 December 2026
 
 - **A new app icon**, redrawn to match the app's new look.

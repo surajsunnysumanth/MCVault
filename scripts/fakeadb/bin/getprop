@@ -1,0 +1,6 @@
+#!/bin/sh
+# toybox getprop, for the one property MCVault asks a network phone for.
+case "${1:-}" in
+  ro.serialno) echo "${FAKE_ADB_SERIAL:-FAKESERIAL}" ;;
+  *) echo "" ;;
+esac

@@ -14,7 +14,8 @@
 # catalogue does.
 #
 # With no phone attached, `phone` renders a scripted one: scripts/fakeadb/adb over a scratch folder
-# of empty .mcraw files. Set SNAPSHOT_REAL_PHONE=1 to require a real one instead, and SNAPSHOT_ROOTS=both to
+# of empty .mcraw files. SNAPSHOT_FAKE_PHONE=1 uses the scripted one even when a real phone is attached (on
+# the cable or over Wi-Fi). Set SNAPSHOT_REAL_PHONE=1 to require a real one instead, and SNAPSHOT_ROOTS=both to
 # give the scripted phone a DCIM/MotionCam folder beside Documents/MotionCam.
 set -eu
 cd "$(dirname "$0")/.."
@@ -116,9 +117,11 @@ for view in $VIEWS; do
     for appearance in $APPEARANCES; do
         png="$OUT/$view-$appearance.png"
         if [ "$view" = phone ] && [ -z "${SNAPSHOT_REAL_PHONE:-}" ] \
-            && ! adb devices 2>/dev/null | grep -q 'device$'; then
+            && { [ -n "${SNAPSHOT_FAKE_PHONE:-}" ] || ! adb devices 2>/dev/null | grep -q 'device$'; }; then
             phone=$(fake_phone)
+            # The scripted phone only: no real Android phone and no real iPhone is asked anything.
             # shellcheck disable=SC2086 # SNAPSHOT_ARGS is a list of flags
+            MCVAULT_IDEVICE_DIR="$ROOT/scripts/fakeidevice" FAKE_IPHONE_ROOT= \
             MCVAULT_ADB="$ROOT/scripts/fakeadb/adb" FAKE_ADB_ROOT="$phone" FAKE_ADB_MODEL=Galaxy_S25_Ultra \
                 FAKE_ADB_SERIAL=R5CY71ABCDE MCVAULT_RECEIPTS_DIR="$phone/receipts" \
                 "$APP/Contents/MacOS/MCVault" --snapshot "$png" --view phone --appearance "$appearance" \

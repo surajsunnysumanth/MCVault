@@ -41,11 +41,20 @@ public enum AndroidOffload {
         public let serial: String
         public let model: String?
         public let state: String
-        /// An iPhone reached over Wi-Fi rather than the cable.
+        /// Reached over Wi-Fi rather than the cable: an iPhone, or an Android phone through wireless debugging.
         public let wireless: Bool
+        /// A network Android phone's own serial (`ro.serialno`), the name it has on the cable. nil otherwise.
+        public let identity: String?
+        /// Other adb connections to this same phone, hidden behind this one (adb can hold a phone over Wi-Fi
+        /// twice: by address after `adb connect`, and by mDNS name after it finds it on its own).
+        public var aliases: [String] = []
         public var isUsable: Bool { state == "device" }
-        public init(serial: String, model: String?, state: String, wireless: Bool = false) {
+        /// What a phone is known by in receipts and preferences: the same on the cable and over Wi-Fi. `serial`
+        /// stays the name adb is given.
+        public var key: String { identity ?? serial }
+        public init(serial: String, model: String?, state: String, wireless: Bool = false, identity: String? = nil) {
             self.serial = serial; self.model = model; self.state = state; self.wireless = wireless
+            self.identity = identity
         }
     }
 
@@ -113,6 +122,7 @@ public enum AndroidOffload {
         case nothingFound(String)
         case timedOut(String, TimeInterval)
         case insufficientSpace(needed: Int64, available: Int64, volume: String)
+        case driveNotConnected(String)
 
         public var description: String {
             switch self {
@@ -124,6 +134,8 @@ public enum AndroidOffload {
             case .insufficientSpace(let needed, let available, let volume):
                 let f = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
                 return "not enough space on \(volume): the batch needs \(f(needed)), \(f(available)) free — \(f(needed - available)) short"
+            case .driveNotConnected(let name):
+                return "\(name) is not connected. Plug it in, or choose another destination"
             }
         }
     }
@@ -161,7 +173,7 @@ public enum AndroidOffload {
             let model = parts.first { $0.hasPrefix("model:") }?
                 .replacingOccurrences(of: "model:", with: "")
                 .replacingOccurrences(of: "_", with: " ")
-            return Device(serial: serial, model: model, state: state)
+            return Device(serial: serial, model: model, state: state, wireless: WirelessADB.isNetworkSerial(serial))
         }
     }
 
@@ -310,7 +322,7 @@ public enum AndroidOffload {
     public static func devices() throws -> [Device] {
         let iPhones = IPhone.devices()
         do {
-            return parseDevices(try run(["devices", "-l"], timeout: 15).out) + iPhones
+            return WirelessADB.resolve(parseDevices(try run(["devices", "-l"], timeout: 15).out)) + iPhones
         } catch {
             // adb missing or broken is no reason to hide an iPhone.
             if !iPhones.isEmpty { return iPhones }
@@ -682,10 +694,28 @@ public enum AndroidOffload {
         needed > available ? needed - available : nil
     }
 
+    /// The drive a destination under `/Volumes/<name>` lives on, when that drive is not mounted. Without this
+    /// an unplugged drive's folder resolves to `/Volumes` on the boot disk: the space check passes, and every
+    /// file then fails with "permission denied" as the batch tries to make its day folder there.
+    /// `MCVAULT_VOLUMES_ROOT` stands in for `/Volumes`, for tests.
+    public static func missingDrive(for destination: URL) -> String? {
+        let root = getenv("MCVAULT_VOLUMES_ROOT").map { String(cString: $0) } ?? "/Volumes"
+        let parts = destination.standardizedFileURL.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let rootParts = root.split(separator: "/").map(String.init)
+        guard parts.count > rootParts.count, Array(parts.prefix(rootParts.count)) == rootParts else { return nil }
+        let name = parts[rootParts.count]
+        let mount = (root as NSString).appendingPathComponent(name)
+        var drive = stat(), parent = stat()
+        // Mounted means a different device from its parent; a stale empty folder of that name is not a drive.
+        guard stat(mount, &drive) == 0, stat(root, &parent) == 0, drive.st_dev != parent.st_dev else { return name }
+        return nil
+    }
+
     /// Throws `insufficientSpace` rather than starting a batch that cannot finish.
     public static func checkSpace(_ files: [RemoteFile], source: String = defaultSource,
                                   sourceRoots: [String] = [],
                                   destination: URL, mode: Mode) throws {
+        if let name = missingDrive(for: destination) { throw Failure.driveNotConnected(name) }
         let needed = bytesNeeded(files, source: source, sourceRoots: sourceRoots, destination: destination, mode: mode)
         guard let available = availableBytes(at: destination) else { return }
         if spaceShortfall(needed: needed, available: available) != nil {

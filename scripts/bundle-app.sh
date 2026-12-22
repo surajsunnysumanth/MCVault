@@ -75,6 +75,13 @@ cat > "$DEST/Contents/Info.plist" <<PLIST
 	<key>NSHighResolutionCapable</key>              <true/>
 	<key>NSPrincipalClass</key>                     <string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>             <string>MCVault</string>
+	<key>NSLocalNetworkUsageDescription</key>       <string>MCVault finds Android phones with Wireless debugging on, so it can pair with them and copy their recordings over Wi-Fi.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_adb-tls-pairing._tcp</string>
+		<string>_adb-tls-connect._tcp</string>
+		<string>_adb._tcp</string>
+	</array>
 </dict>
 </plist>
 PLIST

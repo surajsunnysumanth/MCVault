@@ -8,7 +8,7 @@ enum HWIcon: String, CaseIterable {
     case more, find, dropper, auto, split, reset, gcopy, gpaste, movie
     case film, seq, back, prev, next, play, pause, stop, sound
     case trash, slip, selectAll, smallTiles, check, library, phone, mac, cable
-    case phoneToMac, tag, note, star, label, warn
+    case phoneToMac, tag, note, star, label, warn, wireless
 
     enum Ink { case main, accent, add, remove, still, proxy }
     enum Geometry { case path(String), circle(CGFloat, CGFloat, CGFloat) }
@@ -210,6 +210,11 @@ enum HWIcon: String, CaseIterable {
             .init(.path("M1.5 4h6v12h-6z")),
             .init(.path("M14 5.5h4.5v9H14")),
             .init(.path("M9.5 10h6M13 7.5l2.5 2.5-2.5 2.5"), .remove),
+        ]
+        case .wireless: [
+            .init(.path("M2.5 6h6v12h-6zM4.75 15.5h1.5")),
+            .init(.path("M11.5 8.5a3.5 3.5 0 0 1 3.5 3.5M11.5 4.5a7.5 7.5 0 0 1 7.5 7.5"), .accent),
+            .init(.circle(11.8, 11.7, 1.2), .accent, filled: true),
         ]
         case .tag: [
             .init(.path("M3 3h7l7.5 7.5-7 7L3 10z")),

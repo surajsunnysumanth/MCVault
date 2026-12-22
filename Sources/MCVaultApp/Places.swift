@@ -62,7 +62,10 @@ extension LibraryModel {
         HW.place(isOffline(volume) ? .offline : lineColours[volume] ?? .blue)
     }
 
-    func phoneLineColour(_ serial: String) -> Color { HW.place(lineColours[serial] ?? .purple) }
+    func phoneLineColour(_ serial: String) -> Color { HW.place(lineColours[phoneKey(serial)] ?? .purple) }
+
+    /// What preferences and receipts call a phone: its own serial, the same on the cable and over Wi-Fi.
+    func phoneKey(_ serial: String) -> String { offloadDevices.first { $0.serial == serial }?.key ?? serial }
 
     func refreshDriveSpace() {
         let names = volumes.map(\.name).filter { !isOffline($0) } + uncataloguedVolumes
