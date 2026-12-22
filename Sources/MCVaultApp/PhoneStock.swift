@@ -17,16 +17,13 @@ import SwiftUI
 
 extension LibraryModel {
     func isPhoneStockEnabled(_ serial: String?) -> Bool {
-        serial.map { phoneStockEnabled[$0] == true } ?? false
+        serial.map { phoneStockEnabled[phoneKey($0)] == true } ?? false
     }
 
     /// The Options switch. On: the source chip comes on and the roll is read. Off: the listing, any stock rows
     /// in the selection, and a stock preview all go; a copy already running finishes its current file and stops.
     func setPhoneStockEnabled(_ on: Bool, for serial: String) {
-        phoneStockEnabled[serial] = on ? true : nil
-        if !AppSnapshot.active {
-            UserDefaults.standard.set(phoneStockEnabled, forKey: "phoneStockSources")
-        }
+        phoneStockEnabled[phoneKey(serial)] = on ? true : nil
         if on {
             phoneStockShown = true
             if selectedPhone == serial { refreshPhoneStock(for: serial) }

@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -270,6 +270,14 @@ enum AppSnapshot {
                 .apertureSheet())
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
+        case .wireless:
+            // `--pair qr|code|paired`: which way the sheet opens on. The QR is a fixed, made-up pairing.
+            AnyView(WirelessPairSheet(model: model, way: { switch value("--pair") {
+                case "code": .code
+                case "paired": .paired
+                default: .qr } }())
+                .frame(maxHeight: .infinity, alignment: .top)
+                .apertureSheet())
         case .menus:
             // The same for menus.
             AnyView(HStack(alignment: .top, spacing: 18) {
@@ -315,6 +323,7 @@ enum AppSnapshot {
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
         case .looks: CGSize(width: 648, height: 600)
+        case .wireless: CGSize(width: 560, height: 500)
         case .menus: CGSize(width: 960, height: 400)
         case .hints: CGSize(width: 330, height: 330)
         case .export: CGSize(width: 380, height: 420)
@@ -536,7 +545,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:
@@ -1043,7 +1052,7 @@ enum AppSnapshot {
 
     /// `--stock on`: the phone page with its stock source switched on, read through the real MediaStore path —
     /// `StockCamera.list` over whatever adb the snapshot runs against (`scripts/fakeadb`, whose rows and files
-    /// are synthetic). The switch is drawn, not saved: `phoneStockSources` is left as it was.
+    /// are synthetic). The switch is drawn, as it would be after a click; it is never saved.
     private static func applyStockGallery(_ model: LibraryModel, serial: String) {
         model.phoneStockEnabled[serial] = true
         model.phoneStockShown = true

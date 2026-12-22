@@ -12,6 +12,14 @@
 #      FAKE_ADB_CORRUPT_MD5=substr   md5sum reports a wrong hash for matching paths
 #      FAKE_ADB_FAIL_PULL=substr     pull fails for matching paths
 #      FAKE_ADB_TRUNCATE_PULL=substr pull writes 5 bytes and claims success
+#
+# Wireless debugging (state lives in $FAKE_ADB_ROOT/.wireless/):
+#      FAKE_ADB_HOST (default 192.168.1.44)  the phone's address
+#      FAKE_ADB_PAIR_CODE (default 123456)   what `adb pair` accepts; a QR pairing's password works too
+#      FAKE_ADB_USB=0                         the phone is not on the cable, only (once connected) on Wi-Fi
+#      FAKE_ADB_AUTOCONNECT=0                 pairing does not connect by itself; `adb connect` must
+#      .wireless/scanned holds a QR name: the phone advertises it for pairing, as after a scan
+#  Like real adb, `pair` and `connect` print their failure and exit 0.
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${FAKE_ADB_ROOT:?FAKE_ADB_ROOT not set}"
@@ -31,8 +39,13 @@ require_nfc() {
   fi
 }
 
+HOST="${FAKE_ADB_HOST:-192.168.1.44}"
+W="$ROOT/.wireless"
+WSERIAL="adb-$SERIAL-AbCdEf._adb-tls-connect._tcp"
 if [ "${1:-}" = "-s" ]; then
-  if [ "${2:-}" != "$SERIAL" ]; then echo "adb: device '${2:-}' not found" >&2; exit 1; fi
+  if [ "${2:-}" = "$SERIAL" ] && [ "${FAKE_ADB_USB:-1}" != "0" ]; then :
+  elif [ "${2:-}" = "$WSERIAL" ] && [ -f "$W/connected" ]; then :
+  else echo "adb: device '${2:-}' not found" >&2; exit 1; fi
   shift 2
 fi
 
@@ -40,7 +53,42 @@ case "${1:-}" in
   devices)
     log "devices"
     echo "List of devices attached"
-    echo "$SERIAL           device usb:1-1 product:e3q model:$MODEL device:e3q transport_id:1"
+    if [ "${FAKE_ADB_USB:-1}" != "0" ]; then
+      echo "$SERIAL           device usb:1-1 product:e3q model:$MODEL device:e3q transport_id:1"
+    fi
+    if [ -f "$W/connected" ]; then
+      echo "$WSERIAL device product:e3q model:$MODEL device:e3q transport_id:2"
+    fi
+    ;;
+  mdns)
+    log "mdns ${2:-}"
+    echo "List of discovered mdns services"
+    if [ -f "$W/scanned" ] && [ ! -f "$W/paired" ]; then
+      printf '%s\t_adb-tls-pairing._tcp\t%s:41234\n' "$(cat "$W/scanned")" "$HOST"
+    fi
+    if [ -f "$W/paired" ]; then
+      printf 'adb-%s-AbCdEf\t_adb-tls-connect._tcp\t%s:37115\n' "$SERIAL" "$HOST"
+    fi
+    ;;
+  pair)
+    log "pair ${2:-}"
+    mkdir -p "$W"
+    want="${FAKE_ADB_PAIR_CODE:-123456}"
+    if [ "${2:-}" = "$HOST:41234" ] && { [ "${3:-}" = "$want" ] || { [ -f "$W/password" ] && [ "${3:-}" = "$(cat "$W/password")" ]; }; }; then
+      touch "$W/paired"
+      [ "${FAKE_ADB_AUTOCONNECT:-1}" != "0" ] && touch "$W/connected"
+      echo "Successfully paired to $HOST:41234 [guid=adb-$SERIAL-AbCdEf]"
+    else
+      echo "Failed: Wrong password or connection was dropped."
+    fi
+    ;;
+  connect)
+    log "connect ${2:-}"
+    if [ -f "$W/paired" ] && [ "${2:-}" = "$HOST:37115" ]; then
+      touch "$W/connected"; echo "connected to $HOST:37115"
+    else
+      echo "failed to connect to '${2:-}': Connection refused"
+    fi
     ;;
   shell)
     shift
@@ -73,6 +121,10 @@ case "${1:-}" in
     fi
     echo "$remote: 1 file pulled, 0 skipped."
     ;;
-  disconnect) log "disconnect ${2:-}"; echo "disconnected ${2:-}" ;;
+  disconnect)
+    log "disconnect ${2:-}"
+    [ "${2:-}" = "$HOST:37115" ] && rm -f "$W/connected"
+    echo "disconnected ${2:-}"
+    ;;
   *) echo "fake adb: unsupported: $*" >&2; exit 1 ;;
 esac

@@ -119,6 +119,7 @@ public enum PhoneGallery {
     /// than running out half-way through its second part.
     public static func checkSpace(_ batch: Batch, source: String, sourceRoots: [String], destination: URL,
                                   mode: AndroidOffload.Mode, serial: String? = nil) throws {
+        if let name = AndroidOffload.missingDrive(for: destination) { throw AndroidOffload.Failure.driveNotConnected(name) }
         // An iPhone Offload reads each file twice, so the largest is on disk twice for a while.
         let twice = mode == .offload && IPhone.isIPhone(serial)
             ? (batch.motionCam.map(\.size) + batch.stock.map(\.size)).max() ?? 0 : 0

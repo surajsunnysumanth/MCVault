@@ -67,6 +67,8 @@ struct MCVaultApp: App {
                 Button("Catalogue a Drive or Folder…") { model.catalogueFolder() }
                     .keyboardShortcut("o")
                     .disabled(model.refreshing)
+                Button("Connect a Phone over Wi-Fi…") { model.showWirelessPair = true }
+                    .disabled(model.adbMissing)
                 Divider()
                 Button("Refresh Library") { model.refreshLibrary() }
                     .keyboardShortcut("r")
@@ -691,6 +693,8 @@ final class LibraryModel: ObservableObject {
 
     init() {
         for key in Self.retiredColourKeys { UserDefaults.standard.removeObject(forKey: key) }
+        // The stock switch is no longer remembered (see `phoneStockEnabled`).
+        if !AppSnapshot.active { UserDefaults.standard.removeObject(forKey: "phoneStockSources") }
         userLooks = lookLibrary.looks
         if previewLook != .log { lastNonLogLook = previewLook }
         activeLook = ResolvedLook.resolve(previewLook, library: lookLibrary)
@@ -1277,10 +1281,12 @@ final class LibraryModel: ObservableObject {
 
     // MARK: stock camera (PhoneStock.swift)
 
-    /// Per phone, whether its stock-camera roll may be listed at all. Off by default; persisted under
-    /// `phoneStockSources`. A camera roll is personal, so nothing is read from it until this is on.
-    @Published var phoneStockEnabled: [String: Bool] =
-        UserDefaults.standard.dictionary(forKey: "phoneStockSources") as? [String: Bool] ?? [:]
+    /// The Phone over Wi-Fi sheet (wireless debugging pairing).
+    @Published var showWirelessPair = false
+    /// Per phone (by `phoneKey`), whether its stock-camera roll may be listed at all. Off whenever a phone
+    /// connects: switched on, it stays on only until that phone goes. Never saved. A camera roll is personal,
+    /// and having it come back on its own was a nuisance.
+    @Published var phoneStockEnabled: [String: Bool] = [:]
     /// What MediaStore listed per phone. Shown in the phone gallery beside MotionCam's recordings, never
     /// counted with them, never in a MotionCam transfer.
     @Published var phoneStockItems: [String: [StockCamera.StockItem]] = [:]

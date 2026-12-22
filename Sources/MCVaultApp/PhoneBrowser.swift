@@ -326,13 +326,13 @@ extension LibraryModel {
                 for d in f.devices where d.isUsable {
                     f.storage[d.serial] = try? AndroidOffload.storage(serial: d.serial)
                     // A folder the person chose wins; otherwise every MotionCam folder that holds anything.
-                    let roots = chosen[d.serial].map { [$0] } ?? AndroidOffload.discoverSources(serial: d.serial)
+                    let roots = chosen[d.key].map { [$0] } ?? AndroidOffload.discoverSources(serial: d.serial)
                     f.roots[d.serial] = roots
                     // One recursive listing per root, for the "new since" badge and the sidebar. A root that
                     // cannot be read drops out on its own; the others are still counted.
                     let files = AndroidOffload.list(roots: roots, serial: d.serial, timeout: 30).files
                     f.files[d.serial] = files
-                    if let n = AndroidOffload.newSince(files, receipt: ReceiptStore.newest(for: d.serial, in: receipts)) {
+                    if let n = AndroidOffload.newSince(files, receipt: ReceiptStore.newest(for: d.key, in: receipts)) {
                         f.fresh[d.serial] = n
                     }
                 }
@@ -342,6 +342,9 @@ extension LibraryModel {
             adbMissing = found.adbMissing
             phoneDiscoveryError = found.error
             offloadDevices = found.devices
+            // A phone that has gone takes its stock switch with it: it comes back off.
+            let present = Set(found.devices.filter(\.isUsable).map(\.key))
+            for key in phoneStockEnabled.keys where !present.contains(key) { phoneStockEnabled[key] = nil }
             phoneStorage = found.storage
             phoneNew = found.fresh
             phoneClipFiles = found.files
@@ -385,7 +388,7 @@ extension LibraryModel {
 
     /// Every folder the phone page reads for this phone, in priority order.
     func phoneRootList(for serial: String) -> [String] {
-        if let chosen = chosenPhoneRoots()[serial] { return [chosen] }
+        if let chosen = chosenPhoneRoots()[phoneKey(serial)] { return [chosen] }
         if let found = phoneRoots[serial], !found.isEmpty { return found }
         return [IPhone.isIPhone(serial) ? IPhone.roots[0] : offloadSource]
     }
@@ -398,7 +401,7 @@ extension LibraryModel {
         let trimmed = path.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty, !AppSnapshot.active else { return }
         var saved = UserDefaults.standard.dictionary(forKey: "phoneChosenSources") as? [String: String] ?? [:]
-        saved[serial] = trimmed
+        saved[phoneKey(serial)] = trimmed
         UserDefaults.standard.set(saved, forKey: "phoneChosenSources")
         phoneRoots[serial] = [trimmed]
         if selectedPhone == serial { openPhoneFolder(trimmed) }
@@ -409,7 +412,7 @@ extension LibraryModel {
         guard !AppSnapshot.active else { return }
         for key in ["phoneChosenSources", "phoneSources"] {
             var saved = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
-            saved[serial] = nil
+            saved[phoneKey(serial)] = nil
             UserDefaults.standard.set(saved, forKey: key)
         }
         phoneRoots[serial] = nil
@@ -1057,7 +1060,7 @@ extension LibraryModel {
         let used = p.usedRoots
         let stockReceipted = p.mode == .offload && !p.stock.isEmpty
         let sources = used + (stockReceipted ? [PhoneGallery.stockSource] : [])
-        let writer = ReceiptWriter(OffloadReceipt(serial: p.serial, model: model,
+        let writer = ReceiptWriter(OffloadReceipt(serial: phoneKey(p.serial), model: model,
                                                   source: p.files.isEmpty ? "/sdcard/DCIM/Camera" : p.source,
                                                   sources: sources.count > 1 ? sources : nil,
                                                   destination: p.destination.path, mode: p.mode,
@@ -1485,7 +1488,7 @@ extension LibraryModel {
     }
 
     func receipts(for serial: String) -> [(url: URL, receipt: OffloadReceipt)] {
-        receipts.filter { $0.receipt.serial == serial }
+        receipts.filter { $0.receipt.serial == phoneKey(serial) }
     }
 
     /// "6.09 of 11.23 GB": the unit once when both sides share it.

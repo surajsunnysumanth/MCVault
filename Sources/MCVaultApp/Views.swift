@@ -96,6 +96,7 @@ struct LibraryView: View {
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingPhoneDelete) { PhoneDeleteSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.renameTarget) { RenameSheet(target: $0, model: model).apertureSheet() }
+        .sheet(isPresented: $model.showWirelessPair) { WirelessPairSheet(model: model).apertureSheet() }
         .sheet(item: $model.pendingFolderDelete) { DeleteFolderSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingVolumeRemoval) { RemoveVolumeSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.unmountProblem) { UnmountBlockedSheet(problem: $0, model: model).apertureSheet() }

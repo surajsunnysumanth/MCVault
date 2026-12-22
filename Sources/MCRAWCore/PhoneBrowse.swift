@@ -256,8 +256,17 @@ extension AndroidOffload {
         return out
     }
 
-    /// `adb disconnect` only means something for a phone attached over the network.
+    /// `adb disconnect` only means something for a phone attached over the network. adb's disconnect wants an
+    /// address, so a phone adb named after its mDNS service is looked up first. While Wireless debugging stays
+    /// on, adb may well reconnect it on its own; turning that off on the phone is what keeps it away.
     public static func disconnect(serial: String) throws {
+        if WirelessADB.splitAddress(serial) == nil,
+           let service = (try? WirelessADB.services())?.first(where: {
+               $0.type == WirelessADB.connectType && (serial == $0.name || serial.hasPrefix($0.name + "."))
+           }) {
+            try run(["disconnect", service.address], timeout: 10)
+            return
+        }
         try run(["disconnect", serial], timeout: 10)
     }
 }
