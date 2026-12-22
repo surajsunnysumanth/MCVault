@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 22 December 2026
 
 - **Android phones over Wi-Fi**: pair with Wireless debugging (Android 11 or later) by scanning a QR code, typing a
   pairing code, or reconnecting a phone paired before. Use the Wi-Fi key above Locations, or File → Connect a Phone
