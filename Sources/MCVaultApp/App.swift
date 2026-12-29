@@ -527,6 +527,10 @@ final class LibraryModel: ObservableObject {
     /// Every clip currently mounted as a DNG sequence, discovered from the filesystem + kernel table so
     /// it stays true across restarts and for mounts this app did not create.
     @Published var mounts: [MountedClip] = []
+    /// How far a batch mount has got, for the activity dock. Nil while nothing is mounting.
+    @Published var mountProgress: MountProgress?
+    /// The Resolve sends that read mounted clips, read from their records. See `MountSessions`.
+    @Published var mountSessions: [MountSessions.Session] = []
     /// MLV mount folders, from the helper's own registry. One row per source folder, because the helper
     /// serves a folder's clips together — a per-clip row would make one mount look like several.
     @Published var mlvMounts: [MLVMounts.Mount] = []
@@ -538,6 +542,9 @@ final class LibraryModel: ObservableObject {
     @Published var mountingCount = 0
     @Published var unmountingCount = 0
     @Published var resolveSending = false
+    /// Where a send to Resolve has got to — mounting clip 12 of 194, importing, building the timeline — so a
+    /// long send shows it is moving. Nil when no send is running.
+    @Published var resolveProgress: ResolveProgress?
     @Published var unmountProblem: UnmountProblem?
     /// Clips per drive whose file is gone while that drive is attached. They are hidden from the browser
     /// until the person asks to see them, because a library that lists files a disk does not have is lying.
@@ -1437,7 +1444,11 @@ final class LibraryModel: ObservableObject {
     /// stems); RAW goes through the engine. The two never run at the same time.
     func mountSelection() {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
-        let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
+        mountClips(selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
+    }
+
+    func mountClips(_ chosen: [Clip]) {
+        guard mountingCount == 0 else { return }
         let rawTargets = chosen.filter { $0.kind == .mcraw }.map { (id: $0.id, path: $0.path) }
         // A clip already served by a live folder mount is not asked for again: the helper would otherwise
         // create a second mount point for the same folder.
@@ -1445,11 +1456,15 @@ final class LibraryModel: ObservableObject {
             .map { (path: $0.path, volume: $0.volume) }
         guard !rawTargets.isEmpty || !mlvTargets.isEmpty else { return }
         mountingCount = rawTargets.count + mlvTargets.count
+        mountProgress = nil
         Task { @MainActor in
             let failed = await Task.detached(priority: .userInitiated) { () -> [String] in
                 var failed: [String] = []
                 if !rawTargets.isEmpty {
-                    for r in MountRegistry.mountAll(clipIDs: rawTargets) where !r.ok {
+                    let progress: (Int, Int, String) -> Void = { done, total, file in
+                        Task { @MainActor in self.mountProgress = MountProgress(done: done, total: total, file: file) }
+                    }
+                    for r in MountRegistry.mountAll(clipIDs: rawTargets, progress: progress) where !r.ok {
                         failed.append("mount \(r.id): \(r.note)")
                     }
                 }
@@ -1461,6 +1476,7 @@ final class LibraryModel: ObservableObject {
             }.value
             self.problems.append(contentsOf: failed)
             self.mountingCount = 0
+            self.mountProgress = nil
             self.refreshMounts()
         }
     }
@@ -1470,9 +1486,76 @@ final class LibraryModel: ObservableObject {
     /// Two failures used to be invisible: the engine refusing because something still holds the frames open
     /// (DaVinci Resolve keeps a clip's audio and frames open while it is in a media pool), and the wait that
     /// followed busy-looping the main thread for up to eight seconds. Now the reason reaches the status line.
+    // MARK: - mount sessions (a Resolve timeline's or project's clips, mounted or put away together)
+
+    func refreshSessions() {
+        Task { @MainActor in
+            self.mountSessions = await Task.detached(priority: .userInitiated) { MountSessions.load() }.value
+        }
+    }
+
+    /// Mount folders being served now, by folder name: what tells a session's clips apart from other copies.
+    var liveMountFolders: Set<String> { Set(mounts.filter(\.live).map(\.mountPoint.lastPathComponent)) }
+
+    var liveMLVStems: Set<String> { Set(mlvMounts.flatMap(\.stems).map { $0.lowercased() }) }
+
+    func liveCount(_ members: [MountSessions.Member]) -> Int {
+        MountSessions.liveCount(members, liveFolders: liveMountFolders, liveMLVStems: liveMLVStems)
+    }
+
+    /// The catalogue clips that serve these members, and the names nothing in the catalogue can serve.
+    func clips(for members: [MountSessions.Member]) -> (clips: [Clip], missing: [String]) {
+        let candidates = allClips.compactMap { clip -> MountSessions.Candidate? in
+            switch clip.kind {
+            case .mcraw: return .init(id: clip.id, path: clip.path, kind: .mcraw)
+            case .mlv: return .init(id: clip.id, path: clip.path, kind: .mlv)
+            default: return nil
+            }
+        }
+        var mountedPaths: [String: String] = [:]
+        for m in mounts { if let p = m.clipPath { mountedPaths[m.mountPoint.lastPathComponent] = p } }
+        let match = MountSessions.match(members, candidates: candidates, mountedPaths: mountedPaths)
+        let byID = Dictionary(allClips.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return (match.ids.compactMap { byID[$0] }, match.missing)
+    }
+
+    /// Mount whatever of these members is not mounted yet.
+    func mountMembers(_ members: [MountSessions.Member], label: String) {
+        guard mountingCount == 0, unmountingCount == 0 else { return }
+        let found = clips(for: members)
+        let todo = found.clips.filter { !isMounted($0) }
+        if !found.missing.isEmpty {
+            problems.append("\(label): \(found.missing.count) clip\(found.missing.count == 1 ? " is" : "s are") "
+                            + "not in the catalogue or not on an attached drive — "
+                            + found.missing.prefix(5).joined(separator: ", ")
+                            + (found.missing.count > 5 ? "…" : ""))
+        }
+        guard !todo.isEmpty else {
+            notice = found.clips.isEmpty ? "None of \(label)'s clips can be found."
+                : "Everything \(label) needs is already mounted."
+            noticeIsProblem = found.clips.isEmpty
+            return
+        }
+        mountClips(todo)
+    }
+
+    /// Unmount whatever of these members is mounted now.
+    func unmountMembers(_ members: [MountSessions.Member], label: String) {
+        guard mountingCount == 0, unmountingCount == 0 else { return }
+        let live = clips(for: members).clips.filter { isMounted($0) }
+        guard !live.isEmpty else {
+            notice = "Nothing \(label) needs is mounted."
+            return
+        }
+        unmountClips(live)
+    }
+
     func unmountSelection() {
         Self.log("\(#function) enter, selection=\(selectedIds.count)")
-        let chosen = selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips
+        unmountClips(selectedClips.isEmpty ? [selectedClip].compactMap { $0 } : selectedClips)
+    }
+
+    func unmountClips(_ chosen: [Clip]) {
         guard !chosen.isEmpty, unmountingCount == 0 else { return }
         let rawPaths = chosen.filter { $0.kind == .mcraw }.map(\.path)
         // One folder mount can serve several selected clips; unmount it once.
@@ -1492,7 +1575,7 @@ final class LibraryModel: ObservableObject {
         Task { @MainActor in
             let reports = await Task.detached(priority: .userInitiated) { () -> ([MountRegistry.UnmountReport],
                                                                                [MLVMounts.Report]) in
-                (rawPaths.map { MountRegistry.unmountReport(clipPath: $0) },
+                (MountRegistry.unmountReports(clipPaths: rawPaths),
                  mlv.map { MLVMounts.unmount($0) })
             }.value
             self.unmountingCount = 0
@@ -1518,7 +1601,13 @@ final class LibraryModel: ObservableObject {
         let liveRAW = mounts.filter(\.live).map(\.mountPoint)
         let liveMLV = mlvMounts.filter { !$0.external }
         guard !liveRAW.isEmpty || !liveMLV.isEmpty else {
-            notice = "No DNG sequences are mounted."
+            // Nothing is served, but folders left by servers that died (a crash, a restart) still show
+            // as stale rows. Clearing those is what the button is for here.
+            let stale = mounts.filter { !$0.live }.map(\.mountPoint)
+            let cleared = MountRegistry.removeEmpty(stale).count
+            refreshMounts()
+            notice = cleared == 0 ? "No DNG sequences are mounted."
+                : "Cleared \(cleared) leftover mount folder\(cleared == 1 ? "" : "s")."
             return
         }
         unmountingCount = liveRAW.count + liveMLV.count
@@ -1540,7 +1629,7 @@ final class LibraryModel: ObservableObject {
                 self.notice = "Unmounted \(n) DNG sequence\(n == 1 ? "" : "s")."
                 return
             }
-            let who = Set(outcome.0.flatMap { MountRegistry.holders(of: $0.mountPoint) }
+            let who = Set(MountRegistry.holders(ofAny: outcome.0.map(\.mountPoint))
                           + failedMLV.flatMap(\.holders)).sorted()
             let subject = count == 1 ? "The sequence" : "\(count) sequences"
             if who.isEmpty {
@@ -1607,14 +1696,17 @@ final class LibraryModel: ObservableObject {
         var rotations: [Int64: Int] = [:]
         for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
         resolveSending = true
+        resolveProgress = ResolveProgress(stage: "checking mounts")
         let names = Self.resolveNames(newProject: newProject, at: Date())
         Task { @MainActor in
             let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ResolveSend.Outcome, Error> in
+                @Sendable func report(_ p: ResolveProgress) { Task { @MainActor in self.resolveProgress = p } }
                 do {
                     let mlv = clips.filter { $0.kind == .mlv }
                     let live = MLVMounts.list()
                     let unmounted = mlv.filter { Self.mlvMount($0, in: live) == nil }
                     if !unmounted.isEmpty {
+                        report(ResolveProgress(stage: "mounting MLV", total: unmounted.count))
                         _ = try MLVMounts.mount(clips: unmounted.map { (path: $0.path, volume: $0.volume) })
                     }
                     // RAW clips are mounted by the engine one at a time, exactly as the Mount button does.
@@ -1625,8 +1717,11 @@ final class LibraryModel: ObservableObject {
                         return !points.contains { $0.hasPrefix(stem + "__") }
                     }
                     if !rawMissing.isEmpty {
-                        _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) })
+                        _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) }) { at, of, name in
+                            report(ResolveProgress(stage: "mounting", done: at, total: of, item: name))
+                        }
                     }
+                    report(ResolveProgress(stage: "starting Resolve scripting"))
                     let manifest = try ResolveSend.manifest(
                         for: clips,
                         project: names.project,
@@ -1634,12 +1729,15 @@ final class LibraryModel: ObservableObject {
                         bin: names.bin,
                         useCurrentProject: !newProject,
                         rotations: rotations)
-                    return .success(try ResolveSend.send(manifest))
+                    return .success(try ResolveSend.send(manifest) { step in
+                        report(ResolveProgress(stage: step.stage, done: step.done, total: step.total, item: step.item))
+                    })
                 } catch {
                     return .failure(error)
                 }
             }.value
             self.resolveSending = false
+            self.resolveProgress = nil
             self.refreshMounts()
             switch outcome {
             case .success(let result):
@@ -2411,4 +2509,32 @@ extension Notification.Name {
     /// Posted with the clip id as the object once a poster has been written, so the grid can swap in the
     /// image without a full reload.
     static let mcvaultPosterReady = Notification.Name("mcvaultPosterReady")
+}
+
+/// A send to Resolve in flight: the stage, and how far through it when the stage counts clips.
+struct ResolveProgress: Equatable, Sendable {
+    var stage: String
+    var done: Int? = nil
+    var total: Int? = nil
+    var item: String? = nil
+
+    /// "mounting 12/194", "building the timeline · 194 clips", "opening the project".
+    var detail: String {
+        if let done, let total { return "\(stage) \(done)/\(total)" }
+        if let total { return "\(stage) · \(total) clip\(total == 1 ? "" : "s")" }
+        return stage
+    }
+    var fraction: Double? {
+        guard let done, let total, total > 0 else { return nil }
+        return Double(done) / Double(total)
+    }
+}
+
+/// A batch mount's place, for the activity dock.
+struct MountProgress: Equatable {
+    let done: Int
+    let total: Int
+    let file: String
+
+    var fraction: Double { total > 0 ? Double(done - 1) / Double(total) : 0 }
 }

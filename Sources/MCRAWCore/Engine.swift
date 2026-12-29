@@ -55,6 +55,14 @@ public enum Engine {
         return candidates.first
     }
 
+    /// An engine inside this app's own bundle: a test build carrying an engine that is not released yet.
+    static func bundled() -> (executable: URL, version: String?, source: Source)? {
+        guard let app = Bundle.main.resourceURL?.appendingPathComponent("Engine/mcraw4vulkan.app") else { return nil }
+        let exe = app.appendingPathComponent("Contents/Helpers/\(executableName)")
+        guard FileManager.default.isExecutableFile(atPath: exe.path) else { return nil }
+        return (exe, version(ofApp: app), .bundled)
+    }
+
     /// A system-wide install, which this app did not make and must not touch.
     public static func system() -> (executable: URL, version: String?)? {
         for path in ["/usr/local/bin/mcraw4vulkan", "/opt/homebrew/bin/mcraw4vulkan",
@@ -74,13 +82,14 @@ public enum Engine {
            FileManager.default.isExecutableFile(atPath: p) {
             return (URL(fileURLWithPath: p), version(ofApp: appBundle(containing: URL(fileURLWithPath: p)) ?? URL(fileURLWithPath: p)), .environment)
         }
+        if let bundled = bundled() { return bundled }
         if let managed = managed() { return (managed.executable, managed.version, .managed) }
         if let system = system() { return (system.executable, system.version, .system) }
         return nil
     }
 
     public enum Source: String, Sendable {
-        case managed, system, environment
+        case managed, system, environment, bundled
     }
 
     /// `.../mcraw4vulkan.app/Contents/Helpers/mcraw4vulkan` → `.../mcraw4vulkan.app`

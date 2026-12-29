@@ -235,3 +235,97 @@ struct ResolveSendTests {
         }
     }
 }
+
+/// The send's time limit restarts whenever the helper writes to its log, so a long send that keeps working is
+/// never stopped half-imported, while a helper that goes quiet still is.
+@Suite("Resolve send time limit", .serialized)
+struct ResolveSendWaitTests {
+    private func wait(_ script: String, idle: TimeInterval, limit: TimeInterval) throws -> (finished: Bool, seconds: Double) {
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent("send-wait-\(UUID().uuidString).log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script]
+        p.standardOutput = try FileHandle(forWritingTo: log)
+        try p.run()
+        defer { if p.isRunning { p.terminate() }; p.waitUntilExit() }
+        let t = Date()
+        let finished = ResolveSend.waitWhileReporting(p, log: log, idle: idle, limit: limit, poll: 0.05)
+        return (finished, Date().timeIntervalSince(t))
+    }
+
+    @Test("a helper that keeps reporting runs past the idle limit")
+    func keepsReporting() throws {
+        // 1.6 s in all, a line every 0.2 s, against a 0.6 s idle limit.
+        let r = try wait("for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.2; done", idle: 0.6, limit: 30)
+        #expect(r.finished)
+        #expect(r.seconds > 1.0)
+    }
+
+    @Test("a quiet helper is stopped at the idle limit")
+    func goesQuiet() throws {
+        let r = try wait("echo started; sleep 10", idle: 0.5, limit: 30)
+        #expect(!r.finished)
+        #expect(r.seconds < 3)
+    }
+
+    @Test("the overall limit holds even while reporting")
+    func overallLimit() throws {
+        let r = try wait("while true; do echo tick; sleep 0.1; done", idle: 5, limit: 0.8)
+        #expect(!r.finished)
+        #expect(r.seconds < 3)
+    }
+}
+
+@Suite("Resolve send progress")
+struct ResolveSendProgressTests {
+    @Test func readsEachStepTheHelperPrints() {
+        #expect(ResolveSend.step(fromLine: "opening the project") == .init(stage: "opening the project"))
+        #expect(ResolveSend.step(fromLine: "importing 12/194: A001_C002")
+                == .init(stage: "importing", done: 12, total: 194, item: "A001_C002"))
+        #expect(ResolveSend.step(fromLine: "importing 3/9: name: with colon")?.item == "name: with colon")
+        #expect(ResolveSend.step(fromLine: "building the timeline from 194 clip(s)")
+                == .init(stage: "building the timeline", total: 194))
+        #expect(ResolveSend.step(fromLine: "setting zoom and rotation on 40 item(s)") == .init(stage: "sizing", total: 40))
+        #expect(ResolveSend.step(fromLine: "sound 3/40") == .init(stage: "placing sound", done: 3, total: 40))
+    }
+
+    @Test func ignoresAnythingElse() {
+        #expect(ResolveSend.step(fromLine: "Traceback (most recent call last):") == nil)
+        #expect(ResolveSend.step(fromLine: "importing soon") == nil)
+        #expect(ResolveSend.step(fromLine: "") == nil)
+    }
+
+    @Test func readsAGrowingLogOneWholeLineAtATime() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("progress-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("importing 1/2: a\nimport".utf8).write(to: url)
+        let reader = ResolveSend.LineReader()
+        var lines: [String] = []
+        reader.read(url) { lines.append($0) }
+        #expect(lines == ["importing 1/2: a"])
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("ing 2/2: b\nsound 1/1\n".utf8))
+        try handle.close()
+        reader.read(url) { lines.append($0) }
+        #expect(lines == ["importing 1/2: a", "importing 2/2: b", "sound 1/1"])
+    }
+
+    @Test func sendReportsProgressAsTheHelperRuns() throws {
+        // The wait loop hands each new line over while the process is still running.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("progress-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("helper.log")
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "echo 'opening the project' >> '\(log.path)'; sleep 0.5; echo 'importing 1/1: x' >> '\(log.path)'"]
+        try p.run()
+        var lines: [String] = []
+        #expect(ResolveSend.waitWhileReporting(p, log: log, idle: 10, limit: 10, poll: 0.05) { lines.append($0) })
+        #expect(lines == ["opening the project", "importing 1/1: x"])
+    }
+}

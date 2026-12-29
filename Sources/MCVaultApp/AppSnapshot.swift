@@ -185,6 +185,8 @@ enum AppSnapshot {
         // `--mount-demo` draws the mounted-equipment sheet and the sidebar counter with two plausible
         // rows, so their layout can be reviewed without leaving a real FUSE mount behind.
         if argv.contains("--mount-demo") { applyMountDemo(model) }
+        // `--sessions-demo` fills the Timelines tab with made-up sends (no record on disk is read).
+        if argv.contains("--sessions-demo") { applySessionsDemo(model) }
         // `--mounted 1` leaves only clips that currently hold a DNG mount, as the Mounted filter does,
         // so the badge and the narrowed list can both be checked against the live registry.
         if value("--mounted") != nil {
@@ -262,7 +264,8 @@ enum AppSnapshot {
                 .apertureSheet()
                 .frame(width: 648, height: 720, alignment: .top))
         case .mounted:
-            AnyView(MountedSheet(model: model).apertureSheet())
+            AnyView(MountedSheet(model: model, tab: value("--mount-tab") == "timelines" ? .timelines : .clips)
+                .apertureSheet())
         case .expanded:
             AnyView(ExpandedPlayerSheet(request: ExpandedPlayerRequest(
                 clip: model.selectedClip ?? model.clips[0], rotation: 0),
@@ -372,6 +375,10 @@ enum AppSnapshot {
         // The real mount table has landed by now; put the documented demo rows back for the picture.
         if argv.contains("--mount-demo") {
             applyMountDemo(model)
+            settle(model, seconds: 0.4)
+        }
+        if argv.contains("--sessions-demo") {
+            applySessionsDemo(model)
             settle(model, seconds: 0.4)
         }
         // The mount list is read off the main thread during `reload`, so a filter applied before the first
@@ -987,6 +994,30 @@ enum AppSnapshot {
         ]
     }
 
+    /// Three made-up sends in two projects for the Timelines tab, half of one timeline mounted. Snapshot-only.
+    private static func applySessionsDemo(_ model: LibraryModel) {
+        let root = MountRegistry.root().path
+        func members(_ prefix: String, _ n: Int) -> [MountSessions.Member] {
+            (1...n).map { i in
+                let name = "\(prefix)_\(String(format: "%03d", i))"
+                return .init(name: name, kind: .mcraw, source: nil, mountFolder: "\(name)__\(String(format: "%010d", i))")
+            }
+        }
+        let a = members("261227_A", 24), b = members("261228_B", 40), c = members("261229_C", 12)
+        model.mountSessions = [
+            .init(id: "2026-12-29T16-16-13Z", date: Date(timeIntervalSince1970: 1_798_560_973), project: nil,
+                  timeline: "Selects 29 Dec", finished: false, members: c),
+            .init(id: "2026-12-29T08-01-01Z", date: Date(timeIntervalSince1970: 1_798_531_261), project: "Studio Grade",
+                  timeline: "Selects 28 Dec", finished: true, members: b),
+            .init(id: "2026-12-27T10-00-00Z", date: Date(timeIntervalSince1970: 1_798_365_600), project: "Studio Grade",
+                  timeline: "Selects 27 Dec", finished: true, members: a),
+        ]
+        model.mounts = b.prefix(18).map { m in
+            MountedClip(mountPoint: URL(fileURLWithPath: root).appendingPathComponent(m.mountFolder!), clipID: nil,
+                        clipPath: nil, displayName: m.name, frameCount: 240, live: true)
+        }
+    }
+
     /// A Look Library for the screenshots, in a scratch folder under the temporary directory. Every cube is
     /// synthetic (the standard look with a tint, a lift and a contrast, written as a 2.4 monitoring LUT) and
     /// every name is made up; nothing is read from Resolve's LUT folder or `~/.mcvault/looks`.
@@ -1131,6 +1162,17 @@ enum AppSnapshot {
         }
         // A finished refresh's notice (screens 2 and 3), as `refreshAll` leaves it.
         if jobs.contains("notice") { model.notice = "Refresh: 27 clips indexed." }
+        if jobs.contains("resolve") {
+            model.resolveProgress = ResolveProgress(stage: "mounting", done: 117, total: 194,
+                                                    item: "260101_142703_HighTea_69mm.mcraw")
+        }
+        if jobs.contains("resolve-import") {
+            model.resolveProgress = ResolveProgress(stage: "importing", done: 42, total: 194,
+                                                    item: "260101_151659_HighTea_117mm")
+        }
+        if jobs.contains("resolve-timeline") {
+            model.resolveProgress = ResolveProgress(stage: "building the timeline", total: 194)
+        }
     }
 
     /// The calendar is drawn with a day picked, as screen 4 is: `--day yyyy-MM-dd`, or else the most

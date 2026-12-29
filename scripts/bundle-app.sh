@@ -19,6 +19,12 @@ BUNDLE_ID="co.nocturnalsun.mcvault"
 VERSION="0.8.0"
 BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 DEST="$ROOT/build/$APP_NAME.app"
+# A test build: MCVAULT_TEST_NAME gives it its own name in ./build, and MCVAULT_BUNDLED_ENGINE puts an engine
+# (a complete mcraw4vulkan.app) inside it, used in place of the installed one. Never installed.
+if [ -n "${MCVAULT_TEST_NAME:-}" ]; then
+    DEST="$ROOT/build/$MCVAULT_TEST_NAME.app"
+    set -- --no-install
+fi
 
 echo "• release build"
 swift build -c release
@@ -53,6 +59,10 @@ if [ -f "$ROOT/Resources/resolve/mcvault_send.py" ]; then
     mkdir -p "$DEST/Contents/Resources/resolve"
     cp "$ROOT/Resources/resolve/mcvault_send.py" "$DEST/Contents/Resources/resolve/mcvault_send.py"
 fi
+if [ -n "${MCVAULT_BUNDLED_ENGINE:-}" ]; then
+    mkdir -p "$DEST/Contents/Resources/Engine"
+    ditto "$MCVAULT_BUNDLED_ENGINE" "$DEST/Contents/Resources/Engine/mcraw4vulkan.app"
+fi
 printf 'APPL????' > "$DEST/Contents/PkgInfo"
 
 cat > "$DEST/Contents/Info.plist" <<PLIST
@@ -61,7 +71,7 @@ cat > "$DEST/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>            <string>en</string>
-	<key>CFBundleDisplayName</key>                  <string>$APP_NAME</string>
+	<key>CFBundleDisplayName</key>                  <string>${MCVAULT_TEST_NAME:-$APP_NAME}</string>
 	<key>CFBundleExecutable</key>                   <string>$APP_NAME</string>
 	<key>CFBundleIconFile</key>                     <string>AppIcon</string>
 	<key>CFBundleIdentifier</key>                   <string>$BUNDLE_ID</string>

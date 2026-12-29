@@ -36,6 +36,12 @@ import sys
 import traceback
 
 
+def progress(message):
+    """One line to the log for each step. MCVault restarts its time limit whenever the log grows, so a long
+    send keeps going for as long as Resolve keeps working."""
+    print(message, flush=True)
+
+
 def write_result(path, payload):
     try:
         with open(path, "w") as handle:
@@ -166,6 +172,7 @@ def main(argv):
         write_result(result_path, {"ok": False, "error": "Nothing to send."})
         return 1
 
+    progress("opening the project")
     manager = resolve.GetProjectManager()
     use_current = bool(manifest.get("useCurrentProject"))
     if use_current:
@@ -211,7 +218,8 @@ def main(argv):
     imported = []
     failures = []
     review_failures = []
-    for entry in items:
+    for number, entry in enumerate(items, start=1):
+        progress(f"importing {number}/{len(items)}: {describe_clip(entry)}")
         route = route_of(entry)
         try:
             if route == "dngSequence":
@@ -266,6 +274,7 @@ def main(argv):
     # in it, build it from the moving clips and append each still on its own: a still that will not go on
     # the timeline stays in the bin and is reported, and the rest of the send still lands.
     timeline_name = manifest.get("timeline") or manifest["project"]
+    progress(f"building the timeline from {len(imported)} clip(s)")
 
     def timeline_clip(entry, clip):
         return dict(source_range(entry), mediaPoolItem=clip)
@@ -316,6 +325,7 @@ def main(argv):
     # Every video item gets the desqueeze explicitly; the DNG's DefaultScale is ignored by Resolve. Movies
     # and stills get zoom 1, and the recorded rotation like any other clip.
     timeline_items = timeline.GetItemListInTrack("video", 1) or []
+    progress(f"setting zoom and rotation on {len(timeline_items)} item(s)")
     applied = []
     for index, item in enumerate(timeline_items):
         entry = placed[index][0] if index < len(placed) else {}
@@ -350,6 +360,7 @@ def main(argv):
     audio_notes = []
     record = 0
     for index, (entry, _clip) in enumerate(placed):
+        progress(f"sound {index + 1}/{len(placed)}")
         frames = int(entry["end"]) - int(entry.get("start", 0)) + 1
         if route_of(entry) != "still" and entry.get("audio") and os.path.exists(entry["audio"]):
             try:

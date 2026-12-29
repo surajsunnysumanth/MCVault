@@ -664,6 +664,8 @@ struct Sidebar: View {
 struct MountedSheet: View {
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
+    enum Tab: Hashable { case clips, timelines }
+    @State var tab: Tab = .clips
 
     private var externalCount: Int { model.mlvMounts.filter(\.external).count }
 
@@ -676,77 +678,180 @@ struct MountedSheet: View {
                     Text("Mounted sequences")
                         .font(Theme.Typography.display(15))
                         .foregroundStyle(Theme.Text.primary)
-                    MonoLabel(text: "\(model.mounts.count) DNG · \(model.mlvMounts.count) MLV"
-                              + (externalCount > 0 ? " · \(externalCount) EXTERNAL" : ""),
+                    MonoLabel(text: "\(model.mounts.filter(\.live).count) DNG · \(model.mlvMounts.count) MLV"
+                              + (externalCount > 0 ? " · \(externalCount) EXTERNAL" : "")
+                              + (staleCount > 0 ? " · \(staleCount) STALE" : ""),
                               size: 10.5, tracking: 0.06)
                 }
                 Spacer(minLength: 0)
+                ApertureSegmented(options: [(Tab.clips, "Clips"), (Tab.timelines, "Timelines")],
+                                  selection: $tab, height: 28, segmentWidth: 82)
             }
 
-            if total == 0 {
-                VStack(spacing: 8) {
-                    Image(systemName: "eject")
-                        .font(.system(size: 22, weight: .light))
-                        .foregroundStyle(Theme.Text.tertiary)
-                    Text("No sequences are mounted.")
-                        .font(Theme.Typography.system(12.5))
-                        .foregroundStyle(Theme.Text.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 64)
-            } else {
-                ScrollView(.vertical) {
-                    VStack(spacing: 6) {
-                        ForEach(model.mounts) { mount in
-                            MountedSheetRow(
-                                badge: "DNG",
-                                name: mount.displayName,
-                                detail: "DNG sequence · \(mount.frameCount) frames",
-                                path: mount.mountPoint.path,
-                                live: mount.live,
-                                external: false,
-                                canUnmount: mount.clipID != nil,
-                                onReveal: { model.revealMount(mount) },
-                                onUnmount: {
-                                    guard let id = mount.clipID else { return }
-                                    model.selectOnly(id)
-                                    model.unmountSelection()
-                                })
-                        }
-                        ForEach(model.mlvMounts) { mount in
-                            MountedSheetRow(
-                                badge: "MLV",
-                                name: mount.displayName,
-                                detail: "MLV folder · \(mount.stems.count) clip\(mount.stems.count == 1 ? "" : "s")",
-                                path: mount.root,
-                                live: true,
-                                external: mount.external,
-                                canUnmount: !mount.external,
-                                onReveal: { model.revealMount(mount) },
-                                onUnmount: { model.unmountMLV(mount) })
-                        }
-                    }
-                }
-                .scrollIndicators(.never)
-                .padding(.top, 16)
+            switch tab {
+            case .clips: clipsList(total: total)
+            case .timelines:
+                MountSessionsList(model: model)
+                    .padding(.top, 16)
             }
 
             HStack(spacing: 10) {
-                MonoLabel(text: "\(total) mounted · Resolve reads these folders", size: 10, tracking: 0.06)
+                MonoLabel(text: footer, size: 10, tracking: 0.06)
                 Spacer(minLength: 0)
                 Button("Close") { dismiss() }
                     .buttonStyle(SheetButtonStyle(kind: .plain))
                     .keyboardShortcut(.cancelAction)
-                Button("Unmount All") {
+                Button(liveTotal == 0 && staleCount > 0 ? "Clear Stale" : "Unmount All") {
                     model.unmountEverything()
                 }
                 .buttonStyle(SheetButtonStyle(kind: .destructive))
-                .disabled(model.unmountingCount > 0 || model.mounts.filter(\.live).isEmpty && model.mlvMounts.filter { !$0.external }.isEmpty)
+                .disabled(model.unmountingCount > 0 || liveTotal == 0 && staleCount == 0)
             }
             .padding(.top, 16)
         }
         .padding(20)
         .frame(width: 620, height: 560)
+        .onAppear { model.refreshSessions() }
+    }
+
+    private var staleCount: Int { model.mounts.filter { !$0.live }.count }
+    private var liveTotal: Int { model.mounts.filter(\.live).count + model.mlvMounts.filter { !$0.external }.count }
+
+    private var footer: String {
+        switch tab {
+        case .clips: return "\(model.mounts.count + model.mlvMounts.count) mounted · Resolve reads these folders"
+        case .timelines: return "Mount a timeline before you open it in Resolve"
+        }
+    }
+
+    @ViewBuilder private func clipsList(total: Int) -> some View {
+        if total == 0 {
+            VStack(spacing: 8) {
+                Image(systemName: "eject")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Theme.Text.tertiary)
+                Text("No sequences are mounted.")
+                    .font(Theme.Typography.system(12.5))
+                    .foregroundStyle(Theme.Text.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical) {
+                VStack(spacing: 6) {
+                    ForEach(model.mounts) { mount in
+                        MountedSheetRow(
+                            badge: "DNG",
+                            name: mount.displayName,
+                            detail: "DNG sequence · \(mount.frameCount) frames",
+                            path: mount.mountPoint.path,
+                            live: mount.live,
+                            external: false,
+                            canUnmount: mount.clipID != nil && mount.live,
+                            onReveal: { model.revealMount(mount) },
+                            onUnmount: {
+                                guard let id = mount.clipID else { return }
+                                model.selectOnly(id)
+                                model.unmountSelection()
+                            })
+                    }
+                    ForEach(model.mlvMounts) { mount in
+                        MountedSheetRow(
+                            badge: "MLV",
+                            name: mount.displayName,
+                            detail: "MLV folder · \(mount.stems.count) clip\(mount.stems.count == 1 ? "" : "s")",
+                            path: mount.root,
+                            live: true,
+                            external: mount.external,
+                            canUnmount: !mount.external,
+                            onReveal: { model.revealMount(mount) },
+                            onUnmount: { model.unmountMLV(mount) })
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .padding(.top, 16)
+        }
+    }
+}
+
+/// The Timelines tab: every Resolve send that read mounted clips, under the project it went into, each with
+/// how many of its clips are being served now. Mount brings back what a timeline (or a whole project) needs;
+/// Unmount puts it away, so only the work in hand holds a server.
+struct MountSessionsList: View {
+    @ObservedObject var model: LibraryModel
+
+    var body: some View {
+        let projects = MountSessions.projects(model.mountSessions)
+        if projects.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "film.stack")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Theme.Text.tertiary)
+                Text("No Resolve sends yet.")
+                    .font(Theme.Typography.system(12.5))
+                    .foregroundStyle(Theme.Text.secondary)
+                Text("Each send to Resolve is listed here with its clips, so its mounts can come back later.")
+                    .font(Theme.Typography.system(11.5))
+                    .foregroundStyle(Theme.Text.tertiary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(projects) { project in
+                        VStack(alignment: .leading, spacing: 6) {
+                            row(title: project.name ?? "Project not recorded",
+                                detail: project.name == nil ? "These sends did not finish"
+                                    : "\(project.sessions.count) timeline\(project.sessions.count == 1 ? "" : "s")",
+                                members: project.members, header: true,
+                                label: project.name ?? "these sends")
+                            ForEach(project.sessions) { session in
+                                row(title: session.timeline,
+                                    detail: Self.when(session) + (session.finished ? "" : " · did not finish"),
+                                    members: session.members, header: false, label: session.timeline)
+                                    .padding(.leading, 18)
+                            }
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
+    private func row(title: String, detail: String, members: [MountSessions.Member], header: Bool,
+                     label: String) -> some View {
+        let live = model.liveCount(members)
+        let busy = model.mountingCount > 0 || model.unmountingCount > 0
+        return HStack(alignment: .center, spacing: 12) {
+            LED(state: live == 0 ? .idle : live == members.count ? .ok : .warn, size: 6)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(header ? Theme.Typography.display(13.5)
+                          : Theme.Typography.system(12.5, weight: Theme.Typography.weightMedium))
+                    .foregroundStyle(Theme.Text.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                MonoLabel(text: "\(detail) · \(live)/\(members.count) mounted", size: 9.5, tracking: 0.06)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HWWordKey(title: "Mount", height: 26) { model.mountMembers(members, label: label) }
+                .fixedSize()
+                .disabled(busy || live == members.count)
+            HWWordKey(title: "Unmount", height: 26) { model.unmountMembers(members, label: label) }
+                .fixedSize()
+                .disabled(busy || live == 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, header ? 10 : 8)
+        .screen()
+    }
+
+    static func when(_ session: MountSessions.Session) -> String {
+        guard let date = session.date else { return session.id }
+        let f = DateFormatter()
+        f.dateFormat = "d MMM, HH:mm"
+        return f.string(from: date)
     }
 }
 

@@ -5,6 +5,21 @@ import XCTest
 /// unrecognised looks like a clip that silently failed, and a stale directory must not be reported as usable.
 final class MountRegistryTests: XCTestCase {
 
+    /// Leftover mount folders are cleared with rmdir: an empty one goes, one holding anything stays.
+    func testRemoveEmptyKeepsFoldersWithContents() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("stale-\(UUID().uuidString)")
+        let empty = root.appendingPathComponent("clip_a__0123456789")
+        let full = root.appendingPathComponent("clip_b__abcdef0123")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: full, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: full.appendingPathComponent("keep.txt"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        XCTAssertEqual(MountRegistry.removeEmpty([empty, full]), ["clip_a__0123456789"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: empty.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: full.appendingPathComponent("keep.txt").path))
+    }
+
     private let root = URL(fileURLWithPath: "/Users/test/mcraw4vulkan")
 
     private let table = """

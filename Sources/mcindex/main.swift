@@ -1516,6 +1516,28 @@ case "move", "copy", "undo-move", "import":
     print(report.summary)
     exit(report.refused || !report.failed.isEmpty ? 1 : 0)
 
+case "sessions":
+    // The Resolve sends that read mounted clips, by project, and what each would mount now. Read-only.
+    let sessions = MountSessions.load()
+    let live = Set(MountRegistry.liveMountPoints().map(\.lastPathComponent))
+    var candidates: [MountSessions.Candidate] = []
+    if let clips = try? catalog.find(order: "id ASC", limit: 100_000) {
+        for c in clips {
+            if c.kind == .mcraw { candidates.append(.init(id: c.id, path: c.path, kind: .mcraw)) }
+            if c.kind == .mlv { candidates.append(.init(id: c.id, path: c.path, kind: .mlv)) }
+        }
+    }
+    for project in MountSessions.projects(sessions) {
+        print(project.name ?? "(project not recorded)")
+        for s in project.sessions {
+            let m = MountSessions.match(s.members, candidates: candidates)
+            let n = MountSessions.liveCount(s.members, liveFolders: live, liveMLVStems: [])
+            print("  \(s.id)  \(s.timeline)\(s.finished ? "" : "  [did not finish]")")
+            print("    \(s.members.count) clips · \(n) mounted · \(m.ids.count) mountable · \(m.missing.count) missing")
+        }
+    }
+    if sessions.isEmpty { print("no sends with mounted clips") }
+
 case "mounts":
     if args.contains("--prune") {
         let removed = MountRegistry.pruneStale()

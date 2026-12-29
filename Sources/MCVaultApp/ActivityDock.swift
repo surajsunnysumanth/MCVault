@@ -165,9 +165,24 @@ struct ActivityDock: View {
             list.append(DockJob(id: "posters", glyph: "photo", label: "Posters", detail: "rendering missing posters",
                                 spinning: true))
         }
+        if let send = model.resolveProgress {
+            list.append(DockJob(id: "resolve", glyph: "arrow.right.square", label: "Resolve", detail: send.detail,
+                                file: send.item, fraction: send.fraction, spinning: send.fraction == nil))
+        }
         if model.mountingCount > 0 {
-            list.append(DockJob(id: "mount", glyph: "externaldrive.badge.plus", label: "Mount",
-                                detail: "\(model.mountingCount) as DNG sequence\(model.mountingCount == 1 ? "" : "s")",
+            if let p = model.mountProgress {
+                list.append(DockJob(id: "mount", glyph: "externaldrive.badge.plus", label: "Mount",
+                                    detail: "mounting \(p.done)/\(p.total)", file: p.file,
+                                    fraction: p.fraction, spinning: false))
+            } else {
+                list.append(DockJob(id: "mount", glyph: "externaldrive.badge.plus", label: "Mount",
+                                    detail: "\(model.mountingCount) as DNG sequence\(model.mountingCount == 1 ? "" : "s")",
+                                    spinning: true))
+            }
+        }
+        if model.unmountingCount > 0 {
+            list.append(DockJob(id: "unmount", glyph: "eject", label: "Unmount",
+                                detail: "\(model.unmountingCount) sequence\(model.unmountingCount == 1 ? "" : "s")",
                                 spinning: true))
         }
         if let b = model.transferBatch {

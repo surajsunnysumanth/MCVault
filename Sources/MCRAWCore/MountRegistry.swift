@@ -38,7 +38,16 @@ public enum MountRegistry {
     /// Resolved rather than fixed, so a copy installed by this app is the one used for mounts too.
     public static var engine: String { Engine.resolve()?.executable.path ?? "/usr/local/bin/mcraw4vulkan" }
 
+    /// `MCVAULT_MOUNT_ROOT` moves it, so the single drive can be tested away from the user's own mounts. Only
+    /// `LibraryMount` can serve another place; the engine's per-clip mounts always use the default.
     public static func root() -> URL {
+        if let raw = getenv("MCVAULT_MOUNT_ROOT"), let path = String(validatingUTF8: raw), !path.isEmpty {
+            return URL(fileURLWithPath: path)
+        }
+        return defaultRoot()
+    }
+
+    static func defaultRoot() -> URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("mcraw4vulkan")
     }
 
@@ -85,7 +94,13 @@ public enum MountRegistry {
     /// `live` is the kernel's answer; `all` adds directories under the engine root that no longer appear
     /// in it — a stale leftover from a killed daemon, reported rather than presented as usable.
     public static func points() -> (live: Set<String>, all: [URL]) {
-        let live = Set(liveMountPoints().map(\.path))
+        let table = mountTable()
+        if LibraryMount.isMounted(in: table, root: root()) {
+            // Everything on the single drive is live; there is no folder beneath it to be stale.
+            let folders = LibraryMount.folders()
+            return (Set(folders.map(\.path)), folders)
+        }
+        let live = Set(parseMountPoints(from: table, root: root()).map(\.path))
         var points: [URL] = Array(live).map { URL(fileURLWithPath: $0) }
         if let entries = try? FileManager.default.contentsOfDirectory(
             at: root(), includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) {
@@ -118,9 +133,12 @@ public enum MountRegistry {
 
     /// Mount points mcraw4vulkan is currently serving, straight from the kernel table.
     public static func liveMountPoints() -> [URL] {
-        let out = shell(mountTool(), [])
-        return parseMountPoints(from: out, root: root())
+        let table = mountTable()
+        if LibraryMount.isMounted(in: table, root: root()) { return LibraryMount.folders() }
+        return parseMountPoints(from: table, root: root())
     }
+
+    static func mountTable() -> String { shell(mountTool(), []) }
 
     /// Pure parser so the format handling is testable: `macfuse://UUID on <path> (macfuse, ...)`.
     public static func parseMountPoints(from output: String, root: URL) -> [URL] {
@@ -161,6 +179,12 @@ public enum MountRegistry {
         guard FileManager.default.isExecutableFile(atPath: engine) else { throw Err.engineMissing(engine) }
 
         let stem = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        if LibraryMount.isSupported {
+            let result = LibraryMount.mount([(id: clipID, path: path)])[0]
+            guard result.ok else { throw Err.failed(result.note) }
+            return MountedClip(mountPoint: URL(fileURLWithPath: result.note), clipID: clipID, clipPath: path,
+                               displayName: stem, frameCount: 0, live: true)
+        }
         if let already = try? list(catalog: nil).first(where: { $0.displayName == stem && $0.live }) {
             return already
         }
@@ -193,6 +217,7 @@ public enum MountRegistry {
     /// produces timeouts that look like failures.
     public static func mountAll(clipIDs: [(id: Int64, path: String)],
                                 progress: ((Int, Int, String) -> Void)? = nil) -> [(id: Int64, ok: Bool, note: String)] {
+        if LibraryMount.isSupported { return LibraryMount.mount(clipIDs, progress: progress) }
         var results: [(id: Int64, ok: Bool, note: String)] = []
         for (index, clip) in clipIDs.enumerated() {
             progress?(index + 1, clipIDs.count, ((clip.path as NSString).lastPathComponent))
@@ -236,6 +261,12 @@ public enum MountRegistry {
         return names.sorted()
     }
 
+    /// The same for several mounts. Clips on the single drive share one answer, so it is asked once.
+    public static func holders(ofAny points: [URL]) -> [String] {
+        let volumes = LibraryMount.isMounted() ? [root()] : points
+        return Set(volumes.flatMap(holders(of:))).sorted()
+    }
+
     /// The directory the engine serves this clip from, if one exists.
     static func mountPoint(forClip path: String) -> URL? {
         let stem = (path as NSString).lastPathComponent.replacingOccurrences(of: ".mcraw", with: "")
@@ -246,6 +277,15 @@ public enum MountRegistry {
 
     /// Unmount and say what happened. The throwing form stays for callers that only care whether it worked.
     public static func unmountReport(clipPath: String) -> UnmountReport {
+        unmountReports(clipPaths: [clipPath])[0]
+    }
+
+    public static func unmountReports(clipPaths: [String]) -> [UnmountReport] {
+        if !clipPaths.isEmpty, LibraryMount.isMounted() { return LibraryMount.unmount(clipPaths) }
+        return clipPaths.map(unmountSingle(clipPath:))
+    }
+
+    private static func unmountSingle(clipPath: String) -> UnmountReport {
         let out = shell(engine, ["dng", "unmount", clipPath], timeout: 30)
         let lower = out.lowercased()
         if lower.contains("failed to unmount") || lower.contains("resource busy") {
@@ -336,17 +376,19 @@ public enum MountRegistry {
     /// engine's root that carry the `__hash` suffix and are absent from the kernel mount table.
     @discardableResult
     public static func pruneStale() -> [String] {
-        var removed: [String] = []
-        for entry in staleDirectories() {
-            if (try? FileManager.default.removeItem(at: entry)) != nil {
-                removed.append(entry.lastPathComponent)
-            }
-        }
-        return removed
+        removeEmpty(staleDirectories())
+    }
+
+    /// `rmdir` each directory, so a folder that still holds anything is left alone rather than emptied:
+    /// a mount point whose server is gone is empty, and anything else is not ours to delete.
+    @discardableResult
+    public static func removeEmpty(_ dirs: [URL]) -> [String] {
+        dirs.compactMap { rmdir($0.path) == 0 ? $0.lastPathComponent : nil }
     }
 
     @discardableResult
     public static func unmountAll() -> String {
+        if LibraryMount.isMounted() { return LibraryMount.stop() }
         let out = shell(engine, ["dng", "unmount", "all"], timeout: 60)
         waitUntilSettled()
         return out

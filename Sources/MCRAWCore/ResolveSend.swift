@@ -24,7 +24,7 @@ public enum ResolveSend {
             case .noScript:
                 return "The Resolve helper is missing from the app."
             case .timedOut:
-                return "Resolve did not answer in time. It may be showing a dialog."
+                return "Resolve stopped making progress for five minutes. It may be showing a dialog."
             case let .failed(message):
                 return message
             }
@@ -90,6 +90,9 @@ public enum ResolveSend {
         public var rotation: Double
         /// Nil for a clip nobody has reviewed.
         public var review: Review?
+        /// The source file a mounted sequence is served from, so the timeline's mounts can be brought back
+        /// from the same copy later (see `MountSessions`). The helper ignores it.
+        public var source: String?
 
         public init(name: String, route: Route, pattern: String?, path: String?, start: Int, end: Int,
                     audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
@@ -309,6 +312,7 @@ public enum ResolveSend {
                                   audio: cachedAudio(for: clip) ?? sequence.audio,
                                   zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
+                items[items.count - 1].source = clip.path
 
             case .mcraw:
                 guard let point = rawMountPoints().first(where: {
@@ -323,6 +327,7 @@ public enum ResolveSend {
                                   start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
                                   audio: sequence.audio, zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
+                items[items.count - 1].source = clip.path
 
             case .movie:
                 // DirectLog and stock video travel the same way: the file as it is, with its own rate and
@@ -354,7 +359,55 @@ public enum ResolveSend {
 
     /// Run the helper. The manifest and result live under `~/.mcvault/resolve-sends/<stamp>/`, so a failed
     /// send leaves the exact thing that was asked for next to the trace.
-    public static func send(_ manifest: Manifest, timeout: TimeInterval = 300) throws -> Outcome {
+    ///
+    /// `timeout` is how long the helper may go without reporting progress (it writes a line to its log for
+    /// each clip it imports and each step after), not how long the whole send may take: a 194-clip send on a
+    /// busy machine took longer than five minutes in all and was stopped half-imported. `limit` caps the
+    /// whole run.
+    /// One step the Resolve helper reported, as it reports them: "importing 12/194: clip", "sound 3/40".
+    public struct Step: Equatable, Sendable {
+        public let stage: String
+        public let done: Int?
+        public let total: Int?
+        public let item: String?
+        public init(stage: String, done: Int? = nil, total: Int? = nil, item: String? = nil) {
+            self.stage = stage; self.done = done; self.total = total; self.item = item
+        }
+    }
+
+    /// Pure: the step a helper log line names, or nil for anything else it prints (warnings, errors).
+    public static func step(fromLine raw: String) -> Step? {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        func count(_ text: Substring) -> (Int, Int)? {
+            let parts = text.split(separator: "/", maxSplits: 1)
+            guard parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]) else { return nil }
+            return (a, b)
+        }
+        if line == "opening the project" { return Step(stage: "opening the project") }
+        if line.hasPrefix("importing ") {
+            let rest = line.dropFirst("importing ".count)
+            let head = rest.prefix { $0 != ":" }
+            guard let (a, b) = count(head) else { return nil }
+            let name = rest.dropFirst(head.count).drop { $0 == ":" || $0 == " " }
+            return Step(stage: "importing", done: a, total: b, item: name.isEmpty ? nil : String(name))
+        }
+        if line.hasPrefix("building the timeline from ") {
+            let n = Int(line.dropFirst("building the timeline from ".count).prefix { $0.isNumber })
+            return Step(stage: "building the timeline", total: n)
+        }
+        if line.hasPrefix("setting zoom and rotation on ") {
+            let n = Int(line.dropFirst("setting zoom and rotation on ".count).prefix { $0.isNumber })
+            return Step(stage: "sizing", total: n)
+        }
+        if line.hasPrefix("sound "), let (a, b) = count(line.dropFirst("sound ".count)) {
+            return Step(stage: "placing sound", done: a, total: b)
+        }
+        return nil
+    }
+
+    public static func send(_ manifest: Manifest, timeout: TimeInterval = 300,
+                            limit: TimeInterval = 4 * 3600,
+                            progress: (@Sendable (Step) -> Void)? = nil) throws -> Outcome {
         guard isRunning() else { throw Err.notRunning }
         guard let python = interpreter() else { throw Err.noInterpreter }
         guard let script = scriptURL() else { throw Err.noScript }
@@ -385,9 +438,8 @@ public enum ResolveSend {
         p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { throw Err.failed("Could not start Resolve scripting: \(error)") }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
-        if p.isRunning {
+        let onLine: ((String) -> Void)? = progress.map { report in { line in step(fromLine: line).map(report) } }
+        if !waitWhileReporting(p, log: logURL, idle: timeout, limit: limit, onLine: onLine) {
             p.terminate()
             let grace = Date().addingTimeInterval(2)
             while p.isRunning && Date() < grace { Thread.sleep(forTimeInterval: 0.1) }
@@ -407,6 +459,48 @@ public enum ResolveSend {
             throw Err.failed(outcome.error ?? "Resolve refused the send.")
         }
         return outcome
+    }
+
+    /// Waits for `process` while its log keeps growing: true once it has exited, false when the log has not
+    /// grown for `idle` seconds or `limit` seconds have passed in all.
+    /// Each complete line the log gains is passed to `onLine` as it arrives.
+    static func waitWhileReporting(_ process: Process, log: URL, idle: TimeInterval, limit: TimeInterval,
+                                   poll: TimeInterval = 0.2, onLine: ((String) -> Void)? = nil) -> Bool {
+        func size() -> Int { (try? FileManager.default.attributesOfItem(atPath: log.path)[.size] as? Int) ?? 0 }
+        let started = Date()
+        let reader = LineReader()
+        var lastSize = size(), lastProgress = started
+        while process.isRunning {
+            let now = Date()
+            if now.timeIntervalSince(started) >= limit { return false }
+            let current = size()
+            if current != lastSize {
+                if let onLine { reader.read(log, onLine) }
+                lastSize = current; lastProgress = now
+            }
+            if now.timeIntervalSince(lastProgress) >= idle { return false }
+            Thread.sleep(forTimeInterval: poll)
+        }
+        if let onLine { reader.read(log, onLine) }
+        return true
+    }
+
+    /// Reads a growing log from where it last stopped, keeping a line that is not finished yet for next time.
+    final class LineReader {
+        private var offset: UInt64 = 0
+        private var partial = Data()
+        func read(_ url: URL, _ each: (String) -> Void) {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? handle.close() }
+            guard (try? handle.seek(toOffset: offset)) != nil, let data = try? handle.readToEnd(), !data.isEmpty else { return }
+            offset += UInt64(data.count)
+            partial.append(data)
+            while let newline = partial.firstIndex(of: 0x0A) {
+                let line = partial[partial.startIndex..<newline]
+                partial.removeSubrange(partial.startIndex...newline)
+                each(String(decoding: line, as: UTF8.self))
+            }
+        }
     }
 
     /// Read-only probe used by the CLI and the review checks. It asks Resolve for its version and whether
