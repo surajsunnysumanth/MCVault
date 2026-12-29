@@ -117,6 +117,14 @@ On the GPU with lens correction, 14 clips, at most 8 open: a frame from a closed
 45-70 ms; one clip in order 38 frames/s; four at once 35 frames/s in total; 2.7 GB after a frame of each, 4.4 GB
 at most. Not tested: Resolve. Requests are served one at a time, so stacked clips and multicam are the weak point.
 
+The first real session with Resolve reached 17 GB with 159 clips on the drive: Resolve keeps the WAV of every clip in
+a project open, and clips with an open file were never closed. The engine no longer makes that exception. With a sound
+file held open on all of 40 demo clips, 8 stayed open and memory stayed at 435 MB (CPU decoder). To confirm in Resolve.
+
 The OFX route: MCRAW OFX 0.61 is now installed here. Resolve 21.1 scripting still cannot add an OFX to a clip;
 `TimelineItem.CopyGrades` or `Graph.ApplyGradeFromDRX` might spread one that was added by hand. Whether each copy
 then reads its own clip's RAW is the open question. The official app's links on this Mac are 11-118 MB each.
+
+The plug-in keeps the RAW path in a saved parameter (`mcrawPath`), so a copied grade could carry the first clip's path
+to every other clip. That has to be tested before anything is built on it. Its Accessibility helper lowers playback
+quality while playing; without it, playback always renders at full quality.
