@@ -39,6 +39,8 @@ public struct MCRAWContainer {
     public let offsets: [FrameOffset]       // sorted by timestamp
     public let fileSize: Int64
     public let metadataFingerprint: String
+    /// Where the container starts in its file: 0 for a `.mcraw`, later when a MotionCam MOV holds it.
+    public var base: Int64 = 0
 
     /// Stable identity for a recording: first frame timestamp + frame count + size + hash of the
     /// container metadata. Unlike inode/path/mtime this survives copies, renames, exFAT mounts and
@@ -94,10 +96,10 @@ public struct MCRAWContainer {
         return try parse(handle: fh, size: size)
     }
 
-    public static func parse(handle fh: FileHandle, size: Int64) throws -> MCRAWContainer {
+    public static func parse(handle fh: FileHandle, size: Int64, base: Int64 = 0) throws -> MCRAWContainer {
         guard size >= 40 else { throw ParseError.tooSmall }
 
-        try fh.seek(toOffset: 0)
+        try fh.seek(toOffset: UInt64(base))
         guard let head = try fh.read(upToCount: 8), head.count == 8 else { throw ParseError.truncated("header") }
         let ident = String(decoding: head[0..<7], as: UTF8.self)
         guard ident == "MOTION " else { throw ParseError.badIdent(ident) }
@@ -121,7 +123,7 @@ public struct MCRAWContainer {
         }
 
         // Frame index lives in the last 24 bytes: Item(8) + BufferIndex(16)
-        try fh.seek(toOffset: UInt64(size - Int64(bufferIndexSize + itemHeaderSize)))
+        try fh.seek(toOffset: UInt64(base + size - Int64(bufferIndexSize + itemHeaderSize)))
         guard let idxItem = try readItem(fh), idxItem.type == 0 else { throw ParseError.truncated("frame index item") }
         guard let idxBytes = try fh.read(upToCount: bufferIndexSize), idxBytes.count == bufferIndexSize else {
             throw ParseError.truncated("frame index")
@@ -138,10 +140,10 @@ public struct MCRAWContainer {
         // as "truncated" hides an aborted take from the library instead of showing it as one.
         if numOffsets == 0 {
             return MCRAWContainer(containerVersion: version, metadata: json, offsets: [],
-                                  fileSize: size, metadataFingerprint: metaHash)
+                                  fileSize: size, metadataFingerprint: metaHash, base: base)
         }
 
-        try fh.seek(toOffset: UInt64(indexDataOffset))
+        try fh.seek(toOffset: UInt64(base + indexDataOffset))
         let tableSize = Int(numOffsets) * 16
         guard tableSize < 512 * 1024 * 1024,
               let table = try fh.read(upToCount: tableSize), table.count == tableSize else {
@@ -160,7 +162,7 @@ public struct MCRAWContainer {
         offsets.sort { $0.timestampNs < $1.timestampNs }
 
         return MCRAWContainer(containerVersion: version, metadata: json, offsets: offsets,
-                              fileSize: size, metadataFingerprint: metaHash)
+                              fileSize: size, metadataFingerprint: metaHash, base: base)
     }
 
     static func readItem(_ fh: FileHandle) throws -> (type: UInt32, size: UInt32)? {
@@ -181,9 +183,9 @@ public struct MCRAWContainer {
 
     public func frameMetadata(index i: Int, handle fh: FileHandle) throws -> FrameMeta? {
         guard i >= 0, i < offsets.count else { return nil }
-        try fh.seek(toOffset: UInt64(offsets[i].offset))
+        try fh.seek(toOffset: UInt64(base + offsets[i].offset))
         guard let buf = try Self.readItem(fh), buf.type == 2 else { return nil }
-        try fh.seek(toOffset: UInt64(offsets[i].offset) + UInt64(Self.itemHeaderSize) + UInt64(buf.size))
+        try fh.seek(toOffset: UInt64(base + offsets[i].offset) + UInt64(Self.itemHeaderSize) + UInt64(buf.size))
         guard let metaItem = try Self.readItem(fh), metaItem.type == 3 else { return nil }
         guard metaItem.size < 8 * 1024 * 1024,
               let data = try fh.read(upToCount: Int(metaItem.size)),

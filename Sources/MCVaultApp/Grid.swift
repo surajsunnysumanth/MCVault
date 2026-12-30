@@ -441,6 +441,11 @@ struct ClipFrame: View {
         if let note = model.decodeNotes[clip.id] {
             FrameTag(text: narrow ? nil : "PARTIAL", led: .warn).help(note.summary + " — " + note.detail)
         }
+        if let movie = model.ofxMovies[clip.id], !narrow {
+            FrameTag(text: movie.kind == .container ? "OFX MOV" : "OFX LINK", led: nil).help(movie.kind == .container
+                ? "Has a MotionCam MOV: can go to Resolve with MCRAW OFX, without a mount"
+                : "Has a MotionCam link: can go to Resolve with MCRAW OFX, without a mount")
+        }
         if model.proxiedIDs.contains(clip.id), !narrow { FrameTag(text: "PROXY", led: nil) }
         if model.isGraded(clip), !narrow { FrameTag(text: "GRADED", led: nil).help("Has a Develop grade") }
     }

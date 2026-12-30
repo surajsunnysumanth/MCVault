@@ -5,7 +5,15 @@ import MCRAWCore
 
 // MARK: - App
 
+/// Before anything of the app exists: launchd starts this same program, without a window, to run the DNG drive.
 @main
+enum Entry {
+    static func main() {
+        LibraryMount.serveIfAsked()
+        MCVaultApp.main()
+    }
+}
+
 struct MCVaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = LibraryModel()
@@ -308,6 +316,15 @@ final class LibraryModel: ObservableObject {
     @Published var filterProxy: Bool? = nil
     /// Only here, or also on another drive (Places.swift).
     @Published var filterCopies: CopyFilter? = nil
+    /// Which clips MCRAW OFX can open in Resolve, by the MotionCam file they have.
+    enum MotionCamFilter: String, Codable, CaseIterable {
+        case link, movie, none
+        var title: String { switch self { case .link: "Link"; case .movie: "MOV"; case .none: "None" } }
+        var menu: String {
+            switch self { case .link: "Has a link"; case .movie: "Has a MOV"; case .none: "RAW without either" }
+        }
+    }
+    @Published var filterMotionCam: MotionCamFilter? = nil
     /// Which drives hold the same footage; rebuilt by `reload`.
     @Published private(set) var places = ClipPlaces()
     /// The drives with clips in the current view: their lines are lit.
@@ -544,7 +561,12 @@ final class LibraryModel: ObservableObject {
     @Published var resolveSending = false
     /// Where a send to Resolve has got to — mounting clip 12 of 194, importing, building the timeline — so a
     /// long send shows it is moving. Nil when no send is running.
-    @Published var resolveProgress: ResolveProgress?
+    @Published var resolveProgress: ResolveProgress? {
+        didSet { if let p = resolveProgress { sendRun?.progress = p } }
+    }
+    /// The last send, running or done, for its sheet; and whether that sheet was opened from the capsule.
+    @Published var sendRun: SendRun?
+    @Published var showsSendRun = false
     @Published var unmountProblem: UnmountProblem?
     /// Clips per drive whose file is gone while that drive is attached. They are hidden from the browser
     /// until the person asks to see them, because a library that lists files a disk does not have is lying.
@@ -1393,14 +1415,74 @@ final class LibraryModel: ObservableObject {
         indexInBackground(roots: [VolumeCatalog.root(ofVolume: name)], label: name)
     }
 
+    /// The MotionCam movie beside each RAW clip that has one, by clip.
+    @Published private(set) var ofxMovies: [Int64: MotionCamMovie] = [:]
+    /// Send those clips with MCRAW OFX rather than as DNG sequences. Offered in the Send sheet.
+    @Published var sendsWithOFX = UserDefaults.standard.object(forKey: "sendsWithOFX") == nil
+        ? MotionCamMovie.pluginInstalled : UserDefaults.standard.bool(forKey: "sendsWithOFX") {
+        didSet { UserDefaults.standard.set(sendsWithOFX, forKey: "sendsWithOFX") }
+    }
+    /// Where the plug-in goes on those clips, and on MOVs that hold their RAW.
+    @Published var ofxPage = ResolveSend.OFXPage(rawValue: UserDefaults.standard.string(forKey: "ofxPage") ?? "") ?? .color {
+        didSet { UserDefaults.standard.set(ofxPage.rawValue, forKey: "ofxPage") }
+    }
+    /// The RAW clips a send would take with MCRAW OFX.
+    var ofxSends: Set<Int64> { sendsWithOFX ? Set(ofxMovies.keys) : [] }
+
+    /// Whether the first look for MotionCam movies has finished, so a snapshot does not draw before it.
+    private(set) var ofxMoviesRead = false
+
+    /// For snapshots: these clips have a link, and every third a MOV. No file is made or read.
+    func simulateOFX(_ clips: [Clip]) {
+        ofxMovies = Dictionary(uniqueKeysWithValues: clips.enumerated().map { i, clip in
+            (clip.id, MotionCamMovie(path: clip.path + ".mov", kind: i % 3 == 1 ? .container : .link,
+                                     frameCount: clip.numFrames, payload: nil))
+        })
+    }
+
+    private func refreshOFXMovies() {
+        let raw = allClips.filter { $0.kind == .mcraw && !isOffline($0) }.map { (id: $0.id, path: $0.path) }
+        Task { @MainActor in
+            let found = await Task.detached(priority: .utility) { () -> [Int64: MotionCamMovie] in
+                let byPath = MotionCamMovie.companions(ofRaw: raw.map(\.path))
+                return Dictionary(uniqueKeysWithValues: raw.compactMap { clip in byPath[clip.path].map { (clip.id, $0) } })
+            }.value
+            self.ofxMoviesRead = true
+            guard found != self.ofxMovies else { return }
+            self.ofxMovies = found
+            if self.filterMotionCam != nil { self.applyFilters() }
+        }
+    }
+
+    private var driveWatch: Task<Void, Never>?
+
+    /// A DNG drive whose server is gone freezes every program that reads it. Look for that while one is up.
+    private func watchDrive() {
+        guard driveWatch == nil, !AppSnapshot.active else { return }
+        driveWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self else { return }
+                if !self.mounts.isEmpty { self.refreshMounts() }
+            }
+        }
+    }
+
     func refreshMounts() {
         guard !mountsBusy else { return }
+        watchDrive()
         mountsBusy = true
         let refs = allClips.compactMap {
             MountRegistry.ClipRef(clipPath: $0.path, id: $0.id, frames: $0.numFrames)
         }
         Task { @MainActor in
-            let points = await Task.detached(priority: .userInitiated) { MountRegistry.points() }.value
+            let (died, points) = await Task.detached(priority: .userInitiated) {
+                (LibraryMount.clearIfDead(), MountRegistry.points())
+            }.value
+            if died {
+                self.notice = LibraryMount.diedMessage
+                self.noticeIsProblem = true
+            }
             let mlv = await Task.detached(priority: .userInitiated) { MLVMounts.list() }.value
             self.mounts = MountRegistry.rows(points: points, clips: refs)
             self.mountedClipIDs = Set(self.mounts.compactMap(\.clipID))
@@ -1684,17 +1766,33 @@ final class LibraryModel: ObservableObject {
     /// Resolve understands (DNG sequence, movie, or still), and set rotation / desqueeze per clip. Resolve is
     /// never launched; an existing project is only added to, never renamed or switched. Stills and movies
     /// need no mount: only the raw clips in a mixed send are mounted.
-    func sendToResolve(_ requested: [Clip], newProject: Bool) {
+    /// False when it did not start.
+    @discardableResult
+    func sendToResolve(_ requested: [Clip], newProject: Bool) -> Bool {
+        startSend(requested, newProject: newProject, ofx: sendsWithOFX ? ofxMovies : [:], replacing: nil)
+    }
+
+    /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
+    func replaceInResolve(_ run: SendRun) {
+        guard let timeline = run.outcome?.timeline else { return }
+        startSend(run.replaceable, newProject: false, ofx: [:], replacing: timeline)
+    }
+
+    private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], replacing: String?) -> Bool {
         let clips = requested.filter(ClipFormat.sendable)
-        guard !clips.isEmpty else { return }
-        guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return }
+        guard !clips.isEmpty else { return false }
+        guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return false }
         guard ResolveSend.isRunning() else {
             notice = ResolveSend.Err.notRunning.localizedDescription
             noticeIsProblem = true
-            return
+            return false
         }
         var rotations: [Int64: Int] = [:]
         for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
+        let ofxPage = ofxPage
+        let plugin = Set(clips.filter { ClipFormat.sendRoute($0, ofx: Set(ofx.keys)) == .ofx }.map(\.id))
+        sendRun = SendRun(clips: clips, openAs: replacing != nil || plugin.isEmpty ? .dng : ofxPage == .fusion ? .stabilize : .grade,
+                          plugin: plugin, replacing: replacing)
         resolveSending = true
         resolveProgress = ResolveProgress(stage: "checking mounts")
         let names = Self.resolveNames(newProject: newProject, at: Date())
@@ -1710,7 +1808,7 @@ final class LibraryModel: ObservableObject {
                         _ = try MLVMounts.mount(clips: unmounted.map { (path: $0.path, volume: $0.volume) })
                     }
                     // RAW clips are mounted by the engine one at a time, exactly as the Mount button does.
-                    let raw = clips.filter { $0.kind == .mcraw }
+                    let raw = clips.filter { $0.kind == .mcraw && ofx[$0.id] == nil }
                     let points = MountRegistry.liveMountPoints().map(\.lastPathComponent)
                     let rawMissing = raw.filter { clip in
                         let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
@@ -1722,13 +1820,19 @@ final class LibraryModel: ObservableObject {
                         }
                     }
                     report(ResolveProgress(stage: "starting Resolve scripting"))
-                    let manifest = try ResolveSend.manifest(
+                    var manifest = try ResolveSend.manifest(
                         for: clips,
                         project: names.project,
                         timeline: names.timeline,
                         bin: names.bin,
                         useCurrentProject: !newProject,
-                        rotations: rotations)
+                        rotations: rotations,
+                        ofx: ofx,
+                        ofxPage: ofxPage)
+                    if let replacing {
+                        manifest.timeline = replacing
+                        manifest.replaceTimeline = replacing
+                    }
                     return .success(try ResolveSend.send(manifest) { step in
                         report(ResolveProgress(stage: step.stage, done: step.done, total: step.total, item: step.item))
                     })
@@ -1741,11 +1845,19 @@ final class LibraryModel: ObservableObject {
             self.refreshMounts()
             switch outcome {
             case .success(let result):
+                self.sendRun?.outcome = result
                 let sent = result.items?.count ?? clips.count
+                let blind = result.failures?.filter { $0.plugin == true }.count ?? 0
                 let failed = result.failures?.count ?? 0
                 let project = result.project ?? "Resolve"
                 let noun = ClipFormat.sendNoun(clips, count: sent)
-                if failed > 0 {
+                if replacing != nil, failed == 0 {
+                    self.notice = "\(sent) \(noun) now \(sent == 1 ? "opens" : "open") as DNG frames in Resolve."
+                    self.noticeIsProblem = false
+                } else if blind > 0, blind == failed {
+                    self.notice = "Sent \(sent) \(noun) to \(project). \(blind) \(blind == 1 ? "does" : "do") not show the RAW."
+                    self.noticeIsProblem = true
+                } else if failed > 0 {
                     // A still Resolve would not place stays in the bin; the failure line says which.
                     let first = result.failures?.first.flatMap { f in f.name.map { "\($0): \(f.error ?? "failed")" } }
                     self.notice = "Sent \(sent) \(noun) to \(project) — "
@@ -1762,10 +1874,12 @@ final class LibraryModel: ObservableObject {
                     self.noticeIsProblem = true
                 }
             case .failure(let error):
+                self.sendRun?.error = error.localizedDescription
                 self.notice = "Send to Resolve failed: \(error.localizedDescription)"
                 self.noticeIsProblem = true
             }
         }
+        return true
     }
 
     private static let sendStamp: DateFormatter = {
@@ -1964,6 +2078,7 @@ final class LibraryModel: ObservableObject {
         }
         rebuildFolderTree()
         refreshMounts()
+        refreshOFXMovies()
         scanForNewDrives()
         assignLineColours()
         refreshDriveSpace()
@@ -2071,6 +2186,15 @@ final class LibraryModel: ObservableObject {
         }
         if let format = filterFormat {
             rows = rows.filter { $0.format == format }
+        }
+        if let wanted = filterMotionCam {
+            rows = rows.filter { clip in
+                switch wanted {
+                case .link: ofxMovies[clip.id]?.kind == .link
+                case .movie: clip.format == .mcrawMovie || ofxMovies[clip.id]?.kind == .container
+                case .none: clip.format == .mcraw && ofxMovies[clip.id] == nil
+                }
+            }
         }
         if filterMountedOnly {
             rows = rows.filter { isMounted($0) }
@@ -2244,6 +2368,7 @@ final class LibraryModel: ObservableObject {
         var minRating = 0
         var flag: Int?
         var copies: CopyFilter?
+        var motionCam: MotionCamFilter?
         var sortKey = SortKey.shot.rawValue
         var ascending = false
         var mode = ViewMode.list.rawValue
@@ -2253,7 +2378,7 @@ final class LibraryModel: ObservableObject {
         ViewState(volume: selectedVolume, folder: selectedFolder, drillDown: drillDown,
                   search: search, device: filterDevice, lens: filterLens, fps: filterFPS,
                   resolution: filterResolution, day: filterDay, tag: filterTag,
-                  minRating: filterMinRating, flag: filterFlag, copies: filterCopies,
+                  minRating: filterMinRating, flag: filterFlag, copies: filterCopies, motionCam: filterMotionCam,
                   sortKey: sortKey.rawValue, ascending: sortAscending, mode: mode.rawValue)
     }
 
@@ -2271,6 +2396,7 @@ final class LibraryModel: ObservableObject {
         filterMinRating = view.minRating
         filterFlag = view.flag
         filterCopies = view.copies
+        filterMotionCam = view.motionCam
         sortKey = SortKey(rawValue: view.sortKey) ?? .shot
         sortAscending = view.ascending
         mode = ViewMode(rawValue: view.mode) ?? .list
@@ -2357,6 +2483,7 @@ final class LibraryModel: ObservableObject {
         case .mcraw, .mlv: return true
         case .directLog: notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
         case .blackmagic: notice = "The Blackmagic Camera app records an ordinary movie, so there are no raw frames to \(action)."
+        case .mcrawMovie: notice = "This RAW is inside a MOV, which the engine cannot open to \(action). MCRAW OFX reads it in Resolve."
         case .stockMovie: notice = "A stock camera movie is an ordinary movie, so there are no raw frames to \(action)."
         case .still: notice = "A stock camera still is one photograph, so there are no raw frames to \(action)."
         }

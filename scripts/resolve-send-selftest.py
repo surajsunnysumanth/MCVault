@@ -61,6 +61,9 @@ class Item:
         self.properties[key] = value
         return True
 
+    def GetClipProperty(self, key):
+        return self.source if isinstance(self.source, str) else self.source["FilePath"]
+
     def is_still(self):
         return isinstance(self.source, str) and self.source.lower().endswith((".jpg", ".png", ".heic"))
 
@@ -77,6 +80,18 @@ class TimelineItem:
 
     def GetStart(self):
         return self.start
+
+    def GetDuration(self):
+        return self.frames
+
+    def GetLeftOffset(self):
+        return self.spec["startFrame"]
+
+    def GetMediaPoolItem(self):
+        return self.clip
+
+    def GetLinkedItems(self):
+        return []
 
     def GetName(self):
         return str(self.clip.source)
@@ -99,6 +114,10 @@ class Timeline:
     def GetName(self):
         return self.name
 
+    def DeleteClips(self, items, ripple):
+        self.video = [v for v in self.video if v not in items]
+        return True
+
     def add(self, spec):
         clip = spec["mediaPoolItem"]
         frames = spec["endFrame"] - spec["startFrame"]
@@ -106,11 +125,12 @@ class Timeline:
             item = TimelineItem(clip, spec.get("recordFrame", 86400))
             self.audio.append(item)
         else:
-            start = 86400 + sum(v.frames for v in self.video)
+            start = spec.get("recordFrame", 86400 + sum(v.frames for v in self.video))
             item = TimelineItem(clip, start)
             item.frames = frames
             item.spec = spec
             self.video.append(item)
+            self.video.sort(key=lambda v: v.start)
         return item
 
 
@@ -174,6 +194,12 @@ class Project:
     def GetMediaPool(self):
         return self.pool
 
+    def GetTimelineCount(self):
+        return len(self.pool.timelines)
+
+    def GetTimelineByIndex(self, index):
+        return self.pool.timelines[index - 1]
+
     def SetCurrentTimeline(self, timeline):
         self.pool.current = timeline
         return True
@@ -220,8 +246,8 @@ def load_helper():
     return module
 
 
-def run(manifest, root, current_rate="24", **pool_options):
-    pool = Pool(**pool_options)
+def run(manifest, root, current_rate="24", pool=None, **pool_options):
+    pool = pool or Pool(**pool_options)
     manager = Manager(pool, current_rate)
     fake = types.ModuleType("DaVinciResolveScript")
     fake.scriptapp = lambda name: Resolve(manager)
@@ -322,6 +348,25 @@ def main():
               "flag, colour, keywords and comments reach the clip")
         check(not clips[1].flags and not clips[1].color and not clips[1].metadata, "an unreviewed clip is untouched")
         check(result["reviewFailures"] == [], "nothing is reported when Resolve took it all")
+
+        # 7b. DNG frames take a movie's place on its timeline: same start and length, neighbours untouched.
+        swap = copy.deepcopy(base)
+        stem = "A001"
+        first = dict(swap["items"][1], name=stem, route="movie", path=str(root / f"{stem}_MCRAW_LINK.mov"), start=0, end=3)
+        Path(first["path"]).write_bytes(b"\0")
+        swap["items"] = [first, swap["items"][1]]
+        code, result, pool = run(swap, root)
+        before = [(v.start, v.frames) for v in pool.timelines[0].video]
+        frames = dict(base["items"][0], name=stem, source=f"/v/{stem}.mcraw", start=1, end=4)
+        code, result, pool = run({**base, "useCurrentProject": True, "items": [frames],
+                                  "replaceTimeline": swap["timeline"]}, root, pool=pool)
+        video = pool.timelines[0].video
+        check(code == 0 and not result["failures"] and len(pool.timelines) == 1, "a replacement adds no timeline")
+        check([(v.start, v.frames) for v in video] == before, "the frames sit where the movie was, as long as it was")
+        check(isinstance(video[0].clip.source, dict) and video[1].clip.source == swap["items"][1]["path"],
+              "only the clip asked for is replaced")
+        code, result, pool = run({**base, "useCurrentProject": True, "items": [frames], "replaceTimeline": "gone"}, root)
+        check(code == 1 and "gone" in result["error"] and not pool.imports, "a missing timeline stops before importing")
 
         # 8. What an editor already set in Resolve is kept, and a repeat send adds nothing twice.
         helper = load_helper()

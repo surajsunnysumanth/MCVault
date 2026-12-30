@@ -75,14 +75,26 @@ public enum MountSessions {
     public static func load(root: URL = recordsRoot) -> [Session] {
         let dirs = (try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        return dirs.compactMap { dir -> Session? in
+        return merged(dirs.compactMap { dir -> Session? in
             guard let manifest = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")) else {
                 return nil
             }
             let result = try? Data(contentsOf: dir.appendingPathComponent("result.json"))
             return session(stamp: dir.lastPathComponent, manifest: manifest, result: result)
         }
-        .sorted { $0.id > $1.id }
+        .sorted { $0.id > $1.id })
+    }
+
+    /// Clips swapped for DNG frames afterwards are a record of their own; they belong to the timeline they are on.
+    static func merged(_ newestFirst: [Session]) -> [Session] {
+        var out: [Session] = []
+        for s in newestFirst {
+            if s.finished, let i = out.firstIndex(where: { $0.finished && $0.project == s.project && $0.timeline == s.timeline }) {
+                out[i] = Session(id: s.id, date: s.date, project: s.project, timeline: s.timeline, finished: true,
+                                 members: unique(s.members + out[i].members))
+            } else { out.append(s) }
+        }
+        return out
     }
 
     /// One record, decoded. Pure, so the format handling is testable. Nil when the send mounted nothing

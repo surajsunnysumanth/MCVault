@@ -431,6 +431,7 @@ enum InspectorFormat {
         case .directLog: return "DLOG" + (clip.colourBadge.map { " · " + $0 } ?? "")
         case .blackmagic: return "BMD" + (clip.colourBadge.map { " · " + $0 } ?? "")
         case .mcraw: return "MCRAW" + (clip.lensMM.map { String(format: " · %.0f MM", $0) } ?? "")
+        case .mcrawMovie: return "MCRAW MOV" + (clip.lensMM.map { String(format: " · %.0f MM", $0) } ?? "")
         case .stockMovie: return "STOCK CAMERA · MOVIE"
         case .still: return "STOCK CAMERA · STILL"
         }
@@ -445,6 +446,7 @@ enum InspectorFormat {
         case .directLog: parts = ["DirectLog"] + [clip.colourBadge].compactMap { $0 }
         case .blackmagic: parts = ["Blackmagic Camera"] + [clip.colourBadge].compactMap { $0 }
         case .mcraw: parts = ["MotionCam RAW"]
+        case .mcrawMovie: parts = ["MotionCam RAW in a MOV"]
         case .stockMovie: parts = ["Stock camera movie", clip.stockOwnerLabel ?? "Unknown app"]
         case .still: parts = ["Stock camera still", clip.stockOwnerLabel ?? "Unknown app"]
         }
@@ -500,7 +502,7 @@ extension Readouts {
         case .mlv:
             return [fps, item(clip.iso.map(String.init), "ISO"),
                     item(InspectorFormat.sampling(clip)?.replacingOccurrences(of: " sampling", with: ""), "Sampling"), dur]
-        case .mcraw:
+        case .mcraw, .mcrawMovie:
             return [fps, item(clip.iso.map(String.init), "ISO"),
                     item(clip.lensMM.map { String(format: "%.0f", $0) }, "Lens mm"), dur]
         case .stockMovie:
@@ -1103,6 +1105,7 @@ private struct ToolKeys: View {
         case .mcraw, .mlv: return nil
         case .directLog: return "DirectLog has no raw frame to export — the development is baked in"
         case .blackmagic: return "A Blackmagic Camera clip has no raw frames — it is an ordinary movie"
+        case .mcrawMovie: return "The RAW is inside a MOV, which the engine cannot open — MCRAW OFX reads it in Resolve"
         case .stockMovie: return "A stock camera movie has no raw frames — it is an ordinary movie"
         case .still: return "A stock camera still is one photograph — there are no raw frames"
         }
@@ -1467,7 +1470,7 @@ private struct BulkPanel: View {
     /// `.ftab`: BY FORMAT — clips, frames, fps, resolution and how each format travels.
     private func formatTable(_ kinds: [MediaFormat]) -> some View {
         let clips = bulk.clips
-        let routing = ClipFormat.sendSummary(clips)
+        let routing = ClipFormat.sendSummary(clips, ofx: model.ofxSends)
         let widths: [CGFloat] = [42, 36, 42, 36, 64]
         return VStack(alignment: .leading, spacing: 0) {
             BlockHead(title: "By format", note: routing)
@@ -1500,7 +1503,7 @@ private struct BulkPanel: View {
                     Text(res.count > 1 ? "MIXED" : (res.first ?? "—"))
                         .minimumScaleFactor(0.8)
                         .frame(width: widths[4], alignment: .trailing)
-                    Text(sample.map { ClipFormat.sendLabel($0.format) } ?? "—")
+                    Text(sample.map { ClipFormat.sendLabel($0.format, clips: group, ofx: model.ofxSends) } ?? "—")
                         .font(Theme.Typography.mono(9.5)).tracking(0.8)
                         .foregroundStyle(Theme.Text.secondary)
                         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1649,11 +1652,12 @@ private struct ActionsDock: View {
         // Every format has a route: raw as DNG sequences, DirectLog and stock video as movies, photos as stills.
         let clips = (bulk.isBulk ? bulk.clips : [clip]).filter(ClipFormat.sendable)
         let busy = model.resolveSending || model.mountingCount > 0 || model.unmountingCount > 0
-        let counts = ClipFormat.sendCounts(clips)
+        let counts = ClipFormat.sendCounts(clips, ofx: model.ofxSends)
         let help: String = {
             if offline { return "The disk is not connected" }
             var parts: [String] = []
             if counts.dng > 0 { parts.append("DNG sequences are mounted and sized") }
+            if counts.ofx > 0 { parts.append("MotionCam movies are imported with MCRAW OFX") }
             if counts.movie > 0 { parts.append("movies are imported as they are") }
             if counts.still > 0 { parts.append("stills are imported as stills, not DNG sequences") }
             return "Send \(clips.count == 1 ? "this clip" : "these \(clips.count) clips") to Resolve: " + parts.joined(separator: ", ")
@@ -1670,255 +1674,5 @@ private struct ActionsDock: View {
         .padding(.top, 10)
         .padding(.bottom, 12)
         .overlay(alignment: .top) { BodyRule() }
-    }
-}
-
-// MARK: - Send to Resolve
-
-/// A pending Send: the clips the button spoke for when it was pressed.
-struct ResolveSendRequest: Identifiable {
-    let id = UUID()
-    let clips: [Clip]
-}
-
-/// `05-send`: the native sheet the Send button opens. It offers the same two choices the confirmation
-/// dialog did — the project open in Resolve, or a new one — with the same copy, and sends through the same
-/// `sendToResolve`. What it adds is only what it can read: the names the send will use, what goes as a DNG
-/// sequence, what as a movie and what as a still, and whether the frame rates differ. The radios and focus use the graphite
-/// accent (white dot, white ring); the only orange is Send.
-struct ResolveSendSheet: View {
-    let clips: [Clip]
-    @ObservedObject var model: LibraryModel
-    @Environment(\.dismiss) private var dismiss
-    @State private var newProject = false
-
-    var body: some View {
-        let dng = clips.filter { ClipFormat.sendRoute($0) == .dng }
-        let movies = clips.filter { ClipFormat.sendRoute($0) == .movie }
-        let stills = clips.filter { ClipFormat.sendRoute($0) == .still }
-        let noun = ClipFormat.sendNoun(clips, count: clips.count)
-        let routes = [dng.isEmpty ? nil : "\(dng.count) as DNG sequence\(dng.count == 1 ? "" : "s")",
-                      movies.isEmpty ? nil : "\(movies.count) as movie\(movies.count == 1 ? "" : "s")",
-                      stills.isEmpty ? nil : "\(stills.count) as still\(stills.count == 1 ? "" : "s")"]
-            .compactMap { $0 }
-        // Stills add no frames and no running time: a photo is not a frame of video.
-        let frames = clips.reduce(0) { $0 + $1.videoFrames }
-        let secs = clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }
-        let names = LibraryModel.resolveNames(newProject: newProject, at: Date())
-        let fps = InspectorFormat.distinct(clips.compactMap(\.fps).map { String(format: "%.2f", $0) }, counted: true)
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                SheetGlyph(symbol: "arrow.up.forward.app")
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Send \(clips.count) \(noun) to DaVinci Resolve")
-                        .font(Theme.Typography.display(15))
-                        .foregroundStyle(Theme.Text.primary)
-                    MonoLabel(text: (routes + ["\(frames.formatted()) fr", String(format: "%.1f s", secs)])
-                                .joined(separator: " · "),
-                              size: 10.5, tracking: 0.06)
-                }
-            }
-
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 0) {
-                    section("Destination") {
-                        HStack(spacing: 8) {
-                            option("Open project", "Adds a timeline to the project open in Resolve now.", on: !newProject) {
-                                newProject = false
-                            }
-                            option("New project", "Creates a project, then adds the timeline to it.", on: newProject) {
-                                newProject = true
-                            }
-                        }
-                        VStack(alignment: .leading, spacing: 0) {
-                            nameRow("Project", newProject ? names.project : "The project open in Resolve")
-                            nameRow("Timeline", names.timeline)
-                            nameRow("Bin", names.bin)
-                        }
-                        .padding(.top, 10)
-                    }
-
-                    section("What will be sent", note: "\(clips.count) \(noun)") {
-                        VStack(spacing: 0) {
-                            if !dng.isEmpty {
-                                group("As DNG sequences", dng.count, "Mounted, then imported. Resolve reads the frames from the mount.")
-                                ForEach(dng, id: \.id) { row($0) }
-                            }
-                            if !movies.isEmpty {
-                                group("As movies", movies.count, "The original files, imported as they are.")
-                                ForEach(movies, id: \.id) { row($0) }
-                            }
-                            if !stills.isEmpty {
-                                group("As stills", stills.count, "Imported as stills, one second each on the timeline.")
-                                ForEach(stills, id: \.id) { row($0) }
-                            }
-                        }
-                        .screen()
-                        // The dialog's own words, kept.
-                        Text("\(clips.count) \(noun) will be sent: RAW and MLV as DNG sequences, DirectLog and "
-                             + "stock video as the movie, and stock photos as stills — not DNG sequences — held for "
-                             + "one second at the timeline rate. Resolve must be open.")
-                            .font(Theme.Typography.system(12))
-                            .foregroundStyle(Theme.Text.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 10)
-                    }
-
-                    let reviewed = clips.filter { ResolveSend.Review($0) != nil }
-                    if !reviewed.isEmpty {
-                        section("Review details", note: "\(reviewed.count) of \(clips.count)") {
-                            Text("Picks arrive as green flags and rejects as red, labels as clip colours"
-                                 + (reviewed.contains { $0.label?.lowercased() == "red" } ? " (red as pink, its nearest)" : "")
-                                 + ", tags and ratings as keywords, and notes as comments. Anything already set on "
-                                 + "a clip in Resolve is kept.")
-                                .font(Theme.Typography.system(12))
-                                .foregroundStyle(Theme.Text.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                    if InspectorFormat.ratesDiffer(clips) {
-                        ApertureNotice(text: Text("Frame rates differ across the selection: ").fontWeight(.medium)
-                            .foregroundStyle(Theme.Text.primary)
-                            + Text(fps + ". Check the timeline rate in Resolve after sending."))
-                            .padding(.top, 16)
-                    }
-                }
-            }
-            .scrollIndicators(.never)
-
-            HStack(spacing: 10) {
-                MonoLabel(text: "⏎ Send · Esc Cancel", size: 10, tracking: 0.06)
-                Spacer(minLength: 0)
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(SheetButtonStyle(kind: .plain))
-                    .keyboardShortcut(.cancelAction)
-                Button("Send \(clips.count) \(noun.prefix(1).uppercased() + noun.dropFirst())") {
-                    model.sendToResolve(clips, newProject: newProject)
-                    dismiss()
-                }
-                .buttonStyle(SheetButtonStyle(kind: .send))
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.top, 18)
-        }
-        .padding(.top, 20)
-        .padding(.horizontal, 22)
-        .padding(.bottom, 18)
-        .frame(width: 648, height: 720)
-    }
-
-    private func section<Content: View>(_ title: String, note: String? = nil,
-                                        @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(title)
-                    .font(Theme.Typography.system(12, weight: Theme.Typography.weightSemibold))
-                    .foregroundStyle(Theme.Text.secondary)
-                Spacer(minLength: 0)
-                if let note { MonoLabel(text: note, size: 10, tracking: 0.08) }
-            }
-            .padding(.bottom, 8)
-            content()
-        }
-        .padding(.top, 18)
-    }
-
-    /// `.opt`: a radio row in the graphite accent — a white dot, never orange.
-    private func option(_ title: String, _ detail: String, on: Bool, pick: @escaping () -> Void) -> some View {
-        Button(action: pick) {
-            HStack(alignment: .top, spacing: 10) {
-                ZStack {
-                    Circle().fill(on ? Color(nsColor: Theme.color("#f3f4f6")) : Color(nsColor: Theme.color("#141517")))
-                    if !on { Circle().strokeBorder(Theme.Control.controlEdge, lineWidth: 1) }
-                    if on { Circle().fill(Color(nsColor: Theme.color("#0c0d0e"))).frame(width: 6, height: 6) }
-                }
-                .frame(width: 16, height: 16)
-                .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(Theme.Typography.system(13)).foregroundStyle(Theme.Text.primary)
-                    Text(detail).font(Theme.Typography.system(11.5)).foregroundStyle(Theme.Text.tertiary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(on ? Color(nsColor: Theme.color("#1c1c1e")) : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(on ? Color(nsColor: Theme.color("#45474d")) : Theme.Surface.hairline, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func nameRow(_ key: String, _ value: String) -> some View {
-        HStack(spacing: 10) {
-            Text(key).font(Theme.Typography.system(12)).foregroundStyle(Theme.Text.secondary)
-                .frame(width: 110, alignment: .leading)
-            Text(value).font(Theme.Typography.mono(11.5)).foregroundStyle(Theme.Text.primary)
-                .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 0)
-        }
-        .frame(height: 24)
-        .hint("Named at the minute of sending")
-    }
-
-    /// `.sgrp`
-    private func group(_ title: String, _ n: Int, _ note: String) -> some View {
-        HStack(spacing: 10) {
-            (Text(title.uppercased()).foregroundStyle(Theme.Text.primary).fontWeight(.medium) + Text(" · \(n)"))
-                .font(Theme.Typography.mono(9.5))
-                .tracking(Theme.Typography.tracking(0.1, size: 9.5))
-                .foregroundStyle(Theme.Text.secondary)
-            Spacer(minLength: 8)
-            Text(note).font(Theme.Typography.system(11.5)).foregroundStyle(Theme.Text.tertiary).lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .background(Color(nsColor: Theme.color("#18191c")))
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.Surface.hairline).frame(height: 1) }
-    }
-
-    /// `.srow`: thumbnail, name, frames, fps, and how it travels.
-    private func row(_ clip: Clip) -> some View {
-        let name = (clip.path as NSString).lastPathComponent
-        let ext = (name as NSString).pathExtension
-        let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
-        let how: String = {
-            switch clip.format {
-            case .mlv: return "DNG" + (InspectorFormat.resolveZoom(clip).map { " · " + $0.components(separatedBy: ",")[0].uppercased() } ?? "")
-            case .mcraw: return "DNG"
-            case .directLog, .blackmagic, .stockMovie: return "MOVIE" + (clip.codec.map { " · " + $0.uppercased() } ?? "")
-            case .still: return "STILL" + (clip.codec.map { " · " + $0.uppercased() } ?? "")
-            }
-        }()
-        let aspect = PosterAspects.shared.aspect(for: clip)
-        return HStack(spacing: 10) {
-            Poster(id: clip.id, version: model.posterVersion, matte: .black)
-                .frame(width: min(40, max(10, aspect * 22)), height: 22)
-                .clipShape(RoundedRectangle(cornerRadius: 1))
-                .frame(width: 44)
-            (Text(stem).foregroundStyle(Theme.Text.primary) + Text(ext.isEmpty ? "" : "." + ext).foregroundStyle(Theme.Text.tertiary))
-                .font(Theme.Typography.mono(11.5))
-                .lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            // A still has no frames and no rate of its own; a dash, not a fake "1 FR".
-            Text(clip.kind == .still ? "—" : "\(clip.numFrames) FR").frame(width: 62, alignment: .trailing)
-            Text(clip.fps.map { String(format: "%.2f", $0) } ?? "—").frame(width: 46, alignment: .trailing)
-            Text(how)
-                .font(Theme.Typography.mono(9.5)).tracking(0.8)
-                .foregroundStyle(Theme.Text.tertiary)
-                .frame(width: 128, alignment: .trailing)
-        }
-        .font(Theme.Typography.mono(11))
-        .foregroundStyle(Theme.Text.secondary)
-        .lineLimit(1)
-        .padding(.horizontal, 12)
-        .frame(height: 31)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1) }
     }
 }

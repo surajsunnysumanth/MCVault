@@ -128,3 +128,77 @@ then reads its own clip's RAW is the open question. The official app's links on 
 The plug-in keeps the RAW path in a saved parameter (`mcrawPath`), so a copied grade could carry the first clip's path
 to every other clip. That has to be tested before anything is built on it. Its Accessibility helper lowers playback
 quality while playing; without it, playback always renders at full quality.
+
+### OFX test in Resolve, 29 December
+
+Five demo clips, 3840x2160 timeline, H.264 render, no other grading, plug-in at its defaults:
+
+| | OFX links | DNG on the single drive |
+|---|---|---|
+| 5 clips in a row, 500 frames | 16.1 s (31 frames/s) | 16.5 s (30 frames/s) |
+| 4 clips stacked, 72 frames | 9.3 s (7.8 frames/s) | 11.5 s (6.3 frames/s) |
+
+Playback in the viewer was not measured. Default pictures differ: the plug-in's is flatter and keeps more highlight.
+
+- `TimelineItem.CopyGrades` carries the plug-in to other clips. Copied from a clip it had not recognised, each copy
+  found its own RAW, so an unrecognised instance works as a template. Copying a recognised one was not tested.
+- The plug-in finds the RAW by an 8x8 code in the picture's top right corner, then by clip length among the open
+  links. Length alone fails when two clips are nearly equal (125 and 124 frames), which any bulk send will have.
+- Code layout, checked on 20 official links: cell and margin about height/128; corners 1,0,0,1; cells 14-55 and 57-62
+  hold the 48-bit `carrierId`, lowest bit first; cells 1-6 and 8-13 are 12 check bits. They are not a plain CRC. The
+  test borrowed five valid codes, which cannot be done for real sends: MotionCam's developers have to say how the
+  check bits are made.
+- With the code, MCVault's own links work and are 66-101 KB. The code is ignored in small thumbnails.
+
+### MotionCam's own links and MOVs, 30 December
+
+MCVault cannot make links, but it reads the ones MotionCam's app makes (`MotionCamMovie.swift`).
+
+- `X_MCRAW.mov` holds the original `.mcraw` unchanged. A 68-byte `uuid` box at the end (`MCRAWRAWPAYLOAD1`, `MCRAWP01`,
+  version 2, then offset, length and carrier id, big-endian) says where. 18 of 18 finished files matched their originals
+  at every sampled block. A file without the box is still being written.
+- Beside its `.mcraw`, a link or MOV is a way to send that clip. A MOV on its own is catalogued from the RAW inside; it
+  plays by its preview, and the engine cannot open it for grading, DNG export or mounts.
+- `Graph.ApplyGradeFromDRX` adds the plug-in. `Resources/resolve/mcraw_ofx.drx` holds one unused instance with its
+  recorded clip, status texts and paths taken out. Putting a path in it does not work: the plug-in ignores it.
+- Sent through MCVault: 4 clips, 3 of them portrait, took 1.1 s with no mount. All had the plug-in, sound and the right
+  way up, and the plug-in's log shows it reading the RAW in each MOV.
+
+### The drive after Force Quit
+
+The drive's server was the app's child, so Force Quit in the Dock ended it and left a drive that froze every program
+reading it. launchd now starts it. It starts MCVault's own program (`--serve-drive`), which runs the engine: started
+directly, the engine waited on a macOS permission question before its first file. The app also looks every 15 s for a
+drive with no server and removes it. Not yet tried with a real mount and Force Quit.
+
+### Color page or Fusion page, 30 December
+
+The Send sheet asks where MCRAW OFX goes. Resolve works through Fusion, then the Edit page's stabilizer, then Color, so
+the stabilizer only sees the RAW picture when the plug-in is in Fusion. One shaky 117 mm clip, sideways jitter in a
+1080p render: Color 8.26 px before and after Stabilize (vertical unchanged too); Fusion 8.17 to 5.71 px.
+
+- Fusion: `item.AddFusionComp()`, `comp.AddTool("ofx.com.motioncam.mcraw.ofx")`, then `AllowResize` = 1, without which a
+  portrait clip is shrunk into the preview's landscape frame. The plug-in looks for its RAW when a frame is asked for
+  (`node.Output.GetValue(0)`); a node wired up with the composition locked and only rendered stayed on the preview.
+  `wbCapturedSource` then names the file it read, and the send reports a wrong or missing one.
+- The plug-in turns portrait clips itself, so OFX items are sent with rotation 0.
+- 4 clips: 1.5 s to send with Fusion, 1.3 s with Color. 192 frames in UHD H.264: 8.0 s with Fusion, 6.0 s with Color.
+- Some previews MotionCam's app writes have frames the Mac's hardware H.264 decoder refuses (at least 4 of 48 files).
+  Two were rendered: with the plug-in on the Color page the render stops with "Error decoding full resolution media";
+  with Fusion it finishes. ffmpeg's software decoder read the one tried.
+- "Color page links" (1280 wide) are not for Fusion by MotionCam's own notes. The send reports a small picture; there
+  was no such link here to try.
+- The coded links in `build/ofx-test/coded` borrow the codes of five real clips. While they are in a project, those
+  clips open the wrong footage. Never leave them in one with real work.
+
+### The Send sheet, as built 30 December
+
+One question, "How should the clips open in Resolve?": Grade (plug-in on Color), Stabilize, then grade (plug-in in
+Fusion), DNG frames. A line shows Resolve's order and where the RAW opens. The sheet stays while the send runs, can be
+hidden, and says what arrived; a send with trouble keeps its pill in the capsule. RAW without a link or MOV goes as DNG
+or is left out. Tiles say OFX LINK or OFX MOV, and there is an OFX filter.
+
+- "Replace with DNG frames" mounts the RAW and runs the helper with `replaceTimeline`: the movie comes off the timeline
+  and the frames go in at the same start and length, with their sound. Tried in Resolve with a picture sequence
+  standing in for the mount; not yet with a real mount.
+- Only Fusion says which RAW was read, so arrived clips are marked RAW there and OFX on the Color page.

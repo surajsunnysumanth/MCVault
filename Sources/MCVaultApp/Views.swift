@@ -92,6 +92,7 @@ struct LibraryView: View {
         .background(HW.body)
         .background(WindowBody())
         .foregroundStyle(Theme.Text.primary)
+        .sheet(isPresented: $model.showsSendRun) { SendRunSheet(model: model).apertureSheet() }
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingPhoneDelete) { PhoneDeleteSheet(pending: $0, model: model).apertureSheet() }

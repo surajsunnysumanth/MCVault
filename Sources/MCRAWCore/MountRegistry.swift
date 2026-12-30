@@ -138,7 +138,21 @@ public enum MountRegistry {
         return parseMountPoints(from: table, root: root())
     }
 
-    static func mountTable() -> String { shell(mountTool(), []) }
+    /// Asked of the kernel's cached list, without waiting: `/sbin/mount` asks every drive for its size first,
+    /// and a dead one never answers.
+    static func mountTable() -> String {
+        if mountTool() != "/sbin/mount" { return shell(mountTool(), []) }
+        var list: UnsafeMutablePointer<statfs>?
+        let n = getmntinfo_r_np(&list, MNT_NOWAIT)
+        guard n > 0, let list else { return shell(mountTool(), []) }
+        defer { free(list) }
+        func text<T>(_ field: T) -> String {
+            withUnsafeBytes(of: field) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+        return (0 ..< Int(n)).map { i in
+            "\(text(list[i].f_mntfromname)) on \(text(list[i].f_mntonname)) (\(text(list[i].f_fstypename)))"
+        }.joined(separator: "\n")
+    }
 
     /// Pure parser so the format handling is testable: `macfuse://UUID on <path> (macfuse, ...)`.
     public static func parseMountPoints(from output: String, root: URL) -> [URL] {

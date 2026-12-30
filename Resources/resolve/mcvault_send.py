@@ -14,6 +14,12 @@ The manifest is written by MCVault and holds one item per clip, each with a
                The clip's FPS is set on import (a DNG sequence has none).
   movie        a DirectLog or stock-camera movie, imported as the file it is,
                with its own rate and sound.
+  ofxMovie     a movie made by MotionCam's MCRAW OFX app. Imported as a movie, then
+               given the MCRAW OFX plug-in, which reads the RAW itself. Resolve's
+               scripting cannot add a plug-in, so it comes from mcraw_ofx.drx, a
+               saved grade beside this script holding only an unused instance.
+               With "ofxPage": "fusion" it goes on a Fusion node instead, which
+               lets the Edit page stabilize the RAW picture.
   still        one picture (JPEG/PNG/HEIC), imported as a still -- never as a
                DNG sequence -- and held on the timeline for a short source
                range (one second at the project rate). No FPS, no audio.
@@ -50,7 +56,7 @@ def write_result(path, payload):
         print(f"cannot write result: {exc}", file=sys.stderr)
 
 
-ROUTES = ("dngSequence", "movie", "still")
+ROUTES = ("dngSequence", "movie", "still", "ofxMovie")
 
 
 def describe_clip(item):
@@ -123,6 +129,120 @@ def apply_review(clip, review):
         if not ok:
             refused.append(label)
     return refused
+
+
+OFX_GRADE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcraw_ofx.drx")
+
+
+def add_mcraw_ofx(item):
+    """Put the MCRAW OFX plug-in on a new timeline item. Returns why it could not, or None."""
+    if not os.path.exists(OFX_GRADE):
+        return "MCVault's MCRAW OFX grade is missing, so the clip shows its preview only"
+    graph = item.GetNodeGraph()
+    if not graph or not graph.ApplyGradeFromDRX(OFX_GRADE, 0):
+        return "Resolve would not add the MCRAW OFX plug-in, so the clip shows its preview only"
+    # Without the plug-in installed Resolve still takes the grade, and leaves the node empty.
+    if not any("MCRAW" in tool for tool in graph.GetToolsInNode(1) or []):
+        return "the MCRAW OFX plug-in is not installed in Resolve, so the clip shows its preview only"
+    return None
+
+
+def raw_stem(path):
+    """The recording a .mcraw, link or MOV belongs to: their names differ only in the ending."""
+    stem = os.path.splitext(os.path.basename(str(path or "")))[0]
+    for ending in ("_MCRAW_LINK", "_MCRAW_CARRIER", "_MCRAW_BRIDGE", "_BRIDGE", "_MCRAW"):
+        if stem.lower().endswith(ending.lower()):
+            return stem[:-len(ending)]
+    return stem
+
+
+def add_mcraw_ofx_in_fusion(item):
+    """MediaIn > MCRAW OFX > MediaOut on the clip. Returns the node and why it could not (one is None)."""
+    comp = item.AddFusionComp()
+    if not comp:
+        return None, "Resolve would not add a Fusion composition, so the clip shows its preview only"
+    comp.Lock()
+    try:
+        source, target = comp.FindTool("MediaIn1"), comp.FindTool("MediaOut1")
+        node = comp.AddTool("ofx.com.motioncam.mcraw.ofx", 1, 1)
+        if not node:
+            return None, "the MCRAW OFX plug-in is not installed in Resolve, so the clip shows its preview only"
+        # "Use plugin RoD for output size": without it a portrait clip is shrunk into the preview's landscape.
+        node.SetInput("AllowResize", 1)
+        if not (source and target and node.ConnectInput("Source", source) and target.ConnectInput("Input", node)):
+            return None, "Resolve would not connect the MCRAW OFX node, so the clip shows its preview only"
+    finally:
+        comp.Unlock()
+    return node, None
+
+
+def check_mcraw_ofx(node, entry):
+    """Whether the plug-in opened the clip's own RAW. Returns what is wrong, or None."""
+    # The plug-in finds its RAW when a frame is first asked for, by the code in the picture. A render does not
+    # make it look, so ask here; it then says which file it read.
+    used, image = "", None
+    for _ in range(3):
+        image = node.Output.GetValue(0)
+        used = node.GetInput("wbCapturedSource") or ""
+        if used:
+            break
+    if not used:
+        return "MCRAW OFX did not find the RAW"
+    if raw_stem(used) != raw_stem(entry["path"]):
+        return f"MCRAW OFX opened another clip, {os.path.basename(used)}"
+    expected = int(entry.get("rawPixels") or 0)
+    if image and expected and image.Width * image.Height < expected * 0.5:
+        return "this link was made for the Color page, so Fusion gets a small picture"
+    return None
+
+
+def find_timeline(project, name):
+    for index in range(1, int(project.GetTimelineCount() or 0) + 1):
+        timeline = project.GetTimelineByIndex(index)
+        if timeline and timeline.GetName() == name:
+            return timeline
+    return None
+
+
+def replace_on_timeline(pool, timeline, imported, failures):
+    """Put each imported clip where the same recording sits on the timeline, at the same start and length.
+
+    Returns the entries placed and their new timeline items, in step.
+    """
+    placed, new_items = [], []
+    for entry, clip in imported:
+        wanted = raw_stem(entry.get("source") or entry.get("path") or entry.get("name"))
+        old = None
+        for item in timeline.GetItemListInTrack("video", 1) or []:
+            media = item.GetMediaPoolItem()
+            if media and raw_stem(media.GetClipProperty("File Path")) == wanted:
+                old = item
+                break
+        if not old:
+            failures.append({"name": describe_clip(entry), "error": "it is no longer on the timeline"})
+            continue
+        start, length, media = int(old.GetStart()), int(old.GetDuration()), old.GetMediaPoolItem()
+        skip = max(0, int(old.GetLeftOffset() or 0))
+        first = int(entry.get("start", 0)) + skip
+        last = min(int(entry["end"]) + 1, first + length)
+
+        def put(media_item, begin, end):
+            return pool.AppendToTimeline([{"mediaPoolItem": media_item, "startFrame": begin, "endFrame": end,
+                                           "mediaType": 1, "trackIndex": 1, "recordFrame": start}])
+
+        if not timeline.DeleteClips([old] + list(old.GetLinkedItems() or []), False):
+            failures.append({"name": describe_clip(entry), "error": "Resolve would not remove the old clip"})
+            continue
+        added = put(clip, first, last)
+        if not added or not added[0]:
+            put(media, skip, skip + length)
+            failures.append({"name": describe_clip(entry),
+                             "error": "Resolve would not place the DNG frames; the movie was put back"})
+            continue
+        # The sound that follows starts where the picture does.
+        placed.append((dict(entry, start=first, end=last - 1, soundStart=skip), clip))
+        new_items.append(added[0])
+    return placed, new_items
 
 
 def main(argv):
@@ -206,6 +326,16 @@ def main(argv):
         }
         project.SetSettings(settings)
 
+    replace_name = manifest.get("replaceTimeline")
+    timeline = find_timeline(project, replace_name) if replace_name else None
+    if replace_name and not timeline:
+        write_result(result_path, {
+            "ok": False,
+            "error": f"The timeline {replace_name!r} is not in the project open in Resolve. Open that project, "
+                     "then try again.",
+        })
+        return 1
+
     pool = project.GetMediaPool()
     root = pool.GetRootFolder()
     bin_folder = pool.AddSubFolder(root, manifest.get("bin") or "MCVault Send") or root
@@ -280,8 +410,13 @@ def main(argv):
         return dict(source_range(entry), mediaPoolItem=clip)
 
     placed = list(imported)
-    timeline = pool.CreateTimelineFromClips(
-        timeline_name, [timeline_clip(entry, clip) for entry, clip in placed])
+    replaced_items = None
+    if replace_name:
+        project.SetCurrentTimeline(timeline)
+        placed, replaced_items = replace_on_timeline(pool, timeline, imported, failures)
+    else:
+        timeline = pool.CreateTimelineFromClips(
+            timeline_name, [timeline_clip(entry, clip) for entry, clip in placed])
     stills = [pair for pair in imported if route_of(pair[0]) == "still"]
     if not timeline and stills:
         moving = [pair for pair in imported if route_of(pair[0]) != "still"]
@@ -317,14 +452,15 @@ def main(argv):
     if not placed:
         write_result(result_path, {
             "ok": False,
-            "error": "Resolve imported the stills into the bin but would not put any on the timeline.",
+            "error": (failures[-1]["error"] if replace_name and failures else
+                      "Resolve imported the stills into the bin but would not put any on the timeline."),
             "failures": failures,
         })
         return 1
 
     # Every video item gets the desqueeze explicitly; the DNG's DefaultScale is ignored by Resolve. Movies
     # and stills get zoom 1, and the recorded rotation like any other clip.
-    timeline_items = timeline.GetItemListInTrack("video", 1) or []
+    timeline_items = replaced_items if replace_name else timeline.GetItemListInTrack("video", 1) or []
     progress(f"setting zoom and rotation on {len(timeline_items)} item(s)")
     applied = []
     for index, item in enumerate(timeline_items):
@@ -355,6 +491,32 @@ def main(argv):
             "applied": bool(ok),
         })
 
+    with_ofx = [(entry, item) for (entry, _clip), item in zip(placed, timeline_items)
+                if route_of(entry) == "ofxMovie"]
+    to_check = []
+    for number, (entry, item) in enumerate(with_ofx, start=1):
+        progress(f"plug-in {number}/{len(with_ofx)}")
+        node = None
+        try:
+            if entry.get("ofxPage") == "fusion":
+                node, problem = add_mcraw_ofx_in_fusion(item)
+            else:
+                problem = add_mcraw_ofx(item)
+        except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
+            problem = str(exc)
+        if problem:
+            failures.append({"name": describe_clip(entry), "error": problem, "plugin": True})
+        elif node:
+            to_check.append((entry, node))
+    for number, (entry, node) in enumerate(to_check, start=1):
+        progress(f"checking {number}/{len(to_check)}")
+        try:
+            problem = check_mcraw_ofx(node, entry)
+        except Exception as exc:  # noqa: BLE001
+            problem = str(exc)
+        if problem:
+            failures.append({"name": describe_clip(entry), "error": problem, "plugin": True})
+
     # Audio is best-effort: the mount writes <stem>.wav beside the frames. A missing or
     # refused audio import must not turn a working picture into a failed send. Stills have none.
     audio_notes = []
@@ -375,8 +537,8 @@ def main(argv):
                     record_frame = int(video_item.GetStart()) if video_item else record
                     appended = pool.AppendToTimeline([{
                         "mediaPoolItem": sound[0],
-                        "startFrame": 0,
-                        "endFrame": frames,
+                        "startFrame": int(entry.get("soundStart", 0)),
+                        "endFrame": int(entry.get("soundStart", 0)) + frames,
                         "mediaType": 2,
                         "trackIndex": 1,
                         "recordFrame": record_frame,

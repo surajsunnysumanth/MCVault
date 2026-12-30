@@ -580,7 +580,7 @@ enum ClipFormat {
     /// The list's FORMAT column and the bulk table.
     static func short(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "MCRAW"; case .directLog: "DLOG"; case .blackmagic: "BMD"; case .mlv: "MLV"
+        case .mcraw: "MCRAW"; case .mcrawMovie: "RAW MOV"; case .directLog: "DLOG"; case .blackmagic: "BMD"; case .mlv: "MLV"
         case .stockMovie: "MOVIE"; case .still: "STILL"
         }
     }
@@ -588,19 +588,19 @@ enum ClipFormat {
     /// "DIRECTLOG" in a count ("2 DIRECTLOG", "3 STOCK VIDEO").
     static func plural(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "MCRAW"; case .directLog: "DIRECTLOG"; case .blackmagic: "BLACKMAGIC"; case .mlv: "MLV"
+        case .mcraw: "MCRAW"; case .mcrawMovie: "MCRAW MOV"; case .directLog: "DIRECTLOG"; case .blackmagic: "BLACKMAGIC"; case .mlv: "MLV"
         case .stockMovie: "STOCK VIDEO"; case .still: "STILL"
         }
     }
     /// The Media facet's words for it.
     static func facet(_ format: MediaFormat) -> String {
         switch format {
-        case .mcraw: "RAW (mcraw)"; case .directLog: "DirectLog"; case .blackmagic: "Blackmagic Camera"; case .mlv: "MLV"
+        case .mcraw: "RAW (mcraw)"; case .mcrawMovie: "RAW (MCRAW MOV)"; case .directLog: "DirectLog"; case .blackmagic: "Blackmagic Camera"; case .mlv: "MLV"
         case .stockMovie: "Stock video"; case .still: "Stills"
         }
     }
     /// The order Aperture lists formats in: MotionCam's first (MLV, DirectLog, MCRAW), then the stock camera's.
-    static let order: [MediaFormat] = [.mlv, .directLog, .mcraw, .blackmagic, .stockMovie, .still]
+    static let order: [MediaFormat] = [.mlv, .directLog, .mcraw, .mcrawMovie, .blackmagic, .stockMovie, .still]
     /// How a clip travels to Resolve — the app's side of `ResolveSend.Item.Route`.
     enum SendRoute: CaseIterable {
         /// Raw (MCRAW, MLV): mounted, then imported as a DNG sequence.
@@ -609,12 +609,17 @@ enum ClipFormat {
         case movie
         /// A stock photo: imported as a still, never as a DNG sequence or a raw frame.
         case still
+        /// A MotionCam movie: imported as it is, then given the MCRAW OFX plug-in, which reads the RAW.
+        case ofx
     }
-    static func sendRoute(_ clip: Clip) -> SendRoute {
+    /// `ofx`: the RAW clips that go by the MotionCam movie beside them (`LibraryModel.ofxSends`).
+    static func sendRoute(_ clip: Clip, ofx: Set<Int64> = []) -> SendRoute {
+        if ofx.contains(clip.id) { return .ofx }
         switch clip.format {
-        case .mcraw, .mlv: .dng
-        case .directLog, .blackmagic, .stockMovie: .movie
-        case .still: .still
+        case .mcrawMovie: return .ofx
+        case .mcraw, .mlv: return .dng
+        case .directLog, .blackmagic, .stockMovie: return .movie
+        case .still: return .still
         }
     }
     /// What Send does with it: DNG sequences for raw, the movie as it is for DirectLog and stock video.
@@ -622,25 +627,27 @@ enum ClipFormat {
     /// Every format has a route to Resolve. Spelled out so a new format has to decide.
     static func sendable(_ clip: Clip) -> Bool {
         switch clip.format {
-        case .mcraw, .mlv, .directLog, .blackmagic, .stockMovie, .still: true
+        case .mcraw, .mcrawMovie, .mlv, .directLog, .blackmagic, .stockMovie, .still: true
         }
     }
     /// How many of each route a set of clips holds.
-    static func sendCounts(_ clips: [Clip]) -> (dng: Int, movie: Int, still: Int) {
-        var dng = 0, movie = 0, still = 0
+    static func sendCounts(_ clips: [Clip], ofx: Set<Int64> = []) -> (dng: Int, movie: Int, still: Int, ofx: Int) {
+        var dng = 0, movie = 0, still = 0, plugin = 0
         for clip in clips where sendable(clip) {
-            switch sendRoute(clip) {
+            switch sendRoute(clip, ofx: ofx) {
+            case .ofx: plugin += 1
             case .dng: dng += 1
             case .movie: movie += 1
             case .still: still += 1
             }
         }
-        return (dng, movie, still)
+        return (dng, movie, still, plugin)
     }
     /// The routes as counts, each named: "2 DNG · 1 movie · 3 stills". Zero counts are left out.
-    static func sendSummary(_ clips: [Clip]) -> String {
-        let n = sendCounts(clips)
-        return [n.dng > 0 ? "\(n.dng) DNG" : nil,
+    static func sendSummary(_ clips: [Clip], ofx: Set<Int64> = []) -> String {
+        let n = sendCounts(clips, ofx: ofx)
+        return [n.ofx > 0 ? "\(n.ofx) OFX" : nil,
+                n.dng > 0 ? "\(n.dng) DNG" : nil,
                 n.movie > 0 ? "\(n.movie) movie\(n.movie == 1 ? "" : "s")" : nil,
                 n.still > 0 ? "\(n.still) still\(n.still == 1 ? "" : "s")" : nil]
             .compactMap { $0 }.joined(separator: " · ")
@@ -649,9 +656,10 @@ enum ClipFormat {
     /// every route with its count.
     static func sendRouting(_ clips: [Clip], bulk: Bool) -> String {
         let n = sendCounts(clips)
-        let kinds = [n.dng, n.movie, n.still].filter { $0 > 0 }.count
+        let kinds = [n.dng, n.movie, n.still, n.ofx].filter { $0 > 0 }.count
         guard kinds == 1 else { return sendSummary(clips) }
         let plural = bulk && clips.count > 1
+        if n.ofx > 0 { return "With MCRAW OFX" }
         if n.dng > 0 { return plural ? "As DNG sequences" : "As DNG sequence" }
         if n.movie > 0 { return plural ? "As movies" : "As movie" }
         return plural ? "As stills" : "As still"
@@ -659,13 +667,16 @@ enum ClipFormat {
     /// The noun for a send: "clip" for footage, "still" when every item is a photo, "item" for a mix.
     static func sendNoun(_ clips: [Clip], count: Int) -> String {
         let n = sendCounts(clips)
-        let word = n.still == 0 ? "clip" : (n.dng + n.movie == 0 ? "still" : "item")
+        let word = n.still == 0 ? "clip" : (n.dng + n.movie + n.ofx == 0 ? "still" : "item")
         return count == 1 ? word : word + "s"
     }
     /// The per-format "Sends as" cell.
-    static func sendLabel(_ format: MediaFormat) -> String {
-        switch format {
+    static func sendLabel(_ format: MediaFormat, clips: [Clip] = [], ofx: Set<Int64> = []) -> String {
+        let plugin = clips.filter { ofx.contains($0.id) }.count
+        if plugin > 0 { return plugin == clips.count ? "OFX" : "OFX + DNG" }
+        return switch format {
         case .mcraw, .mlv: "DNG SEQ"
+        case .mcrawMovie: "OFX"
         case .directLog, .blackmagic, .stockMovie: "MOVIE"
         case .still: "STILL"
         }

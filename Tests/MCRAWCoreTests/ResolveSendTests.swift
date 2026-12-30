@@ -294,6 +294,7 @@ struct ResolveSendProgressTests {
     @Test func ignoresAnythingElse() {
         #expect(ResolveSend.step(fromLine: "Traceback (most recent call last):") == nil)
         #expect(ResolveSend.step(fromLine: "importing soon") == nil)
+        #expect(ResolveSend.step(fromLine: "checking 2/4") == .init(stage: "checking RAW", done: 2, total: 4))
         #expect(ResolveSend.step(fromLine: "") == nil)
     }
 
@@ -327,5 +328,27 @@ struct ResolveSendProgressTests {
         var lines: [String] = []
         #expect(ResolveSend.waitWhileReporting(p, log: log, idle: 10, limit: 10, poll: 0.05) { lines.append($0) })
         #expect(lines == ["opening the project", "importing 1/1: x"])
+    }
+
+    @Test func sendPartsFollowWhatIsSent() {
+        typealias P = ResolveSend.Phase
+        #expect(P.parts(mounts: false, plugin: true, page: .fusion) == [.importing, .timeline, .plugin, .check])
+        // On the Color page nothing says which RAW the plug-in opened, so no check is promised.
+        #expect(P.parts(mounts: false, plugin: true, page: .color) == [.importing, .timeline, .plugin])
+        #expect(P.parts(mounts: true, plugin: false, page: .fusion) == [.mount, .importing, .timeline, .sound])
+        #expect(P(stage: "checking RAW") == .check)
+        #expect(P(stage: "opening the project") == .importing)
+        #expect(P(stage: "mounting") == .mount)
+    }
+
+    @Test func aReplacementJoinsItsTimeline() {
+        func session(_ id: String, _ timeline: String, _ names: [String], finished: Bool = true) -> MountSessions.Session {
+            .init(id: id, date: nil, project: "P", timeline: timeline, finished: finished,
+                  members: names.map { .init(name: $0, kind: .mcraw, source: "/v/\($0).mcraw", mountFolder: $0 + "__1") })
+        }
+        let out = MountSessions.merged([session("3", "A", ["x"]), session("2", "B", ["y"]), session("1", "A", ["z"])])
+        #expect(out.map(\.timeline) == ["A", "B"])
+        #expect(Set(out[0].members.map(\.name)) == ["x", "z"])
+        #expect(MountSessions.merged([session("2", "A", ["x"], finished: false), session("1", "A", ["z"])]).count == 2)
     }
 }

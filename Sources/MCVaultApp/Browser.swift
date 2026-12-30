@@ -678,7 +678,7 @@ struct OSDStrip: View {
             // stills are choices of their own, never folded into DirectLog.
             Spec(name: "Format", key: "Format", any: "All",
                  value: m.filterFormat.map(ClipFormat.facet),
-                 options: [MediaFormat.mcraw, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
+                 options: [MediaFormat.mcraw, .mcrawMovie, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
                      PopupItem(ClipFormat.facet(f), on: m.filterFormat == f, pick: set { m.filterFormat = f })
                  },
                  clear: set { m.filterFormat = nil }, primary: true),
@@ -721,6 +721,12 @@ struct OSDStrip: View {
                  options: [PopupItem("Only with a proxy", on: m.filterProxy == true, pick: set { m.filterProxy = true }),
                            PopupItem("Only without one", on: m.filterProxy == false, pick: set { m.filterProxy = false })],
                  clear: set { m.filterProxy = nil }, primary: false),
+            // What MCRAW OFX can open already, and what still needs a link made in MotionCam's app.
+            Spec(name: "MotionCam file", key: "OFX", any: "Any", value: m.filterMotionCam?.title,
+                 options: LibraryModel.MotionCamFilter.allCases.map { f in
+                     PopupItem(f.menu, on: m.filterMotionCam == f, pick: set { m.filterMotionCam = f })
+                 },
+                 clear: set { m.filterMotionCam = nil }, primary: !m.ofxMovies.isEmpty),
             // A day is picked in the calendar; there is no list of days to choose from here.
             Spec(name: "Day", key: "Day", any: "Any", value: m.filterDay.map { Self.dayFormat.string(from: $0) },
                  options: [], clear: set { m.filterDay = nil }, primary: false),
@@ -824,6 +830,7 @@ struct OSDStrip: View {
         model.filterProxy = nil
         model.filterFormat = nil
         model.filterCopies = nil
+        model.filterMotionCam = nil
         model.applyFilters()
     }
 

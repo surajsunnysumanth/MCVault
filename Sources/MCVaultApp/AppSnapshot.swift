@@ -175,6 +175,10 @@ enum AppSnapshot {
         }) {
             model.preview(clip)
         }
+        let look = Date().addingTimeInterval(20)
+        while !model.ofxMoviesRead, Date() < look { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        // `--ofx-demo n`: the first n clips have a MotionCam link or MOV, the rest none.
+        if let n = Int(value("--ofx-demo") ?? "") { model.simulateOFX(Array(model.clips.prefix(n))) }
         if argv.contains("--look-picker") { model.showLookPicker = true }
         if let jobs = value("--jobs") { simulateJobs(model, Set(jobs.split(separator: ",").map(String.init))) }
         // `--phone "Samsung S25"` puts a phone in the sidebar with no cable and no adb. It is a fixture for the
@@ -257,12 +261,15 @@ enum AppSnapshot {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
         case .proxy: AnyView(ProxySheet(model: model).apertureSheet())
         case .settings: AnyView(SettingsSheet(model: model).apertureSheet())
+        case .send where value("--send-stage") != nil:
+            AnyView(SendRunSheet(model: sendDemo(model, value("--send-stage")!)).apertureSheet()
+                .frame(width: 648, height: 760, alignment: .top))
         case .send:
             AnyView(ResolveSendSheet(clips: model.selectedClips.isEmpty
                                         ? Array(model.clips.prefix(1)) : model.selectedClips,
                                      model: model)
                 .apertureSheet()
-                .frame(width: 648, height: 720, alignment: .top))
+                .frame(width: 648, height: 760, alignment: .top))
         case .mounted:
             AnyView(MountedSheet(model: model, tab: value("--mount-tab") == "timelines" ? .timelines : .clips)
                 .apertureSheet())
@@ -285,7 +292,7 @@ enum AppSnapshot {
             // The same for menus.
             AnyView(HStack(alignment: .top, spacing: 18) {
                 PopupFace(title: "Format", groups: [[PopupItem("Any format", on: false) {}],
-                                                   [MediaFormat.mcraw, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
+                                                   [MediaFormat.mcraw, .mcrawMovie, .directLog, .blackmagic, .mlv, .stockMovie, .still].map { f in
                                                        PopupItem(ClipFormat.facet(f), on: f == .mcraw) {}
                                                    }], highlight: 2, pick: { print("picked row \($0)") })
                 PopupFace(title: "Rating", groups: [[PopupItem("Any rating", on: true) {}],
@@ -322,7 +329,7 @@ enum AppSnapshot {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 520, height: 640)
         case .settings: CGSize(width: 620, height: 1080)
-        case .send: CGSize(width: 648, height: 720)
+        case .send: CGSize(width: 648, height: 760)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
         case .looks: CGSize(width: 648, height: 600)
@@ -1173,6 +1180,23 @@ enum AppSnapshot {
         if jobs.contains("resolve-timeline") {
             model.resolveProgress = ResolveProgress(stage: "building the timeline", total: 194)
         }
+    }
+
+    /// `--send-stage running|done|trouble`: the send sheet after Send is pressed, over the selected clips. Drawn only:
+    /// Resolve is not asked for anything.
+    private static func sendDemo(_ model: LibraryModel, _ stage: String) -> LibraryModel {
+        let clips = model.selectedClips
+        var run = SendRun(clips: clips, openAs: .stabilize, plugin: Set(clips.map(\.id)))
+        run.progress = ResolveProgress(stage: "checking RAW", done: max(1, clips.count / 2), total: clips.count)
+        if stage != "running" {
+            let failures: [[String: Any]] = stage != "trouble" ? [] : clips.dropFirst().prefix(1).map {
+                ["name": SendRun.name($0), "error": "MCRAW OFX did not find the RAW", "plugin": true]
+            }
+            let json: [String: Any] = ["ok": true, "project": "Demo", "timeline": "MCVault Selects 2026-01-01 21-29", "failures": failures]
+            run.outcome = (try? JSONSerialization.data(withJSONObject: json)).flatMap { try? JSONDecoder().decode(ResolveSend.Outcome.self, from: $0) }
+        }
+        model.sendRun = run
+        return model
     }
 
     /// The calendar is drawn with a day picked, as screen 4 is: `--day yyyy-MM-dd`, or else the most

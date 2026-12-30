@@ -649,7 +649,7 @@ struct Sidebar: View {
         let parts: [(Bool, String)] = [
             (s.volume != nil, "Volume"), (s.folder != nil, "Folder"), (s.lens != nil, "Lens"),
             (s.device != nil, "Device"), (s.fps != nil, "Frame rate"), (s.resolution != nil, "Resolution"),
-            (s.day != nil, "Day"), (s.tag != nil, "Tag"), (s.minRating > 0, "Rating"), (s.flag != nil, "Flag"), (s.copies != nil, "Copies"),
+            (s.day != nil, "Day"), (s.tag != nil, "Tag"), (s.minRating > 0, "Rating"), (s.flag != nil, "Flag"), (s.copies != nil, "Copies"), (s.motionCam != nil, "MotionCam file"),
             (!s.search.isEmpty, "Search"),
         ]
         let set = parts.filter(\.0).map(\.1)

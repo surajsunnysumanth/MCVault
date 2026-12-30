@@ -21,7 +21,7 @@ public enum LibraryMount {
     static var folder: URL { VaultPaths.dataRoot.appendingPathComponent("library-mount", isDirectory: true) }
     static var listFile: URL { folder.appendingPathComponent("clips.txt") }
     static var logFile: URL { folder.appendingPathComponent("mount.log") }
-    static var pidFile: URL { folder.appendingPathComponent("pid") }
+    static var jobFile: URL { folder.appendingPathComponent("server.plist") }
 
     // MARK: - the list
 
@@ -64,6 +64,27 @@ public enum LibraryMount {
         isMounted(in: MountRegistry.mountTable(), root: MountRegistry.root())
     }
 
+    /// Whether the drive's server is running. Asked by its command, so it finds servers any version started.
+    static func isServed() -> Bool {
+        let command = "dng library --list " + NSRegularExpression.escapedPattern(for: listFile.path)
+        return !Tool.run("/usr/bin/pgrep", ["-f", command], timeout: 5).isEmpty
+    }
+
+    /// Take away a drive whose server is gone. Every program that touches one waits for an answer that cannot
+    /// come, Finder and Resolve included. It is read-only, so nothing is lost; the clip list is kept, and the
+    /// next mount brings them all back. Returns true when there was one.
+    @discardableResult
+    public static func clearIfDead() -> Bool {
+        guard isMounted(), !isServed() else { return false }
+        usleep(700_000)      // an ordinary unmount passes through here for a moment
+        guard isMounted(), !isServed() else { return false }
+        _ = Tool.run("/sbin/umount", ["-f", MountRegistry.root().path], timeout: 20)
+        return true
+    }
+
+    public static let diedMessage = "The DNG drive stopped unexpectedly, so MCVault removed it. Mount or send again "
+        + "to bring it back. If Resolve or Finder is frozen, restart the Mac."
+
     /// The clip folders on the drive. `ls` rather than FileManager, because a drive whose server has hung
     /// must cost a timeout and not the app.
     static func folders() -> [URL] {
@@ -79,6 +100,7 @@ public enum LibraryMount {
         guard !clips.isEmpty else { return [] }
         progress?(0, clips.count, "the DNG drive")
         do {
+            clearIfDead()
             let live = isMounted() ? Set(folders().compactMap(MountRegistry.stem(fromMountPoint:))) : []
             let new = clips.map(\.path).filter { !live.contains(stem($0)) }
             if !new.isEmpty { try write(adding(new, to: paths())) }
@@ -127,26 +149,58 @@ public enum LibraryMount {
         }
 
         FileManager.default.createFile(atPath: logFile.path, contents: nil)
-        let log = try FileHandle(forWritingTo: logFile)
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/nohup")
-        p.arguments = [MountRegistry.engine, "dng", "library", "--list", listFile.path, "--mountpoint", root.path]
-        p.standardOutput = log
-        p.standardError = log
-        p.standardInput = FileHandle.nullDevice
-        try p.run()      // left running on purpose, like a per-clip mount
-        try? "\(p.processIdentifier)".write(to: pidFile, atomically: true, encoding: .utf8)
+        let host = Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.executablePath.map { [$0, serveFlag] } : nil
+        try launch((host ?? []) + [MountRegistry.engine, "dng", "library", "--list", listFile.path, "--mountpoint", root.path])
 
+        var check = Date().addingTimeInterval(2)
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if isMounted() { return }
-            if !p.isRunning {
+            if Date() > check {
+                check = Date().addingTimeInterval(1)
+                if isServed() { continue }
                 let said = (try? String(contentsOf: logFile, encoding: .utf8)) ?? ""
                 throw MountRegistry.Err.failed("The DNG drive did not start: \(MountRegistry.lastLine(of: said))")
             }
             usleep(100_000)
         }
         throw MountRegistry.Err.mountTimedOut("the DNG drive")
+    }
+
+    private static let serveFlag = "--serve-drive"
+    nonisolated(unsafe) private static var server: pid_t = 0
+
+    /// `--serve-drive <engine> <arguments>`: run the engine and end with it.
+    ///
+    /// launchd starts MCVault this way, not the engine itself, because macOS asks who may read external drives
+    /// by the program launchd started. The engine alone would wait, before its first file, on a question of its
+    /// own; as MCVault's child it reads what MCVault is already allowed to.
+    public static func serveIfAsked(_ arguments: [String] = CommandLine.arguments) {
+        guard arguments.count > 2, arguments[1] == serveFlag else { return }
+        var argv: [UnsafeMutablePointer<CChar>?] = arguments.dropFirst(2).map { strdup($0) }
+        argv.append(nil)
+        guard posix_spawn(&server, arguments[2], nil, nil, argv, environ) == 0 else { exit(127) }
+        signal(SIGTERM) { _ in kill(LibraryMount.server, SIGTERM) }
+        var status: Int32 = 0
+        while waitpid(server, &status, 0) < 0, errno == EINTR {}
+        exit(status & 0x7F == 0 ? (status >> 8) & 0xFF : 1)
+    }
+
+    /// Hand the server to launchd. A child of the app belongs to it even after the app quits: the Dock still
+    /// shows MCVault running, and Force Quit there ends the server and leaves a dead drive behind.
+    static func launch(_ command: [String], label: String = "co.nocturnalsun.mcvault.dng-drive") throws {
+        let job: [String: Any] = [
+            "Label": label, "ProgramArguments": command, "RunAtLoad": true, "ProcessType": "Interactive",
+            "StandardOutPath": logFile.path, "StandardErrorPath": logFile.path,
+        ]
+        try PropertyListSerialization.data(fromPropertyList: job, format: .xml, options: 0)
+            .write(to: jobFile, options: .atomic)
+        let domain = "gui/\(getuid())"
+        _ = Tool.run("/bin/launchctl", ["bootout", "\(domain)/\(label)"])     // the last one, already ended
+        let said = Tool.run("/bin/launchctl", ["bootstrap", domain, jobFile.path])
+        guard said.isEmpty else {
+            throw MountRegistry.Err.failed("macOS did not start the DNG drive: \(MountRegistry.lastLine(of: said))")
+        }
     }
 
     /// Take clips off the drive. The drive goes too when it is empty.
@@ -180,10 +234,7 @@ public enum LibraryMount {
         guard !isMounted() else { return out }
         try? write([])
         // The server notices within a second and removes the folder; a new one must not start before that.
-        if let pid = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap({ pid_t($0) }) {
-            while kill(pid, 0) == 0, Date() < deadline { usleep(100_000) }
-        }
-        try? FileManager.default.removeItem(at: pidFile)
+        while isServed(), Date() < deadline { usleep(100_000) }
         return ""
     }
 }

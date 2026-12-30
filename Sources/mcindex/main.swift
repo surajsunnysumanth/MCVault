@@ -151,7 +151,7 @@ case "resolve":
         } catch { print("\(error.localizedDescription)"); exit(1) }
     }
     let ids = args.dropFirst().compactMap { Int64($0) }
-    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] | --check"); exit(2) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion]] | --check"); exit(2) }
     let all = try catalog.find(limit: 100_000)
     let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
     guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
@@ -168,8 +168,11 @@ case "resolve":
         if !missing.isEmpty {
             _ = try MLVMounts.mount(clips: missing.map { (path: $0.path, volume: $0.volume) })
         }
+        // --ofx: RAW clips with a MotionCam link or MOV beside them go with MCRAW OFX, not as DNG sequences.
+        let movies = args.contains("--ofx") ? MotionCamMovie.companions(ofRaw: clips.filter { $0.kind == .mcraw }.map(\.path)) : [:]
+        let ofx = Dictionary(clips.compactMap { c in movies[c.path].map { (c.id, $0) } }, uniquingKeysWith: { a, _ in a })
         let points = MountRegistry.liveMountPoints().map(\.lastPathComponent)
-        let rawMissing = clips.filter { $0.kind == .mcraw }.filter { clip in
+        let rawMissing = clips.filter { $0.kind == .mcraw && ofx[$0.id] == nil }.filter { clip in
             let stem = ((clip.path as NSString).lastPathComponent as NSString).deletingPathExtension
             return !points.contains { $0.hasPrefix(stem + "__") }
         }
@@ -186,7 +189,9 @@ case "resolve":
             timeline: useCurrent ? "MCVault Selects \(stamp)" : "MCVault Selects",
             bin: "MCVault Send \(stamp)",
             useCurrentProject: useCurrent,
-            rotations: rotations)
+            rotations: rotations,
+            ofx: ofx,
+            ofxPage: args.contains("--fusion") ? .fusion : .color)
         if args.contains("--plan") {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -1098,6 +1103,38 @@ case "lut":
     print("file: \(path)")
     for line in head { print("  \(line)") }
     print("playback applies: \(shipped?.path ?? "nothing (cube could not be written)")")
+    exit(0)
+
+case "link":
+    //   link <clip.mcraw> [--out file.mov] [--picture poster.jpg] | link --read file.mov
+    // An MCRAW Link movie for the MCRAW OFX plug-in: a still held for the clip's length, plus the link box.
+    if let file = arg("--read") {
+        guard let meta = MCRAWLink.read(url: URL(fileURLWithPath: NSString(string: file).expandingTildeInPath)) else {
+            print("no MCRAW-LINK box in \(file)"); exit(1)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        print(String(decoding: try encoder.encode(meta), as: UTF8.self))
+        exit(0)
+    }
+    guard args.count > 1, !args[1].hasPrefix("--") else {
+        print("link <clip.mcraw> [--out file.mov] [--picture poster.jpg] | link --read file.mov"); exit(2)
+    }
+    let raw = URL(fileURLWithPath: NSString(string: args[1]).expandingTildeInPath)
+    let out = arg("--out").map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
+        ?? raw.deletingLastPathComponent()
+            .appendingPathComponent(raw.deletingPathExtension().lastPathComponent + MCRAWLink.suffix)
+    do {
+        let meta = try MCRAWLink.metadata(forRawAt: raw)
+        let t = Date()
+        try MCRAWLink.writeCarrier(meta, picture: arg("--picture").map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) },
+                                   to: out, ffmpeg: Tool.locate("ffmpeg"))
+        let size = (try? FileManager.default.attributesOfItem(atPath: out.path)[.size] as? Int) ?? 0
+        print("wrote: \(out.path)")
+        print(String(format: "       %d frames at %.3f fps, %dx%d %@, %.1f MB in %.1f s",
+                     meta.frameCount, meta.fps, meta.width, meta.height, meta.cfa ?? "?",
+                     Double(size) / 1e6, Date().timeIntervalSince(t)))
+    } catch { print("✗ \(error)"); exit(1) }
     exit(0)
 
 case "rate", "flag", "tag":

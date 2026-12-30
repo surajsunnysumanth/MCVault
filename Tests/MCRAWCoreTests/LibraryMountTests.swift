@@ -23,4 +23,31 @@ final class LibraryMountTests: XCTestCase {
         XCTAssertEqual(LibraryMount.removing(["/A/one.mcraw"], from: ["/A/one.mcraw", "/A/one-b.mcraw"]),
                        ["/A/one-b.mcraw"])
     }
+
+    /// The server must not be the app's child, or Force Quit on the app ends it and leaves a dead drive.
+    func testTheServerIsStartedByLaunchd() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("drive-\(UUID().uuidString)")
+        setenv("MCVAULT_HOME", home.path, 1)
+        defer { unsetenv("MCVAULT_HOME"); try? FileManager.default.removeItem(at: home) }
+        try LibraryMount.write([])
+        let fake = home.appendingPathComponent("engine.sh")
+        try "#!/bin/sh\necho parent $PPID\nsleep 20\n".write(to: fake, atomically: true, encoding: .utf8)
+        let label = "co.nocturnalsun.mcvault.test-\(UUID().uuidString)"
+        defer { _ = Tool.run("/bin/launchctl", ["bootout", "gui/\(getuid())/\(label)"]) }
+        XCTAssertFalse(LibraryMount.isServed())
+        try LibraryMount.launch(["/bin/sh", fake.path, "dng", "library", "--list", LibraryMount.listFile.path], label: label)
+        let deadline = Date().addingTimeInterval(5)
+        var log = ""
+        while !log.contains("parent"), Date() < deadline {
+            usleep(100_000)
+            log = (try? String(contentsOf: LibraryMount.logFile, encoding: .utf8)) ?? ""
+        }
+        XCTAssertEqual(log, "parent 1\n")
+        XCTAssertTrue(LibraryMount.isServed())
+    }
+
+    func testTheMountTableIsReadWithoutTheMountTool() {
+        let table = MountRegistry.mountTable()
+        XCTAssertTrue(LibraryMount.isMounted(in: table, root: URL(fileURLWithPath: "/")), table)
+    }
 }

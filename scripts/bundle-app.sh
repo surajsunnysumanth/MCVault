@@ -57,7 +57,7 @@ fi
 # the executable.
 if [ -f "$ROOT/Resources/resolve/mcvault_send.py" ]; then
     mkdir -p "$DEST/Contents/Resources/resolve"
-    cp "$ROOT/Resources/resolve/mcvault_send.py" "$DEST/Contents/Resources/resolve/mcvault_send.py"
+    cp "$ROOT/Resources/resolve/mcvault_send.py" "$ROOT/Resources/resolve/mcraw_ofx.drx" "$DEST/Contents/Resources/resolve/"
 fi
 if [ -n "${MCVAULT_BUNDLED_ENGINE:-}" ]; then
     mkdir -p "$DEST/Contents/Resources/Engine"

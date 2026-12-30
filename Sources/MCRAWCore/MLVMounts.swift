@@ -87,9 +87,8 @@ public enum MLVMounts {
         return all.filter { $0.root.hasPrefix(root + "/") && table.contains(" on \($0.root) ") }
     }
 
-    /// One read of the kernel table for the whole list, instead of one per registry entry. `/sbin/mount`
-    /// can wedge on a dead FUSE mount, so it is run through `Tool.run`, which cannot block the caller.
-    static func mountTable() -> String { Tool.run("/sbin/mount", [], timeout: 5) }
+    /// One read of the kernel table for the whole list, instead of one per registry entry.
+    static func mountTable() -> String { MountRegistry.mountTable() }
 
     static func isLive(_ root: String) -> Bool {
         mountTable().contains(" on \(root) ")

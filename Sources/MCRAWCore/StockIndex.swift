@@ -12,12 +12,14 @@ public enum MediaOrigin: String, Sendable, Codable, CaseIterable {
     case stockCamera = "stock"
     /// Blackmagic Design's Camera app for phones.
     case blackmagicCamera = "blackmagic"
+    /// A MotionCam RAW recording inside a MOV, made by the MCRAW OFX app (see `MotionCamMovie`).
+    case mcrawMovie = "mcrawmov"
 }
 
 /// What a row is, for labels and the Media facet: kind and origin together, so a stock movie is never filed
 /// under DirectLog and a still is never counted as a clip with frames.
 public enum MediaFormat: String, Sendable, CaseIterable {
-    case mcraw, directLog, blackmagic, mlv, stockMovie, still
+    case mcraw, mcrawMovie, directLog, blackmagic, mlv, stockMovie, still
 }
 
 extension Clip {
@@ -33,6 +35,7 @@ extension Clip {
             case .stockCamera: return .stockMovie
             case .blackmagicCamera: return .blackmagic
             case .motionCam: return .directLog
+            case .mcrawMovie: return .mcrawMovie
             }
         }
     }

@@ -168,6 +168,10 @@ struct ActivityDock: View {
         if let send = model.resolveProgress {
             list.append(DockJob(id: "resolve", glyph: "arrow.right.square", label: "Resolve", detail: send.detail,
                                 file: send.item, fraction: send.fraction, spinning: send.fraction == nil))
+        } else if let run = model.sendRun, run.error != nil || !run.problems.isEmpty {
+            // A send with something to put right stays until the next one, so its sheet is one click away.
+            list.append(DockJob(id: "resolve", glyph: "exclamationmark.triangle", label: "Resolve",
+                                detail: run.error != nil ? "not sent" : "\(run.problems.count) to check", tone: .warning))
         }
         if model.mountingCount > 0 {
             if let p = model.mountProgress {
@@ -285,6 +289,9 @@ struct ActivityDock: View {
                         .allowsHitTesting(false)
                 }
             }
+        } else if job.id == "resolve", model.sendRun != nil {
+            Button { model.showsSendRun = true } label: { JobPill(job: job, full: full, hint: true) }
+                .buttonStyle(.plain)
         } else {
             JobPill(job: job, full: full)
         }

@@ -61,6 +61,11 @@ public enum ResolveSend {
         }
     }
 
+    /// Where MCRAW OFX goes on a clip. Resolve works through Fusion, then the Edit page's sizing and
+    /// stabilizer, then Color. So Stabilize only sees the RAW picture when the plug-in is in Fusion; on the Color
+    /// page the plug-in draws the RAW afterwards and the stabilizer has no effect.
+    public enum OFXPage: String, Sendable, Codable, CaseIterable { case color, fusion }
+
     public struct Item: Sendable, Codable {
         /// How the helper brings a source into Resolve. Written into the manifest so the Python side branches
         /// on what the source is, never on which of `pattern` / `path` happens to be set.
@@ -71,6 +76,9 @@ public enum ResolveSend {
             case movie
             /// One picture (a stock JPEG/PNG/HEIC): `path`, a short source range, no FPS, no audio.
             case still
+            /// One of MotionCam's movies (see `MotionCamMovie`): `path`, imported like any movie, then given the
+            /// MCRAW OFX plug-in, which reads the RAW. Nothing is mounted.
+            case ofxMovie
         }
 
         public var name: String
@@ -93,6 +101,9 @@ public enum ResolveSend {
         /// The source file a mounted sequence is served from, so the timeline's mounts can be brought back
         /// from the same copy later (see `MountSessions`). The helper ignores it.
         public var source: String?
+        /// For `ofxMovie`: the page the plug-in goes on, and the RAW's size, to tell a small picture from it.
+        public var ofxPage: OFXPage?
+        public var rawPixels: Int?
 
         public init(name: String, route: Route, pattern: String?, path: String?, start: Int, end: Int,
                     audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
@@ -124,6 +135,9 @@ public enum ResolveSend {
         public var useCurrentProject: Bool?
         /// Read-only probe: ask Resolve for its version and edition without creating a project.
         public var check: Bool?
+        /// Put each item in place of the same recording on this timeline of the open project, instead of
+        /// building a new timeline: how a clip MCRAW OFX could not open is swapped for its DNG frames.
+        public var replaceTimeline: String?
 
         public init(project: String, timeline: String, width: Int, height: Int, fps: String,
                     audioRate: Int, items: [Item], bin: String? = nil, useCurrentProject: Bool? = nil,
@@ -151,6 +165,8 @@ public enum ResolveSend {
     public struct Failure: Sendable, Decodable {
         public var name: String?
         public var error: String?
+        /// The clip is on the timeline, but MCRAW OFX does not show its RAW there.
+        public var plugin: Bool?
     }
 
     public struct Outcome: Sendable, Decodable {
@@ -242,9 +258,10 @@ public enum ResolveSend {
     /// the CLI both call this, so they send the same thing for every media kind.
     public static func manifest(for clips: [Clip], project: String, timeline: String,
                                 bin: String?, useCurrentProject: Bool,
-                                rotations: [Int64: Int] = [:]) throws -> Manifest {
+                                rotations: [Int64: Int] = [:],
+                                ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color) throws -> Manifest {
         try manifest(for: clips, project: project, timeline: timeline, bin: bin,
-                     useCurrentProject: useCurrentProject, rotations: rotations,
+                     useCurrentProject: useCurrentProject, rotations: rotations, ofx: ofx, ofxPage: ofxPage,
                      rawMountPoints: MountRegistry.liveMountPoints)
     }
 
@@ -264,6 +281,7 @@ public enum ResolveSend {
     /// for a FUSE mount, which they cannot make.
     static func manifest(for clips: [Clip], project: String, timeline: String,
                          bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
+                         ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
                          rawMountPoints: () -> [URL]) throws -> Manifest {
         let clips = chronological(clips)
         var items: [Item] = []
@@ -283,6 +301,26 @@ public enum ResolveSend {
             let zoomY = sy > sx ? Double(sy) / Double(sx) : 1.0
             let clipFPS = clip.fps.flatMap { $0 > 0 ? $0 : nil } ?? baseFPS
             let fps = String(format: "%g", clipFPS)
+
+            // RAW clips going by MotionCam's plug-in: the MOV beside the clip, or the clip when it is one.
+            if let movie = ofx[clip.id]?.path ?? (clip.format == .mcrawMovie ? clip.path : nil) {
+                guard FileManager.default.fileExists(atPath: movie) else {
+                    throw Err.failed("\((movie as NSString).lastPathComponent) is not on disk.")
+                }
+                let frames = ofx[clip.id]?.frameCount ?? clip.numFrames
+                guard frames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
+                width = max(width, clip.width)
+                height = max(height, clip.height)
+                var item = Item(name: stem, route: .ofxMovie, pattern: nil, path: movie, start: 0, end: frames - 1,
+                                audio: nil, zoomX: 1, zoomY: 1, fps: fps,
+                                // None: the plug-in turns the picture itself, by the RAW's own orientation.
+                                rotation: 0)
+                item.ofxPage = ofxPage
+                item.rawPixels = clip.width * clip.height
+                item.review = Review(clip)
+                items.append(item)
+                continue
+            }
 
             switch clip.kind {
             case .still:
@@ -399,10 +437,46 @@ public enum ResolveSend {
             let n = Int(line.dropFirst("setting zoom and rotation on ".count).prefix { $0.isNumber })
             return Step(stage: "sizing", total: n)
         }
+        if line.hasPrefix("plug-in "), let (a, b) = count(line.dropFirst("plug-in ".count)) {
+            return Step(stage: "adding MCRAW OFX", done: a, total: b)
+        }
+        if line.hasPrefix("checking "), let (a, b) = count(line.dropFirst("checking ".count)) {
+            return Step(stage: "checking RAW", done: a, total: b)
+        }
         if line.hasPrefix("sound "), let (a, b) = count(line.dropFirst("sound ".count)) {
             return Step(stage: "placing sound", done: a, total: b)
         }
         return nil
+    }
+
+    /// The parts of a send, in the order they happen: what a person can follow, coarser than `Step`.
+    public enum Phase: Int, Sendable, CaseIterable {
+        case mount, importing, timeline, plugin, check, sound
+
+        /// The part a reported stage belongs to.
+        public init(stage: String) {
+            switch stage {
+            case "checking mounts", "mounting", "mounting MLV": self = .mount
+            case "building the timeline", "sizing": self = .timeline
+            case "adding MCRAW OFX": self = .plugin
+            case "checking RAW": self = .check
+            case "placing sound": self = .sound
+            default: self = .importing
+            }
+        }
+
+        /// The parts a send has. Only a mounted clip brings a sound file of its own, and only Fusion says which
+        /// RAW the plug-in opened.
+        public static func parts(mounts: Bool, plugin: Bool, page: OFXPage) -> [Phase] {
+            allCases.filter { part in
+                switch part {
+                case .mount, .sound: mounts
+                case .plugin: plugin
+                case .check: plugin && page == .fusion
+                case .importing, .timeline: true
+                }
+            }
+        }
     }
 
     public static func send(_ manifest: Manifest, timeout: TimeInterval = 300,

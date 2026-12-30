@@ -57,7 +57,7 @@ struct ExpandedPlayerSheet: View {
         switch clip.format {
         case .still: return .still
         case .directLog, .blackmagic: return clip.logProfile == nil ? .movie : .live
-        case .stockMovie: return .movie
+        case .stockMovie, .mcrawMovie: return .movie
         case .mcraw, .mlv: return .live
         }
     }
