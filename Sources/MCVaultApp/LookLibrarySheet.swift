@@ -85,17 +85,14 @@ struct LookDropdown: View {
 }
 
 /// The look picker: Standard, Log, then the user's looks grouped by family, each with its colours. Opened from
-/// the header's look key and the expanded player's status row; both change the same app-wide `previewLook`.
+/// the header's look key; changes the app-wide `previewLook`. A clip's own look is chosen in Develop.
 struct LookPicker: View {
     static let width: CGFloat = 348
     @ObservedObject var model: LibraryModel
-    /// False inside a sheet (the expanded player): the library is a sheet too, and only one can be up.
-    var showsManage = true
     var listHeight: CGFloat = 300
     var onDone: () -> Void = {}
 
     var body: some View {
-        let groups = LookGroups.make(model.userLooks)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 HWIconView(icon: .look, size: 20).foregroundStyle(HW.lamp)
@@ -115,55 +112,20 @@ struct LookPicker: View {
             }
             .screen()
 
-            Text("Your looks").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
-                .padding(.leading, 4)
-                .padding(.bottom, -3)
-            if model.userLooks.isEmpty {
-                Text("None yet. Add a .cube file made for Apple Log.")
-                    .font(Theme.Typography.system(12))
-                    .foregroundStyle(HW.ink2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(13)
-                    .screen()
-            } else {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(groups, id: \.title) { group in
-                            if groups.count > 1 || group.title != LookGroups.ungrouped {
-                                HStack {
-                                    Text(group.title).lineLimit(1)
-                                    Spacer(minLength: 6)
-                                    Text("\(group.looks.count)")
-                                }
-                                .font(Theme.Typography.mono(11))
-                                .foregroundStyle(HW.lampDim)
-                                .padding(.horizontal, 12)
-                                .frame(height: 26)
-                                .background(HW.screenRow.opacity(0.6))
-                            }
-                            ForEach(group.looks) { look in
-                                userRow(look)
-                                if look.id != group.looks.last?.id { ScreenRule() }
-                            }
-                        }
-                    }
-                }
-                .scrollIndicators(.automatic)
-                .frame(maxHeight: listHeight)
-                .fixedSize(horizontal: false, vertical: true)
-                .screen()
+            UserLookList(model: model, chosen: model.previewLook.userID, listHeight: listHeight) { look in
+                model.previewLook = .user(look.id)
+                onDone()
             }
 
-            if showsManage {
-                HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks") {
-                    onDone()
-                    // The picker must be gone before a sheet can attach to the window.
-                    DispatchQueue.main.async { model.showLookLibrary = true }
-                }
+            HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks") {
+                onDone()
+                // The picker must be gone before a sheet can attach to the window.
+                DispatchQueue.main.async { model.showLookLibrary = true }
             }
-            Text("Stills, proxies and Resolve keep the standard look.")
+            Text("A clip with a look or film of its own keeps it. Stills, proxies and Resolve keep the standard look.")
                 .font(Theme.Typography.system(12))
                 .foregroundStyle(HW.ink2)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 4)
         }
         .padding(12)
@@ -213,15 +175,66 @@ struct LookPicker: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
+}
+
+/// The user's looks by family, one of them chosen. For the library's look and for a clip's own.
+struct UserLookList: View {
+    @ObservedObject var model: LibraryModel
+    let chosen: String?
+    var listHeight: CGFloat = 300
+    let choose: (UserLook) -> Void
+
+    var body: some View {
+        let groups = LookGroups.make(model.userLooks)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Your looks").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
+                .padding(.leading, 4)
+                .padding(.bottom, -3)
+            if model.userLooks.isEmpty {
+                Text("None yet. Add a .cube file made for Apple Log.")
+                    .font(Theme.Typography.system(12))
+                    .foregroundStyle(HW.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(13)
+                    .screen()
+            } else {
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(groups, id: \.title) { group in
+                            if groups.count > 1 || group.title != LookGroups.ungrouped {
+                                HStack {
+                                    Text(group.title).lineLimit(1)
+                                    Spacer(minLength: 6)
+                                    Text("\(group.looks.count)")
+                                }
+                                .font(Theme.Typography.mono(11))
+                                .foregroundStyle(HW.lampDim)
+                                .padding(.horizontal, 12)
+                                .frame(height: 26)
+                                .background(HW.screenRow.opacity(0.6))
+                            }
+                            ForEach(group.looks) { look in
+                                userRow(look)
+                                if look.id != group.looks.last?.id { ScreenRule() }
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.automatic)
+                .frame(maxHeight: listHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .screen()
+            }
+        }
+    }
 
     private func userRow(_ look: UserLook) -> some View {
-        let on = model.previewLook == .user(look.id)
+        let on = chosen == look.id
         let present = model.lookLibrary.isPresent(look)
         let usable = look.isSelectable && present
         return Button {
             guard usable else { return }
-            model.previewLook = .user(look.id)
-            onDone()
+            choose(look)
         } label: {
             HStack(spacing: 11) {
                 GraphiteRadio(on: on)
@@ -249,6 +262,27 @@ struct LookPicker: View {
         .hint(!present ? "The copy is missing from ~/.mcvault/looks. Remove it in Manage Looks… and add it again."
               : look.disabledReason ?? "\(look.name): \(look.sourceLine), \(look.size)³ nodes.")
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Under the Look key in Develop: this clip's look.
+struct ClipLooks: View {
+    @ObservedObject var model: LibraryModel
+    @ObservedObject var develop: DevelopState
+    let manage: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            UserLookList(model: model, chosen: develop.lookID) { look in
+                develop.choose(look: look.id)
+                onDone()
+            }
+            HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks", action: manage)
+        }
+        .padding(12)
+        .frame(width: LookPicker.width)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -281,6 +315,7 @@ enum LookGroups {
 struct LookSwatchView: View {
     let look: UserLook
     @ObservedObject var model: LibraryModel
+    var width: CGFloat = 56
     @State private var colours: (ramp: [[Double]], hues: [[Double]])?
 
     var body: some View {
@@ -300,7 +335,7 @@ struct LookSwatchView: View {
                 ctx.fill(Path(CGRect(x: CGFloat(i) * hw, y: half, width: hw + 0.5, height: half)), with: colour(c))
             }
         }
-        .frame(width: 56, height: 20)
+        .frame(width: width, height: 20)
         .background(shape.fill(Color.black))
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.Surface.hairline, lineWidth: Theme.Layout.stroke))

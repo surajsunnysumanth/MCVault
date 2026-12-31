@@ -34,12 +34,16 @@ struct ExpandedPlayerSheet: View {
     @State private var scrub: Int?
     @State private var halfSize = false
     @AppStorage("expandedViewerTab") private var tabChoice = Tab.review.rawValue
-    @State private var showLooks = false
     @State private var showExport = false
     @State private var zoom: Double?          // nil: fit; else image pixels per screen pixel (1 = 100%)
     @State private var focus = CGPoint(x: 0.5, y: 0.5)
     /// Mirrors `DevelopState.picking`, so a slider drag does not redraw the whole sheet.
     @State private var picking = false
+    /// Whether the picture is shown flat, or before its grade. Mirrored for the same reason.
+    @State private var flat = false
+    @State private var before = false
+    /// Whether the film has one of its slow effects on.
+    @State private var filmEffects = false
     @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     init(request: ExpandedPlayerRequest, model: LibraryModel) {
@@ -128,21 +132,35 @@ struct ExpandedPlayerSheet: View {
         .onAppear {
             live.isMuted = muted
             sound.isMuted = muted
+            // The library on Log opens on Log.
+            flat = model.previewLook == .log
+            model.develop.showLog = flat
             // Review acts on the selection: make it this clip and only this one.
             if model.selection != clip.id || model.selectedIds.count > 1 { model.selectOnly(clip.id) }
             open()
         }
         .onChange(of: muted) { _, new in live.isMuted = new; sound.isMuted = new }
-        .onChange(of: halfSize) { _, _ in if media == .live { start() } }
+        .onChange(of: halfSize) { _, _ in if media == .live { live.resize(maxWidth: playWidth) } }
         // The look is app-wide: a change made here, in the toolbar or in the inspector re-renders this
         // player too (live on Metal, or a re-decode of the frame on screen), through the clip's grade.
-        .onChange(of: model.activeLook) { _, new in
-            if media == .live { live.look = develops ? model.develop.look(for: clip, fallback: new, inDevelop: true) : new }
-        }
+        .onChange(of: model.activeLook) { _, _ in if media == .live { live.look = liveLook } }
+        .onChange(of: flat) { _, _ in if media == .live, !develops { live.look = liveLook } }
+        .onReceive(model.develop.$showLog) { flat = $0 }
+        .onReceive(model.develop.$showBefore) { before = $0 }
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
         .onReceive(model.develop.$picking) { picking = $0 }
+        .onReceive(model.develop.$grade.combineLatest(FilmShelf.shared.$status).map { g, _ in g.activeFilm }) { filmChanged($0) }
         .onChange(of: tabChoice) { _, _ in model.develop.setPicking(false) }
-        .onDisappear { close() }
+        .onDisappear { close(); model.develop.showLog = false }
+    }
+
+    private func filmChanged(_ film: Film?) {
+        let shown = film.flatMap { FilmShelf.shared.trouble(with: $0) == nil ? $0 : nil }
+        live.fullWhenPaused = shown != nil
+        let effects = shown?.hasEffects ?? false
+        guard filmEffects != effects else { return }
+        filmEffects = effects
+        if effects { halfSize = true }   // none of them keeps up at full size
     }
 
     // MARK: side column
@@ -162,7 +180,7 @@ struct ExpandedPlayerSheet: View {
                     }
                 }
             case .develop:
-                DevelopPanel(clip: clip, model: model, develop: model.develop)
+                DevelopPanel(clip: clip, model: model, develop: model.develop, half: halfSize)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -238,11 +256,14 @@ struct ExpandedPlayerSheet: View {
         still = nil
     }
 
+    /// Of the picture as it is shown, so an upright clip is halved from its short side.
+    private var playWidth: Int { halfSize ? max(320, (rotation % 180 == 0 ? clip.width : clip.height) / 2) : 0 }
+
     private func start() {
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation,
-                  look: develops ? model.develop.look(for: clip, fallback: model.activeLook, inDevelop: true) : model.activeLook,
-                  maxWidth: halfSize ? max(320, clip.width / 2) : 0, input: clip.logProfile)
+                  look: liveLook,
+                  maxWidth: playWidth, input: clip.logProfile)
     }
 
     /// The CST for a DirectLog recording, unless LOG is showing; a stock movie plays as recorded.
@@ -316,6 +337,7 @@ struct ExpandedPlayerSheet: View {
                     .strokeBorder(HW.screenEdge, lineWidth: 1))
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.11)).offset(y: 1))
                 .overlay(alignment: .top) { if picking { pickerHint.padding(10) } }
+                .overlay(alignment: .topLeading) { if media == .live, flat || before { viewTag(flat ? "LOG" : "BEFORE").padding(12).allowsHitTesting(false) } }
                 .padding(.horizontal, 22)
 
             VStack(spacing: 10) {
@@ -405,7 +427,7 @@ struct ExpandedPlayerSheet: View {
                     live.seek(to: 0)   // paused, so it rests on the frame it finds
                 }
                 soundKey
-                lookKey.padding(.leading, 8)
+                logKey.padding(.leading, 8)
             case .movie:
                 playKey(playing: movie.playing, ended: movie.finished) {
                     if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: 0); return }
@@ -436,7 +458,7 @@ struct ExpandedPlayerSheet: View {
                             .popover(isPresented: $showExport, arrowEdge: .top) {
                                 ExportOptionsView(count: 1, onExport: {
                                     showExport = false
-                                    if live.isPlaying { live.pause() }   // one decoder at a time
+                                    live.pause()   // one decoder at a time
                                     model.exportGraded([clip.id])
                                 }, onCancel: { showExport = false })
                             }
@@ -547,16 +569,23 @@ struct ExpandedPlayerSheet: View {
         .screen()
     }
 
-    /// The look in use, on the same key as the Library's, opening the same picker.
-    private var lookKey: some View {
-        let look = model.activeLook
-        return HWWordKey(title: model.activeUserLookName ?? look.name, icon: .look, help: look.notice ?? "Choose a look. Changes playback only.", height: 32) {
-            showLooks = true
+    /// The clip flat, as recorded. A view, not a look: nothing about the clip changes.
+    private var logKey: some View {
+        HWWordKey(title: "Log", help: flat ? "Back to the clip's colour" : "See the flat picture, as recorded. Only a way to look at it", on: flat, height: 32) {
+            model.develop.showLog.toggle()
         }
-        .frame(maxWidth: 220, alignment: .leading)
-        .popover(isPresented: $showLooks, arrowEdge: .top) {
-            LookPicker(model: model, showsManage: false) { showLooks = false }.hwPopover()
-        }
+    }
+
+    /// Over the picture while it is not the clip as it will be exported.
+    private func viewTag(_ text: String) -> some View {
+        DotText(text: text, pitch: 2, ghosts: false).padding(.horizontal, 10).frame(height: 28).screen()
+            .accessibilityLabel(text == "LOG" ? "Showing the flat log picture" : "Showing the clip before its grade")
+    }
+
+    /// What the live player shows now.
+    private var liveLook: ResolvedLook {
+        develops ? model.develop.look(for: clip, fallback: model.activeLook, inDevelop: true)
+            : flat ? ResolvedLook.flatLog() ?? .log : model.activeLook.source == .log ? .standard : model.activeLook
     }
 }
 

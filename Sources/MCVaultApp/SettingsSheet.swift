@@ -2,13 +2,21 @@ import AppKit
 import MCRAWCore
 import SwiftUI
 
-/// Settings (⌘,): where exports land, the app and its decoder, and the cache.
+/// Settings (⌘,), in three pages: what a person changes, what MCVault runs and found on this Mac, and the cache.
 ///
-/// Exports come first because they are what a person changes; the rest is checked now and then. The cache
-/// sizes are read on demand rather than kept in the model, because a number that silently goes stale is worse
+/// The cache sizes are read on demand rather than kept in the model, because a number that silently goes stale is worse
 /// than a quarter-second wait, and this sheet is opened rarely.
 struct SettingsSheet: View {
+    enum Page: String, CaseIterable {
+        case general, plugins, storage
+        var title: String { switch self { case .general: "General"; case .plugins: "App and plug-ins"; case .storage: "Storage" } }
+    }
+
     @ObservedObject var model: LibraryModel
+    @ObservedObject private var shelf = FilmShelf.shared
+    @State var page = Page.general
+    @State private var filmVersion = FilmPlugin.installedVersion
+    @State private var ofxVersion = MotionCamMovie.pluginVersion
     @Environment(\.dismiss) private var dismiss
     @State private var report: CacheReport?
     @State private var busy = false
@@ -20,15 +28,22 @@ struct SettingsSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetTitle(icon: .gear, title: "Settings", note: model.appVersion).padding(.bottom, 18)
+            SheetTitle(icon: .gear, title: "Settings", note: model.appVersion).padding(.bottom, 14)
+            ApertureSegmented(options: Page.allCases.map { ($0, $0.title) }, selection: $page, height: 32,
+                              segmentWidth: (620 - 44 - 8) / 3)
+                .padding(.bottom, 18)
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 20) {
-                    exports
-                    appAndDecoder
-                    storage
+                    switch page {
+                    case .general: exports; opening
+                    case .plugins: appAndDecoder; plugins
+                    case .storage: storage; troubleshooting
+                    }
                 }
             }
+            .id(page)
+            .frame(maxHeight: .infinity, alignment: .top)
 
             HStack {
                 if !message.isEmpty {
@@ -50,6 +65,7 @@ struct SettingsSheet: View {
             measure()
             model.checkForUpdates()
         }
+        .onChange(of: page) { _, _ in message = "" }
     }
 
     // MARK: exports
@@ -67,8 +83,26 @@ struct SettingsSheet: View {
                                   height: 28, segmentWidth: 94)
             }
         } note: {
-            Text("If a chosen folder is not available, because its drive is unplugged, the file is saved next to the "
-                 + "clip and the status bar says so.")
+            Text("If a chosen folder’s drive is unplugged, the file is saved next to the clip and the status bar says so.")
+        }
+    }
+
+    // MARK: opening raw clips
+
+    private var opening: some View {
+        let there = ofxVersion != nil || MotionCamMovie.pluginInstalled, now = there ? model.openAs : .dng
+        return Board(title: "Opening raw clips in Resolve") {
+            VStack(spacing: 0) {
+                BoardChoice(title: "Grade", detail: "MCRAW OFX on the Color page. The fastest to render", on: now == .grade, first: true) { model.openAs = .grade }
+                    .disabled(!there)
+                BoardChoice(title: "Stabilize, then grade", detail: "MCRAW OFX on the Fusion page", on: now == .stabilize) { model.openAs = .stabilize }
+                    .disabled(!there)
+                // Without the plug-in this is the only one, and choosing it would lose the earlier choice.
+                BoardChoice(title: "DNG frames", detail: "Mounts the clips. Works without the plug-in", on: now == .dng) { if there { model.openAs = .dng } }
+            }
+        } note: {
+            Text(there ? "The Send window starts on this. You can still change it for one send."
+                 : "The first two need MCRAW OFX, which is not installed. Your earlier choice comes back with it.")
         }
     }
 
@@ -140,16 +174,56 @@ struct SettingsSheet: View {
         } note: {
             VStack(alignment: .leading, spacing: 5) {
                 if !model.engineStatus.isEmpty { Text(model.engineStatus).foregroundStyle(HW.ink) }
-                Text("RAW playback, exports and proxies need the free mcraw4vulkan decoder. Installing it here keeps it "
-                     + "in MCVault’s own folder and needs no password.")
+                Text(model.engineInUse == nil
+                     ? "The decoder plays raw clips and makes exports, proxies and mounts. It is free, goes in MCVault’s own folder and needs no password."
+                     : "The decoder plays raw clips and makes exports, proxies and mounts.")
             }
+        }
+    }
+
+    // MARK: plug-ins
+
+    private var plugins: some View {
+        let film: (text: String, amber: Bool) = switch shelf.status {
+        case .missing: ("Not installed", true)
+        case .stopped: ("\(filmVersion.map { $0 + " · " } ?? "")turned off after it stopped working", true)
+        case .installed, .ready: ("\(filmVersion.map { $0 + " · " } ?? "")film stocks in Develop and exports", false)
+        }
+        return Board(title: "Plug-ins") {
+            BoardRow(title: "Spektrafilm", detail: film.text, tone: film.amber ? HW.amber : HW.lampDim, first: true) {
+                if shelf.status == .missing {
+                    HWWordKey(title: "Get Spektrafilm", height: 26) { NSWorkspace.shared.open(PlugInPages.spektrafilm) }
+                } else if shelf.trouble == .stopped {
+                    HWWordKey(title: "Try again", height: 26) { shelf.check() }.disabled(shelf.checking)
+                }
+            }
+            BoardRow(title: "MCRAW OFX", detail: MotionCamMovie.pluginInstalled ? "\(ofxVersion.map { $0 + " · " } ?? "")opens raw clips in Resolve" : "Not installed",
+                     tone: MotionCamMovie.pluginInstalled ? HW.lampDim : HW.amber) {
+                if !MotionCamMovie.pluginInstalled {
+                    HWWordKey(title: "Get MCRAW OFX", height: 26) { NSWorkspace.shared.open(PlugInPages.mcrawOFX) }
+                }
+            }
+            BoardRow(title: "Folder", detail: "/Library/OFX/Plugins") {
+                HWWordKey(title: "Check again", help: "Look for the plug-ins again", height: 26) {
+                    shelf.check()
+                    filmVersion = FilmPlugin.installedVersion
+                    ofxVersion = MotionCamMovie.pluginVersion
+                }
+                .disabled(shelf.checking)
+            }
+        } note: {
+            Text("Both are optional. MCVault uses the plug-ins installed for Resolve, so there is only one copy to keep up to date.")
         }
     }
 
     private var engineNote: String {
         guard let engine = model.engineInUse else { return "Not installed: RAW clips can be listed but not played" }
-        return "mcraw4vulkan \(engine.version ?? "unknown") · "
-            + (engine.source == "managed" ? "installed by MCVault" : "installed by another installer")
+        let from: String = switch engine.source {
+        case "managed": "installed by MCVault"
+        case "bundled": "built into \(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "MCVault")"
+        default: "installed by another installer"
+        }
+        return "mcraw4vulkan \(engine.version ?? "unknown") · " + from
     }
 
     // MARK: storage
@@ -190,6 +264,21 @@ struct SettingsSheet: View {
                 }
                 .disabled(busy || (report?.posterCount ?? 0) == 0)
             }
+        } note: {
+            Text("Posters can always be made again. The catalogue, looks, move journal and offload receipts are never "
+                 + "touched: they are the only copy of what you made.")
+        }
+    }
+
+    private var troubleshooting: some View {
+        Board(title: "Troubleshooting") {
+            BoardRow(title: "Write frame dumps on preview", detail: "Only when someone asks you for one", first: true) {
+                Toggle("", isOn: Binding(get: { dumpFrames },
+                                         set: { dumpFrames = $0; UserDefaults.standard.set($0, forKey: "dumpFrames") }))
+                    .toggleStyle(HWSwitchStyle())
+                    .labelsHidden()
+                    .accessibilityLabel("Write frame dumps on preview")
+            }
             BoardRow(title: "Frame dumps", detail: report.map { "\($0.dumpCount) files · \(model.bytes($0.dumpBytes))" } ?? "Measuring…") {
                 HWWordKey(title: "Clear", height: 26) {
                     run {
@@ -199,16 +288,6 @@ struct SettingsSheet: View {
                 }
                 .disabled(busy || (report?.dumpCount ?? 0) == 0)
             }
-            BoardRow(title: "Write frame dumps on preview", detail: "For finding faults") {
-                Toggle("", isOn: Binding(get: { dumpFrames },
-                                         set: { dumpFrames = $0; UserDefaults.standard.set($0, forKey: "dumpFrames") }))
-                    .toggleStyle(HWSwitchStyle())
-                    .labelsHidden()
-                    .accessibilityLabel("Write frame dumps on preview")
-            }
-        } note: {
-            Text("Posters can always be made again. The catalogue, looks, move journal and offload receipts are never "
-                 + "touched: they are the only copy of what you made.")
         }
     }
 

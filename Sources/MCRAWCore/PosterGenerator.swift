@@ -66,7 +66,9 @@ public enum PosterGenerator {
 
         let src = LiveFrameSource()
         // A grade's regional stage runs only on the GPU; everything else keeps the ffmpeg chain.
-        src.renderer = look?.local == nil && !gradedMovie ? .ffmpeg : .metal
+        src.filmEngine = .swatches
+        src.filmIsRequired = true   // a poster is kept: never one that only looks finished
+        src.renderer = look?.local == nil && look?.film == nil && !gradedMovie ? .ffmpeg : .metal
         let lock = NSLock()
         var captured: Data?
         var index = 0

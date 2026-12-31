@@ -124,6 +124,10 @@ public struct MotionCamMovie: Sendable, Equatable {
 
     /// Whether the plug-in is installed where Resolve looks for it.
     public static var pluginInstalled: Bool {
-        FileManager.default.fileExists(atPath: "/Library/OFX/Plugins/MCRAWLoader.ofx.bundle")
+        pretendInstalled ?? FileManager.default.fileExists(atPath: plugin.path)
     }
+    public static var pluginVersion: String? { pluginInstalled ? PlugInFile.version(of: plugin) : nil }
+    static let plugin = URL(fileURLWithPath: "/Library/OFX/Plugins/MCRAWLoader.ofx.bundle")
+    /// Snapshots and tests: shown instead of what is on this Mac.
+    nonisolated(unsafe) public static var pretendInstalled: Bool?
 }

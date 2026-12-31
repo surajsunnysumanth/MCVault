@@ -88,6 +88,28 @@ public enum Engine {
         return nil
     }
 
+    /// Whether this engine can begin at any frame (`pipe --start-frame N`), which makes a seek take a moment rather
+    /// than as long as the frames before it. Asked of the engine itself, once for each copy of it.
+    public static func startsAnywhere(_ executable: URL) -> Bool {
+        let file = executable.resolvingSymlinksInPath().path
+        let made = (try? FileManager.default.attributesOfItem(atPath: file))?[.modificationDate] as? Date
+        let key = "\(file)|\(made?.timeIntervalSince1970 ?? 0)"
+        answersLock.lock(); defer { answersLock.unlock() }
+        if let known = answers[key] { return known }
+        let p = Process(), out = Pipe()
+        p.executableURL = executable
+        p.arguments = ["pipe", "--help"]
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        answers[key] = text.contains("--start-frame")
+        return answers[key]!
+    }
+    private static let answersLock = NSLock()
+    nonisolated(unsafe) private static var answers: [String: Bool] = [:]
+
     public enum Source: String, Sendable {
         case managed, system, environment, bundled
     }

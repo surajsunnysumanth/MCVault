@@ -165,7 +165,7 @@ public final class LiveFrameSource {
         look = new
         guard let metal, activeRenderer == .metal, let url = new.cubeURL(),
               let table = try? LookTableCache.table(for: url) else { return false }
-        do { try metal.setLook(table: table, analytic: new.analytic, local: new.local) } catch { return false }
+        do { try metal.setLook(table: table, analytic: new.analytic, local: new.local, film: new.film) } catch { return false }
         return true
     }
 
@@ -175,6 +175,10 @@ public final class LiveFrameSource {
     public var tap: FrameTap?
     /// False skips fetching a movie's sound (a caller that has it already, or wants one frame).
     public var wantsMovieSound = true
+    /// Which plug-in process draws a film. Set before `start`.
+    public var filmEngine = FilmEngine.preview
+    /// True: a film that cannot be drawn is an error rather than a picture without it.
+    public var filmIsRequired = false
 
     /// A movie can only play tables built for its own log. Standard and Log are Apple Log tables, so they
     /// become the clip's plain conversion; a grade's table is already built for it.
@@ -268,6 +272,9 @@ public final class LiveFrameSource {
         var value: String { lock.lock(); defer { lock.unlock() }; return text }
     }
 
+    /// Whether a raw clip can be opened at any frame at once.
+    public static var startsAnywhere: Bool { Engine.resolve().map { Engine.startsAnywhere($0.executable) } ?? false }
+
     /// Source geometry and rate, straight from mcraw4vulkan without decoding any frames.
     public static func probe(path: String) throws -> (width: Int, height: Int, fps: Double, frames: Int) {
         let p = Process()
@@ -316,10 +323,10 @@ public final class LiveFrameSource {
             self.look = movieLook(.standard)
             lookFellBack = true
         }
-        // Frames before `startFrame` are decoded and discarded by the filter, so the first delivered
-        // frame carries the right index and PTS. Cheaper than it sounds for scrubbing: the cost is one
-        // sequential decode up to that point, not a random access.
+        // An engine that can begins at `startFrame`. With another, the frames before it are decoded and discarded,
+        // so the first delivered frame carries the right index and PTS either way.
         let seek = max(0, startFrame)
+        let jumps = input == nil && seek > 0 && Self.startsAnywhere
         frameIndex = seek
 
         let movieTool = Tool.locate("ffmpeg")
@@ -373,7 +380,7 @@ public final class LiveFrameSource {
         let link = Pipe()
         let dump = Process()
         dump.executableURL = URL(fileURLWithPath: Self.mcraw4vulkan)
-        dump.arguments = ["pipe", "--gpu", path]
+        dump.arguments = ["pipe", "--gpu"] + (jumps ? ["--start-frame", "\(seek)"] : []) + [path]
         dump.currentDirectoryURL = work          // the audio sidecar WAV lands here, not in ~/
         dump.standardOutput = link
         // The decoder's stderr is its only account of a container it refuses; it used to go to
@@ -391,7 +398,7 @@ public final class LiveFrameSource {
             "-s", "\(width)x\(height)",
             "-framerate", String(format: "%.6f", fps > 1 ? fps : 24),
             "-i", "pipe:0",
-            "-vf", (seek > 0 ? "select='gte(n\\,\(seek))'," : "")
+            "-vf", (seek > 0 && !jumps ? "select='gte(n\\,\(seek))'," : "")
                 + Self.filterChain(rotation: rotated, width: outW, height: outH, look: self.look,
                                    recovery: highlightRecovery),
         ] + (frameCount > 0 ? ["-frames:v", "\(max(0, frameCount - seek))"] : []) + [
@@ -479,12 +486,14 @@ public final class LiveFrameSource {
                                               outWidth: outW, outHeight: outH, rotation: rotation,
                                               table: table, analytic: look.analytic,
                                               recovery: look.analytic ? highlightRecovery : 0, local: look.local,
-                                              input: input)
+                                              input: input, film: look.film)
+        renderer.filmEngine = filmEngine
+        renderer.filmIsRequired = filmIsRequired
         let slots = try (0 ..< Self.metalSlots).map { _ in try renderer.makeSlot() }
 
         let link = Pipe()
         let dump = Process()
-        // The engine streams from the top, so frames before the target are read and dropped. ffmpeg seeks.
+        // ffmpeg seeks, and so does an engine that can. Another streams from the top, and the frames before are read and dropped.
         let startedAt = seek
         var seek = seek, frameCount = frameCount
         if input != nil {
@@ -497,6 +506,11 @@ public final class LiveFrameSource {
         } else {
             dump.executableURL = URL(fileURLWithPath: Self.mcraw4vulkan)
             dump.arguments = ["pipe", "--gpu", path]
+            if seek > 0, Self.startsAnywhere {
+                dump.arguments = ["pipe", "--gpu", "--start-frame", "\(seek)", path]
+                if frameCount > 0 { frameCount = max(1, frameCount - seek) }
+                seek = 0
+            }
         }
         dump.currentDirectoryURL = run.work
         dump.standardOutput = link
@@ -540,7 +554,7 @@ public final class LiveFrameSource {
                 // delivered frame, so no slot is still on the GPU.
                 if raw <= skip { free.signal(); continue }
                 let pending: MetalFrameRenderer.Pending
-                do { pending = try renderer.render(slot) } catch {
+                do { pending = try renderer.render(slot, frame: startedAt + raw - skip - 1) } catch {
                     let message = "\(error)"
                     deliver.async { failed = true; if !self.stopped { self.onError?(message) } }
                     free.signal()

@@ -34,12 +34,15 @@ extension Catalog {
     public func gradedFingerprints() throws -> Set<String> {
         try createGradesTable()
         var st: OpaquePointer?
-        guard sqlite3_prepare_v2(db, "SELECT fingerprint FROM grades", -1, &st, nil) == SQLITE_OK
+        guard sqlite3_prepare_v2(db, "SELECT fingerprint, payload FROM grades", -1, &st, nil) == SQLITE_OK
         else { throw Err.prepare("list grades") }
         defer { sqlite3_finalize(st) }
         var out = Set<String>()
         while sqlite3_step(st) == SQLITE_ROW {
-            if let c = sqlite3_column_text(st, 0) { out.insert(String(cString: c)) }
+            guard let c = sqlite3_column_text(st, 0) else { continue }
+            // A row may hold only what a clip remembers of a film or look it is not on.
+            if let p = sqlite3_column_text(st, 1), (try? Grade.decode(payload: String(cString: p)))?.isDefault == true { continue }
+            out.insert(String(cString: c))
         }
         return out
     }
@@ -74,7 +77,7 @@ extension Catalog {
         try createGradesTable()
         let stored = grade?.clamped()
         var st: OpaquePointer?
-        if let stored, !stored.isDefault {
+        if let stored, stored != Grade() {
             let sql = """
                 INSERT INTO grades (fingerprint, payload, updated_at) VALUES (?, ?, ?)
                 ON CONFLICT(fingerprint) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at

@@ -19,7 +19,13 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         case standard
     }
 
+    /// What gives the clip its colour.
+    public enum Finish: String, Codable, Sendable, CaseIterable { case standard, look, film }
+
     public var version = Grade.currentVersion
+    /// This clip's own choice. Nil follows the look the library plays. `lookID`, `lookStrength` and `film` stay when another
+    /// is chosen, so that going back finds them as they were.
+    public var finish: Finish?
     /// New grades start raw. Grades stored before there was a choice decode as `.standard`, so they keep the
     /// picture they were made on.
     public var base: Base = .raw
@@ -48,10 +54,33 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
     /// 0…1. Neutralises colour in clipped highlights while the grade pulls them down (S2: the decoder leaves
     /// raw-clipped areas as a purple plateau that Exposure and Highlights would otherwise expose).
     public var neutraliseClipped: Double = 1
-    /// `UserLook.id`; nil is the standard look.
+    /// `UserLook.id`, for `Finish.look`.
     public var lookID: String?
     /// 0…1, a mix between the standard look and `lookID`.
     public var lookStrength: Double = 1
+    /// The film last chosen for this clip, for `Finish.film`.
+    public var film: Film?
+
+    /// The film this clip is seen through; nil is none.
+    public var activeFilm: Film? { finish == .film ? film : nil }
+
+    /// Without what is only remembered: two grades that are equal here give the same picture.
+    public var active: Grade {
+        var g = self
+        if finish == .film, film == nil { g.finish = .standard }
+        if finish == .look, lookID == nil { g.finish = .standard }
+        if g.finish != .film { g.film = nil }
+        if g.finish != .look { g.lookID = nil }
+        if g.finish == .standard || g.finish == .film { g.lookStrength = 1 }
+        return g
+    }
+
+    /// What is played and exported while the library plays the look `library` (nil: the standard one).
+    public func resolved(library: String?) -> Grade {
+        var g = self
+        if g.finish == nil { g.finish = library == nil ? .standard : .look; g.lookID = library }
+        return g.active
+    }
 
     public init() {}
 
@@ -60,7 +89,15 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
     public static let temperatureRange = 2000.0 ... 12000.0
     public static let tintRange = -150.0 ... 150.0
 
-    public var isDefault: Bool { self == Grade() }
+    /// As shot: no edit, no look and no film of its own.
+    public var isDefault: Bool {
+        var g = active
+        if g.finish == .standard { g.finish = nil }
+        return g == Grade()
+    }
+
+    /// Nothing of this clip's own: it plays as the library does.
+    public var followsLibrary: Bool { finish == nil && isDefault }
 
     /// Every value inside its range. Applied before storing and before building a cube.
     public func clamped() -> Grade {
@@ -79,13 +116,14 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         g.clarity = c(clarity, Self.toneRange)
         g.neutraliseClipped = c(neutraliseClipped, 0 ... 1)
         g.lookStrength = c(lookStrength, 0 ... 1)
+        g.film = film?.clamped()
         return g
     }
 
     // A grade written by an older or newer build may lack keys; missing ones take their defaults.
     enum CodingKeys: String, CodingKey {
         case version, base, temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation
-        case vibrance, clarity, neutraliseClipped, lookID, lookStrength
+        case vibrance, clarity, neutraliseClipped, lookID, lookStrength, film, finish
     }
 
     public init(from decoder: Decoder) throws {
@@ -106,6 +144,10 @@ public struct Grade: Codable, Equatable, Hashable, Sendable {
         neutraliseClipped = try c.decodeIfPresent(Double.self, forKey: .neutraliseClipped) ?? 1
         lookID = try c.decodeIfPresent(String.self, forKey: .lookID)
         lookStrength = try c.decodeIfPresent(Double.self, forKey: .lookStrength) ?? 1
+        // A film from a build that stores more than this one can read must not cost the clip its grade.
+        film = try? c.decodeIfPresent(Film.self, forKey: .film)
+        // Before there was a choice, a clip that had a film was seen through it.
+        finish = (try? c.decodeIfPresent(Finish.self, forKey: .finish)) ?? (film == nil ? nil : .film)
     }
 
     /// Compact JSON, sorted keys, so equal grades store identical text.
@@ -175,7 +217,8 @@ public struct GradePipeline: Sendable {
     /// `colour` is the clip's camera profile; nil (DirectLog, or a clip without a usable profile) uses a
     /// Bradford shift relative to a nominal 6500 K and leaves clipped highlights alone.
     /// `input` is a DirectLog clip's own log; nil is the decoder's Apple Log.
-    public init(grade: Grade, colour: CameraColour?, stage: Stage = .full, input: DirectLogCST.Profile? = nil) {
+    /// `forFilm`: graded light for a film stock, which has a shoulder of its own and is given everything recorded.
+    public init(grade: Grade, colour: CameraColour?, stage: Stage = .full, input: DirectLogCST.Profile? = nil, forFilm: Bool = false) {
         let g = grade.clamped()
         neutraliseByColour = input != nil
         shoulderWhite = input.map { (Self.screen($0.ceiling) - Self.shoulderKnee) / (1 - Self.shoulderKnee) }
@@ -199,7 +242,7 @@ public struct GradePipeline: Sendable {
         let local = stage == .afterLocal
         highlights = local ? 0 : g.highlights / 100
         shadows = local ? 0 : g.shadows / 100
-        rolloff = g.base == .raw
+        rolloff = g.base == .raw && !forFilm
         contrast = g.contrast / 100
         whites = g.whites / 100
         blacks = g.blacks / 100
@@ -210,7 +253,7 @@ public struct GradePipeline: Sendable {
         // Highlights −100 brings display white down by about a stop and a half, Whites −100 by a little.
         // The raw base shows everything up to the ceiling, plateaus included, so it neutralises at rest.
         let pull = max(0, -g.exposure) + max(0, -g.highlights / 100) * 1.5 + max(0, -whites) * 0.5
-        neutralRequested = colour == nil && input == nil ? 0 : g.neutraliseClipped * (rolloff ? 1 : min(1, pull / 0.5))
+        neutralRequested = colour == nil && input == nil ? 0 : g.neutraliseClipped * (rolloff || forFilm ? 1 : min(1, pull / 0.5))
         neutralStrength = local ? 0 : neutralRequested
     }
 

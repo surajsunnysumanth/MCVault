@@ -30,7 +30,8 @@ enum GradedPosters {
     /// The file a grade's poster lives in: the grade, look and rotation in its name, so a change is a new
     /// file and a stale one is never shown.
     static func file(for clip: Clip, grade: Grade, rotation: Int) -> URL {
-        let key = ((try? grade.payload()) ?? "") + "|\(rotation)|v1"
+        let grade = grade.active
+        let key = ((try? grade.payload()) ?? "") + "|\(rotation)|v1" + (grade.film == nil || DevelopState.canDraw(FilmPlugin.status) ? "" : "|no film")
         var h: UInt64 = 0xcbf29ce484222325
         for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return directory.appendingPathComponent("\(clip.id)-\(String(h, radix: 16)).jpg")
@@ -85,15 +86,16 @@ extension LibraryModel {
         }
         gradedPosterRunning = true
         let job = gradedPosterQueue.removeFirst()
-        let lookCube = job.grade.lookID.flatMap { lookLibrary.look(id: $0) }
+        let lookCube = job.grade.active.lookID.flatMap { lookLibrary.look(id: $0) }
             .flatMap { ResolvedLook.resolve(.user($0.id), library: lookLibrary).cubeURL() }
             .flatMap { try? LookTableCache.table(for: $0) }
-        let catalog = self.catalog
+        let catalog = self.catalog, filmed = DevelopState.canDraw(FilmPlugin.status)
         Task { @MainActor in
             let ok = await Task.detached(priority: .utility) { () -> Bool in
                 let colour = job.clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: job.clip.path)) : nil
                 let (cube, local) = GradeRender.make(grade: job.grade, colour: colour, look: lookCube, size: GradeCube.draftSize,
                                                     input: job.clip.logProfile)
+                let film = filmed ? GradeRender.film(grade: job.grade, colour: colour, size: GradeCube.draftSize, input: job.clip.logProfile) : nil
                 let work = FileManager.default.temporaryDirectory
                     .appendingPathComponent("mcvault-gradedposter-\(UUID().uuidString).cube")
                 defer { try? FileManager.default.removeItem(at: work); LookTableCache.evict(work) }
@@ -106,7 +108,7 @@ extension LibraryModel {
                 let tmp = job.file.deletingLastPathComponent().appendingPathComponent(".\(job.file.lastPathComponent)")
                 guard case .written = PosterGenerator.render(request, to: tmp,
                                                              look: ResolvedLook(source: .user(id: "graded-poster", cube: work),
-                                                                                name: "Grade", local: local)) else { return false }
+                                                                                name: "Grade", local: local, film: film)) else { return false }
                 try? FileManager.default.removeItem(at: job.file)
                 return (try? FileManager.default.moveItem(at: tmp, to: job.file)) != nil
             }.value

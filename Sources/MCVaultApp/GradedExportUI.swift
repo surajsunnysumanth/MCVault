@@ -74,22 +74,30 @@ extension LibraryModel {
         exportRun = ExportRun(name: (clip.path as NSString).lastPathComponent, done: 0, total: clip.numFrames,
                               queued: exportQueue.count)
         var grade = ((try? catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
-        grade.lookID = job.lookID
+        // The clip's own look, or the one the library had when the export was asked for.
+        grade = grade.resolved(library: job.lookID)
+        let ownLook = grade.lookID.flatMap { $0 == job.lookID ? nil : $0 }
+        let own = ownLook.map { ResolvedLook.resolve(.user($0), library: lookLibrary) }
+        let lookCube = ownLook == nil ? (grade.lookID == nil ? nil : job.look)
+            : own?.userID == nil ? nil : own?.cubeURL().flatMap { try? LookTableCache.table(for: $0) }
+        let lookGone = ownLook != nil && lookCube == nil
         let catalog = self.catalog
         let stop = exportStop
         Self.log("export: \(clip.path) \(job.preset.rawValue) \(job.size.rawValue)")
         Task { @MainActor in
             let outcome: Result<GradedExport.Result, Error> = await Task.detached(priority: .userInitiated) {
+                if lookGone { return .failure(ExportLookGone()) }
                 let input = clip.logProfile
                 let colour = input == nil ? CameraColour.load(url: URL(fileURLWithPath: clip.path)) : nil
                 let rotation = catalog?.playbackRotation(for: clip) ?? 0
-                let render = GradeRender.make(grade: grade, colour: colour, look: job.look, size: GradeCube.finalSize,
+                let render = GradeRender.make(grade: grade, colour: colour, look: lookCube, size: GradeCube.finalSize,
                                                input: input)
                 let request = GradedExport.Request(
                     path: clip.path, width: clip.width, height: clip.height, fps: clip.fps ?? 24,
                     frameCount: clip.numFrames, rotation: rotation, cube: render.cube, local: render.local,
                     preset: job.preset, size: job.size,
-                    output: GradedExport.outputURL(forClip: clip.path), input: input)
+                    output: GradedExport.outputURL(forClip: clip.path), input: input,
+                    film: GradeRender.film(grade: grade, colour: colour, input: input))
                 var last = Date.distantPast
                 do {
                     return .success(try GradedExport.run(request, progress: { n in
@@ -118,6 +126,11 @@ extension LibraryModel {
             runExportQueue()
         }
     }
+}
+
+/// An export never leaves a clip's look out without saying so.
+struct ExportLookGone: LocalizedError {
+    var errorDescription: String? { "its look is no longer in Looks. Add it again, or choose another in Develop" }
 }
 
 struct QueuedExport {

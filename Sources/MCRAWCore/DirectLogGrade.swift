@@ -96,6 +96,17 @@ extension ResolvedLook {
             ResolvedLook(source: .user(id: "directlog-\(profile.rawValue)", cube: $0), name: profile.displayName)
         }
     }
+
+    /// The log picture as recorded (Apple Log for raw, a movie's own log): a table that changes nothing.
+    public static func flatLog() -> ResolvedLook? {
+        let url = VaultPaths.luts.appendingPathComponent("flat.cube")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            let nodes: [Float] = (0 ..< 8).flatMap { i in [Float(i & 1), Float(i >> 1 & 1), Float(i >> 2), 0] }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard (try? CubeFile(size: 2, values: nodes).text().write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
+        }
+        return ResolvedLook(source: .user(id: "flat-log", cube: url), name: "Log")
+    }
 }
 
 /// DirectLog frames for the renderer: ffmpeg decodes the movie to three 16-bit planes (G, B, R), full range,

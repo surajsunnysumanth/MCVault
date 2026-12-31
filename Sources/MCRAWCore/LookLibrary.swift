@@ -521,8 +521,12 @@ public struct ResolvedLook: Equatable, Sendable {
     /// A grade's regional stage, run on the GPU ahead of the cube (`LocalTone`). The ffmpeg chain cannot
     /// run it; a grade played there shows the cube alone.
     public let local: LocalTone?
+    /// The film this is seen through. The rest is the same grade without it, which plays where the film cannot:
+    /// no plug-in, or no GPU stage.
+    public let film: FilmPass?
 
-    public init(source: Source, name: String, notice: String? = nil, local: LocalTone? = nil) {
+    public init(source: Source, name: String, notice: String? = nil, local: LocalTone? = nil, film: FilmPass? = nil) {
+        self.film = film
         self.source = source
         self.name = name
         self.notice = notice

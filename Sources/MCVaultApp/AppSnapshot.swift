@@ -51,6 +51,55 @@ enum AppSnapshot {
     static var expandedZoom: Double?
     /// `--tab review|develop`: the expanded viewer's side tab.
     static var expandedTab: String?
+    static var filmShelf: FilmCatalogue.Shelf?
+    private static let filmPlayer = LivePlayerController()
+
+    /// `--film NAME`: the selected clip on that stock, `--film-effects` with all three on; `--film-status missing|stopped|old`:
+    /// what the screens say then. Writes the clip's grade, so it wants a scratch `MCVAULT_HOME`.
+    private static func prepareFilm(_ model: LibraryModel, _ value: (String) -> String?, _ argv: [String]) {
+        filmShelf = value("--film-shelf").flatMap(FilmCatalogue.Shelf.init(rawValue:))
+        if argv.contains("--no-ofx") { MotionCamMovie.pretendInstalled = false }
+        guard let clip = model.selectedClip ?? model.clips.first else { return pretendFilm(value) }
+        if let name = value("--film")?.replacingOccurrences(of: "_", with: " ") {
+            guard getenv("MCVAULT_HOME") != nil else { fail("--film needs a scratch MCVAULT_HOME") }
+            let c = FilmPlugin.load().catalogue
+            guard var film = FilmCatalogue.Shelf.allCases.flatMap({ c?.films(on: $0) ?? [] }).first(where: { $0.stock == name })
+            else { fail("no film \(name): \(FilmPlugin.status)") }
+            if argv.contains("--film-effects") { film.halation = true; film.grain = true; film.diffusion = true }
+            var g = Grade()
+            g.film = film
+            g.finish = .film
+            _ = try? model.catalog?.setGrade(g, fingerprint: clip.gradeKey)
+        }
+        // `--finish standard|look|film`: that choice; with `look`, the first look in the library.
+        if let finish = value("--finish").flatMap(Grade.Finish.init(rawValue:)) {
+            guard getenv("MCVAULT_HOME") != nil else { fail("--finish needs a scratch MCVAULT_HOME") }
+            var g = ((try? model.catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
+            g.finish = finish
+            if finish == .look { g.lookID = argv.contains("--look-gone") ? "gone" : model.userLooks.first(where: \.isSelectable)?.id }
+            if argv.contains("--clipped") { g.base = .standard }
+            _ = try? model.catalog?.setGrade(g, fingerprint: clip.gradeKey)
+        }
+        pretendFilm(value)
+        if value("--view") == "picker", argv.contains("--film-picker") {
+            FilmPlugin.load()
+            model.develop.attachSheet(filmPlayer, clip: clip)
+            filmPlayer.play(path: clip.path, width: clip.width, height: clip.height, fps: clip.fps ?? 24, frameCount: clip.numFrames,
+                            rotation: 0, look: .standard, input: clip.logProfile)
+            filmPicker = true
+        }
+    }
+
+    private static func pretendFilm(_ value: (String) -> String?) {
+        switch value("--film-status") {
+        case "missing": FilmPlugin.pretend = .missing
+        case "stopped": FilmPlugin.pretend = .stopped("it closed by itself")
+        case "old": FilmPlugin.pretend = .ready(FilmCatalogue(version: "0.4.0", stocks: [:], prints: [:], formats: []))
+        default: break
+        }
+    }
+    private static var filmPicker = false
+    private static var pictures = 0
     /// `--hover` draws every key as if the pointer were on it.
     static let hovering = active && CommandLine.arguments.contains("--hover")
     static var armPicker = false
@@ -161,6 +210,7 @@ enum AppSnapshot {
             model.clearSelection()
             model.click(clip)
         }
+        prepareFilm(model, value, argv)
         // `--dng-demo`: draw the post-export confirmation without running a mount or writing a file.
         if argv.contains("--dng-demo"), let clip = model.selectedClip ?? model.clips.first {
             model.dngNotice = DNGNotice(
@@ -256,11 +306,12 @@ enum AppSnapshot {
         // built through the real import path. Names and cubes are generated here; no real LUT is read.
         // Without the flag every snapshot still gets the empty scratch library, so a licensed look's name in
         // the owner's own library can never end up in a screenshot.
-        applyLooksDemo(model, mode: value("--looks") ?? "empty")
+        // `--looks own`: the library of the scratch `MCVAULT_HOME` as it is.
+        if value("--looks") != "own" { applyLooksDemo(model, mode: value("--looks") ?? "empty") }
         var root: AnyView = switch target {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
         case .proxy: AnyView(ProxySheet(model: model).apertureSheet())
-        case .settings: AnyView(SettingsSheet(model: model).apertureSheet())
+        case .settings: AnyView(SettingsSheet(model: model, page: value("--page").flatMap(SettingsSheet.Page.init) ?? .general).apertureSheet())
         case .send where value("--send-stage") != nil:
             AnyView(SendRunSheet(model: sendDemo(model, value("--send-stage")!)).apertureSheet()
                 .frame(width: 648, height: 760, alignment: .top))
@@ -275,7 +326,8 @@ enum AppSnapshot {
                 .apertureSheet())
         case .expanded:
             AnyView(ExpandedPlayerSheet(request: ExpandedPlayerRequest(
-                clip: model.selectedClip ?? model.clips[0], rotation: 0),
+                clip: model.selectedClip ?? model.clips[0],
+                rotation: (model.selectedClip ?? model.clips.first).flatMap { model.catalog?.playbackRotation(for: $0) } ?? 0),
                 model: model)
                 .apertureSheet())
         case .looks:
@@ -320,7 +372,16 @@ enum AppSnapshot {
             AnyView(ExportOptionsView(count: 1, onExport: {}, onCancel: {}).apertureSheet())
         case .picker:
             // The popover's content on the popover's surface: a popover cannot be opened offscreen.
-            AnyView(LookPicker(model: model)
+            // `--film-picker`: the film stocks under Develop's Stock key; `--clip-looks`: the looks under its Look key.
+            AnyView(Group {
+                if filmPicker, let c = FilmPlugin.status.catalogue {
+                    FilmStocks(develop: model.develop, shelf: .shared, catalogue: c).padding(12).frame(width: LookPicker.width)
+                } else if CommandLine.arguments.contains("--clip-looks") {
+                    ClipLooks(model: model, develop: model.develop, manage: {}, onDone: {})
+                } else {
+                    LookPicker(model: model)
+                }
+            }
                 .frame(maxHeight: .infinity, alignment: .top)
                 .apertureSheet())
         default: AnyView(AppRoot(model: model))
@@ -328,7 +389,7 @@ enum AppSnapshot {
         var canvas: CGSize = switch target {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 520, height: 640)
-        case .settings: CGSize(width: 620, height: 1080)
+        case .settings: CGSize(width: 620, height: 760)
         case .send: CGSize(width: 648, height: 760)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
@@ -337,7 +398,7 @@ enum AppSnapshot {
         case .menus: CGSize(width: 960, height: 400)
         case .hints: CGSize(width: 330, height: 330)
         case .export: CGSize(width: 380, height: 420)
-        case .picker: CGSize(width: LookPicker.width, height: 560)
+        case .picker: CGSize(width: LookPicker.width, height: filmPicker ? 660 : 560)
         default: size
         }
 
@@ -362,7 +423,7 @@ enum AppSnapshot {
 
         // Let onAppear, the poster loads and any adb round-trip land before the picture is taken.
         // A playing hero needs a little longer: the decoder has to fail (or deliver a frame) first.
-        settle(model, seconds: value("--preview") != nil ? 4 : 2)
+        settle(model, seconds: value("--film") != nil ? 6 : value("--preview") != nil ? 4 : 2)
         // `SNAPSHOT_PHONEKEYS=1`: after the sheet is laid out, because the arrows walk the rows it drew.
         if ProcessInfo.processInfo.environment["SNAPSHOT_PHONEKEYS"] == "1" { selfCheckPhoneBrowse(model) }
         // `SNAPSHOT_PHONECULL=1` marks, filters and selects on a stand-in phone, and leaves a pick and a reject behind.
@@ -398,6 +459,15 @@ enum AppSnapshot {
             applyPhoneFixture(model, name: name)
             settle(model, seconds: 0.6)
         }
+        // `--export-to DIR`: the selected clip through the real export queue. Wants a scratch `MCVAULT_HOME`, which holds the folder.
+        if let dir = value("--export-to"), let c = model.selectedClip {
+            guard getenv("MCVAULT_HOME") != nil else { fail("--export-to needs a scratch MCVAULT_HOME") }
+            ExportLocations.setFolder(URL(fileURLWithPath: dir), for: .movie)
+            model.livePreview?.pause()
+            model.exportGraded([c.id])
+            pump(until: { model.exportRun == nil }, timeout: 50)
+            print("export: \(model.notice ?? "no notice"), problem \(model.noticeIsProblem)")
+        }
         // `--click "x,y x,y"`: real presses on the offscreen window, in points from its top left, then what they did to
         // the grade. Proves a click reaches its control, which calling the model cannot.
         for spot in (value("--click") ?? "").split(separator: " ") {
@@ -417,7 +487,60 @@ enum AppSnapshot {
             settle(model, seconds: 2)
             let d = model.develop, g = d.grade
             print("click \(spot): temperature \(g.temperature.map { "\(Int($0))" } ?? "as shot"), tint \(g.tint.map { String(format: "%.1f", $0) } ?? "as shot"), "
-                  + String(format: "exposure %+.2f, ", g.exposure) + "picking \(d.picking), problem \(d.problem?.text ?? "none")")
+                  + String(format: "exposure %+.2f, ", g.exposure) + "picking \(d.picking), problem \(d.problem?.text ?? "none")"
+                  + ((model.develop.playerForSnapshot ?? model.livePreview).map { ", \($0.isPlaying ? "playing" : "paused") at \($0.currentFrame), \($0.geometry?.width ?? 0) wide" } ?? ""))
+            if let player = d.playerForSnapshot {
+                print("  colour \(g.finish?.rawValue ?? "library"), look \(g.lookID?.prefix(6) ?? "none") at \(Int(g.lookStrength * 100)), film \(g.film?.stock ?? "none"), "
+                      + "log \(d.showLog), before \(d.showBefore), as shot \(g.isDefault); plays \(player.look.name)\(player.look.film == nil ? "" : " on film")")
+                // `--pictures DIR`: a small still through the look the player has, after each press.
+                if let dir = value("--pictures"), let c = model.selectedClip {
+                    pictures += 1
+                    let request = PosterGenerator.Request(clipId: c.id, path: c.path, width: c.width, height: c.height, fps: c.fps ?? 24,
+                                                          rotation: model.catalog?.playbackRotation(for: c) ?? 0, frameCount: c.numFrames,
+                                                          kind: c.kind, input: c.logProfile)
+                    print("  picture \(pictures): \(PosterGenerator.render(request, to: URL(fileURLWithPath: dir).appendingPathComponent("p\(pictures).jpg"), look: player.look))")
+                }
+            }
+        }
+        // `--drag "x0,x1,y"`: a slow real drag along the timeline, printing each new frame that arrives and when.
+        if let spec = value("--drag") {
+            let at = spec.split(separator: ",").compactMap { Double($0) }
+            guard at.count == 3, let player = model.develop.playerForSnapshot ?? model.livePreview else { fail("--drag takes x0,x1,y and a clip being played") }
+            func send(_ type: NSEvent.EventType, _ x: Double, to view: NSView?) -> NSView? {
+                guard let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: canvas.height - at[2]), modifierFlags: [],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return view }
+                let hit = view ?? host.hitTest(event.locationInWindow) ?? host
+                switch type {
+                case .leftMouseDown: hit.mouseDown(with: event)
+                case .leftMouseUp: hit.mouseUp(with: event)
+                default: hit.mouseDragged(with: event)
+                }
+                return hit
+            }
+            let began = Date()
+            var shown: [String] = [], waiting = false, asked = player.currentFrame
+            func watch(_ seconds: Double) {
+                let end = Date().addingTimeInterval(seconds)
+                while Date() < end {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                    // The next frame is asked for as one arrives, so a new number also means the last one was shown.
+                    if waiting, !player.isSeeking || player.currentFrame != asked {
+                        shown.append(String(format: "%d at %.2f", asked, Date().timeIntervalSince(began)))
+                    }
+                    (waiting, asked) = (player.isSeeking, player.currentFrame)
+                }
+            }
+            print("before the drag: \(player.isPlaying ? "playing" : "paused") at \(player.currentFrame)")
+            let hit = send(.leftMouseDown, at[0], to: nil)
+            for i in 0 ... 60 { _ = send(.leftMouseDragged, at[0] + (at[1] - at[0]) * Double(i) / 60, to: hit); watch(0.05) }
+            print("drag \(spec): \(shown.count) frames: \(shown.joined(separator: ", "))")
+            let up = Date(); shown = []
+            _ = send(.leftMouseUp, at[1], to: hit)
+            while player.isSeeking, Date().timeIntervalSince(up) < 8 { watch(0.01) }
+            print(String(format: "released: exact frame after %.2f s", Date().timeIntervalSince(up)))
+            watch(1)
+            print("a second later: \(player.isPlaying ? "playing" : "paused") at \(player.currentFrame), \(player.geometry?.width ?? 0) wide")
         }
         host.layoutSubtreeIfNeeded()
 

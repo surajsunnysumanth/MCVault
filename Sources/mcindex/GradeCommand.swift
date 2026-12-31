@@ -107,7 +107,8 @@ enum GradeCommand {
             guard let url = scratch.resolved.cubeURL() else { throw Failure("look has no cube") }
             lookCube = try CubeFile.load(url)
             grade.lookID = scratch.look.id
-        } else if grade.lookID != nil {
+            grade.finish = .look
+        } else if grade.active.lookID != nil {
             print("note:   the stored grade names a look; pass --look <file.cube> to apply it (standard look used)")
         }
 
@@ -127,7 +128,7 @@ enum GradeCommand {
         cleanup = { previous(); try? FileManager.default.removeItem(at: work); LookTableCache.evict() }
         let cubeURL = work.appendingPathComponent("grade.cube")
         try cube.text().write(to: cubeURL, atomically: true, encoding: .utf8)
-        let graded = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade", local: local)
+        let graded = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade", local: local, film: GradeRender.film(grade: grade, colour: colour, size: size, input: input))
 
         let frame = Int(arg("--frame") ?? "") ?? geo.frames / 2
         guard frame >= 0, geo.frames == 0 || frame < geo.frames else {
@@ -175,7 +176,7 @@ enum GradeCommand {
         if args.contains("--save") {
             guard let k = known else { throw Failure("--save needs a catalogued clip") }
             var stored = grade
-            if lookCube == nil, args.contains("--stored") == false { stored.lookID = nil }
+            if lookCube == nil, args.contains("--stored") == false { stored.lookID = nil; if stored.finish == .look { stored.finish = nil } }
             try catalog.setGrade(stored, fingerprint: k.gradeKey)
             print(stored.isDefault ? "saved:  default grade (nothing stored)" : "saved:  grade stored for this recording")
         }
@@ -199,6 +200,25 @@ enum GradeCommand {
         if let i = args.firstIndex(of: "--base"), i + 1 < args.count {
             guard let b = Grade.Base(rawValue: args[i + 1]) else { throw Failure("--base is raw or standard") }
             grade.base = b
+        }
+        // --film "Kodak Portra 400" [--print NAME] [--format 16mm] [--film-exposure EV] [--print-exposure EV] [--push STOPS]
+        //        [--halation 1] [--grain 1] [--diffusion 0.5]
+        func text(_ name: String) -> String? { args.firstIndex(of: name).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
+        if let name = text("--film") {
+            guard let c = FilmPlugin.load().catalogue else { throw Failure("Spektrafilm: \(FilmPlugin.status)") }
+            let all = FilmCatalogue.Shelf.allCases.flatMap { c.films(on: $0) }
+            guard var film = all.first(where: { $0.stock == name }) else { throw Failure("no film “\(name)”. There are: " + all.map(\.stock).joined(separator: ", ")) }
+            if let p = text("--print") { film.print = p }
+            if let f = text("--format") { film.format = f }
+            film.exposure = try number("--film-exposure") ?? 0
+            film.printExposure = try number("--print-exposure") ?? 0
+            film.push = try number("--push") ?? 0
+            if let v = try number("--halation") { film.halation = true; film.halationAmount = v }
+            if let v = try number("--grain") { film.grain = true; film.grainAmount = v }
+            if let v = try number("--diffusion") { film.diffusion = true; film.diffusionAmount = v }
+            if let missing = c.missing(from: film) { throw Failure("Spektrafilm \(c.version) has no \(missing)") }
+            grade.film = film
+            grade.finish = .film
         }
     }
 

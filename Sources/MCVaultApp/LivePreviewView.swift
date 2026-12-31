@@ -82,6 +82,15 @@ final class LivePlayerController: NSObject, ObservableObject {
     }
     /// 0 = native resolution (the expanded player), otherwise the preview width.
     private var maxWidth = LiveFrameSource.previewMaxWidth
+    /// With a film: a clip paused at half size is drawn once more at full size.
+    var fullWhenPaused = false
+    /// That drawing is under way. The player counts as paused throughout, so Play plays.
+    private var sharpening = false
+    /// Where the timeline is being dragged to, and whether the clip was playing when that began.
+    private var scrubTarget: Int?
+    private var playAfterScrub = false
+    /// The decoder can start at any frame, so the picture can follow the drag. Found out as the clip opens.
+    private var followsDrag = false
     private var startFrame = 0
     private var holdAfterFirstFrame = false
     /// Metal unless overridden (`LiveFrameSource.Renderer.preferred`). Drops to ffmpeg for the rest of
@@ -129,6 +138,13 @@ final class LivePlayerController: NSObject, ObservableObject {
         scrubPreview = nil
         isSeeking = false
         presenter.audio.setAudio(ClipAudioCache.audio(for: path))
+        followsDrag = input != nil
+        if input == nil {
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let can = LiveFrameSource.startsAnywhere
+                await MainActor.run { if let self, self.path == path { self.followsDrag = can } }
+            }
+        }
         startLoop()
     }
 
@@ -177,7 +193,8 @@ final class LivePlayerController: NSObject, ObservableObject {
                     }
                     if self.holdAfterFirstFrame {
                         self.holdAfterFirstFrame = false
-                        self.pause()
+                        self.settle()
+                        self.follow()
                     }
                 }
             }
@@ -211,6 +228,7 @@ final class LivePlayerController: NSObject, ObservableObject {
                 }
                 self.error = message
                 self.isPlaying = false
+                self.sharpening = false
                 self.scrubPreview = nil
                 self.isSeeking = false
             }
@@ -245,31 +263,39 @@ final class LivePlayerController: NSObject, ObservableObject {
         do {
             try src.start(path: path, width: sourceWidth, height: sourceHeight,
                           fps: sourceFPS, rotationDegrees: rotation,
-                          maxWidth: maxWidth, frameCount: frameCount,
+                          maxWidth: holdAfterFirstFrame && fullWhenPaused && scrubTarget == nil ? 0 : maxWidth, frameCount: frameCount,
                           look: look, startFrame: startFrame, input: input)
             geometry = src.geometry
             activeRenderer = src.activeRenderer
-            isPlaying = true
+            isPlaying = !sharpening && scrubTarget == nil
             isStarting = false
         } catch {
+            sharpening = false
             self.error = "\(error)"
             isPlaying = false
             isStarting = false
         }
     }
 
-    /// Scrub. The decoder has no random access, so this re-decodes from the start and drops frames up to
-    /// the target; measured 1.9 s for frame 60 of a 124-frame clip. One seek at a time: a newer request
-    /// cancels the older loop rather than queueing behind it.
+    /// Go to a frame. A decoder that cannot start there re-decodes from the top and drops the frames before it, which
+    /// takes about as long as they do. One seek at a time: a newer request cancels the older loop.
     func seek(to frame: Int) {
         guard frameCount > 0 else { return }
+        // Paused stays paused, also when the frame asked for before this one has not come yet.
+        let hold = scrubTarget != nil ? !playAfterScrub : isSeeking ? holdAfterFirstFrame : !isPlaying
+        scrubTarget = nil
+        go(to: frame, hold: hold)
+    }
+
+    private func go(to frame: Int, hold: Bool) {
+        sharpening = false
         startFrame = min(max(0, frame), frameCount - 1)
         currentFrame = startFrame
         // Show the nearest frame captured during playback at once; the decoder follows with the exact one.
-        scrubPreview = scrubCache.nearest(to: startFrame)
+        if scrubTarget == nil { scrubPreview = scrubCache.nearest(to: startFrame)?.image }
         isSeeking = true
         // Scrubbing while paused must leave the player paused on the frame that was scrubbed to.
-        holdAfterFirstFrame = !isPlaying
+        holdAfterFirstFrame = hold
         run.next()
         source?.stop()
         source = nil
@@ -277,10 +303,21 @@ final class LivePlayerController: NSObject, ObservableObject {
         startLoop()
     }
 
-    /// While the scrubber is moving, swap the nearest cached frame in without restarting the decoder.
+    /// The timeline is being dragged. A decoder that can start anywhere draws the frames it passes, one at a time and always
+    /// the newest asked for; until one comes, and with any other decoder, the nearest small frame seen so far is shown.
     func previewScrub(_ frame: Int) {
         guard frameCount > 0 else { return }
-        scrubPreview = scrubCache.nearest(to: min(max(0, frame), frameCount - 1))
+        let target = min(max(0, frame), frameCount - 1), near = scrubCache.nearest(to: target)
+        guard error == nil, followsDrag else { scrubPreview = near?.image; return }
+        if scrubTarget == nil { playAfterScrub = isSeeking ? !holdAfterFirstFrame : isPlaying }
+        scrubTarget = target
+        if let near, abs(near.frame - target) < abs(currentFrame - target) { scrubPreview = near.image }
+        if !isSeeking { follow() }
+    }
+
+    private func follow() {
+        guard let target = scrubTarget, target != currentFrame else { return }
+        go(to: target, hold: true)
     }
 
     private func restart() {
@@ -291,9 +328,14 @@ final class LivePlayerController: NSObject, ObservableObject {
 
     /// Freeze on the current frame without tearing the layer down, so the timeline stays usable.
     func pause() {
-        guard isPlaying else { return }
+        guard isPlaying || sharpening else { return }
+        settle()
+    }
+
+    private func settle() {
         run.next()
         isPlaying = false
+        sharpening = false
         source?.stop()
         source = nil
         presenter.pause()
@@ -302,22 +344,47 @@ final class LivePlayerController: NSObject, ObservableObject {
     /// Come to rest on the frame on screen. A seek still decoding its frame is let finish, then held: pausing it would
     /// leave the old picture up.
     func hold() {
-        if isSeeking { holdAfterFirstFrame = true } else { pause() }
+        if isSeeking { holdAfterFirstFrame = true } else { rest() }
+    }
+
+    private func rest() {
+        guard isPlaying else { return }
+        pause()
+        // From the decoder's start again, so it takes a moment on a long clip.
+        if fullWhenPaused, maxWidth > 0, error == nil {
+            startFrame = currentFrame
+            holdAfterFirstFrame = true
+            sharpening = true
+            presenter.reset()   // the frame on screen stays up
+            startLoop()
+        }
+    }
+
+    /// Plays or rests at another size, from the frame on screen.
+    func resize(maxWidth new: Int) {
+        guard new != maxWidth else { return }
+        maxWidth = new
+        if !path.isEmpty { seek(to: currentFrame) }
     }
 
     /// Continue from the frame that is on screen. The presenter restarts its clock (and the audio) at
     /// that frame, rather than treating it as an underrun on a clock that kept running while paused.
     func resume() {
         guard !isPlaying, frameCount > 0 else { return }
+        if sharpening { settle() }
+        scrubTarget = nil
+        holdAfterFirstFrame = false
         startFrame = currentFrame
         isStarting = false
         presenter.reset()
         startLoop()
     }
 
-    func togglePlayback() { isPlaying ? pause() : resume() }
+    func togglePlayback() { isPlaying ? rest() : resume() }
 
     func stop() {
+        sharpening = false
+        scrubTarget = nil
         run.next()
         isPlaying = false
         isStarting = false
@@ -331,7 +398,7 @@ final class LivePlayerController: NSObject, ObservableObject {
 
 /// A small set of evenly spaced frames captured while the clip plays. Nothing here touches the source:
 /// the images are downscaled copies, and the exact frame is still decoded on seek. It exists so the
-/// scrubber can show a relevant picture at pointer speed instead of waiting on a sequential decode.
+/// scrubber can show a relevant picture at pointer speed before the decoder has the exact one.
 private final class ScrubCache: @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "mcvault.scrub.cache", qos: .utility)
@@ -346,10 +413,10 @@ private final class ScrubCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    func nearest(to frame: Int) -> NSImage? {
+    func nearest(to frame: Int) -> (frame: Int, image: NSImage)? {
         lock.lock(); defer { lock.unlock() }
         guard !images.isEmpty else { return nil }
-        return images.min { abs($0.key - frame) < abs($1.key - frame) }?.value
+        return images.min { abs($0.key - frame) < abs($1.key - frame) }.map { ($0.key, $0.value) }
     }
 
     func capture(_ buffer: CVPixelBuffer, at frame: Int) {

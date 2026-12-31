@@ -75,6 +75,8 @@ public enum GradedExport {
         public var cube: CubeFile
         /// The grade's regional stage (`GradeRender.make`), run ahead of `cube`.
         public var local: LocalTone?
+        /// The film the clip is seen through (`GradeRender.film`). An export never leaves it out: without the plug-in it fails.
+        public var film: FilmPass?
         public var preset: Preset
         public var size: Size
         public var output: URL
@@ -85,7 +87,8 @@ public enum GradedExport {
 
         public init(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
                     cube: CubeFile, local: LocalTone? = nil, preset: Preset, size: Size = .original, output: URL,
-                    frameLimit: Int = 0, input: DirectLogCST.Profile? = nil) {
+                    frameLimit: Int = 0, input: DirectLogCST.Profile? = nil, film: FilmPass? = nil) {
+            self.film = film
             self.input = input
             self.local = local
             self.path = path; self.width = width; self.height = height; self.fps = fps
@@ -104,12 +107,13 @@ public enum GradedExport {
     }
 
     public enum Failure: LocalizedError {
-        case cancelled, decoder(String), writer(String), setup(String)
+        case cancelled, decoder(String), writer(String), setup(String), film(FilmPlugin.Problem, frame: Int)
         public var errorDescription: String? {
             switch self {
             case .cancelled: return "Export stopped"
             case .decoder(let m): return m
             case .writer(let m): return "The encoder failed: \(m)"
+            case .film(let p, let n): return (p.errorDescription ?? "") + (n > 0 ? ". It drew \(n) frames, and nothing was kept" : "")
             case .setup(let m): return "Could not start the export: \(m)"
             }
         }
@@ -156,7 +160,9 @@ public enum GradedExport {
         do {
             renderer = try MetalFrameRenderer(sourceWidth: r.width, sourceHeight: r.height, outWidth: outW,
                                               outHeight: outH, rotation: r.rotation, table: r.cube,
-                                              analytic: false, output: .half16, local: r.local, input: r.input)
+                                              analytic: false, output: .half16, local: r.local, input: r.input, film: r.film)
+            renderer.filmEngine = .exports
+            renderer.filmIsRequired = true
             slots = try (0 ..< 2).map { _ in try renderer.makeSlot() }
         } catch { throw Failure.setup("\(error)") }
 
@@ -227,7 +233,9 @@ public enum GradedExport {
             let slot = slots[written % slots.count]
             guard LiveFrameSource.readFully(fd, into: slot.bytes, count: renderer.frameBytes) else { break }
             let pb: CVPixelBuffer
-            do { pb = try renderer.render(slot).wait() } catch { failure = .writer("GPU: \(error)"); break }
+            do { pb = try renderer.render(slot, frame: written).wait() }
+            catch let problem as FilmPlugin.Problem { failure = .film(problem, frame: written); break }
+            catch { failure = .writer("GPU: \(error)"); break }
             while !input.isReadyForMoreMediaData {
                 if isCancelled() || writer.status == .failed { break }
                 usleep(1000)

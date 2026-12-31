@@ -1427,7 +1427,7 @@ final class LibraryModel: ObservableObject {
         didSet { UserDefaults.standard.set(ofxPage.rawValue, forKey: "ofxPage") }
     }
     /// The RAW clips a send would take with MCRAW OFX.
-    var ofxSends: Set<Int64> { sendsWithOFX ? Set(ofxMovies.keys) : [] }
+    var ofxSends: Set<Int64> { usualOpenAs == .dng ? [] : Set(ofxMovies.keys) }
 
     /// Whether the first look for MotionCam movies has finished, so a snapshot does not draw before it.
     private(set) var ofxMoviesRead = false
@@ -1768,17 +1768,21 @@ final class LibraryModel: ObservableObject {
     /// need no mount: only the raw clips in a mixed send are mounted.
     /// False when it did not start.
     @discardableResult
-    func sendToResolve(_ requested: [Clip], newProject: Bool) -> Bool {
-        startSend(requested, newProject: newProject, ofx: sendsWithOFX ? ofxMovies : [:], replacing: nil)
+    func sendToResolve(_ requested: [Clip], newProject: Bool, openAs: OpenAs? = nil) -> Bool {
+        // Without an answer of its own, a send goes the usual way (Settings).
+        let way = openAs ?? usualOpenAs
+        return startSend(requested, newProject: newProject, ofx: way == .dng ? [:] : ofxMovies,
+                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, replacing: nil)
     }
 
     /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
     func replaceInResolve(_ run: SendRun) {
         guard let timeline = run.outcome?.timeline else { return }
-        startSend(run.replaceable, newProject: false, ofx: [:], replacing: timeline)
+        startSend(run.replaceable, newProject: false, ofx: [:], page: ofxPage, replacing: timeline)
     }
 
-    private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], replacing: String?) -> Bool {
+    private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], page ofxPage: ResolveSend.OFXPage,
+                           replacing: String?) -> Bool {
         let clips = requested.filter(ClipFormat.sendable)
         guard !clips.isEmpty else { return false }
         guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return false }
@@ -1789,7 +1793,6 @@ final class LibraryModel: ObservableObject {
         }
         var rotations: [Int64: Int] = [:]
         for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
-        let ofxPage = ofxPage
         let plugin = Set(clips.filter { ClipFormat.sendRoute($0, ofx: Set(ofx.keys)) == .ofx }.map(\.id))
         sendRun = SendRun(clips: clips, openAs: replacing != nil || plugin.isEmpty ? .dng : ofxPage == .fusion ? .stabilize : .grade,
                           plugin: plugin, replacing: replacing)

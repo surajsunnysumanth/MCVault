@@ -492,6 +492,7 @@ struct HWWordKey: View {
     var icon: HWIcon?
     var tone: HWKeyStyle.Tone = .dark
     var help = ""
+    var on = false
     var height: CGFloat = 30
     let action: () -> Void
 
@@ -503,7 +504,7 @@ struct HWWordKey: View {
             }
             .padding(.horizontal, 11)
         }
-        .buttonStyle(HWKeyStyle(tone: tone, height: height))
+        .buttonStyle(HWKeyStyle(tone: tone, on: on, height: height))
         .hint(help.isEmpty ? title : help)
     }
 }

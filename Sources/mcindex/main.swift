@@ -824,7 +824,7 @@ case "doctor":
 case "preview":
     // Live decode, no intermediate file: reports first-frame latency and sustained fps.
     guard args.count > 1, let id = Int64(args[1]) else {
-        print("preview <clipId> [frames] [--from N] [--metal] [--native]   (colour is the fixed standard look; see lookcheck)")
+        print("preview <clipId> [frames] [--from N] [--metal] [--native] [--width N] [--film NAME …] [--crash-at N]   (colour is the fixed standard look without --film; see lookcheck)")
         exit(2)
     }
     guard let clip = try catalog.find(where: "id = \(id)", limit: 1).first else {
@@ -849,8 +849,23 @@ case "preview":
 
     src.onEnd = { lock.lock(); ended = true; lock.unlock() }
 
+    // `--film`, with `grade`'s flags: the whole path of a film, and what happens when the plug-in dies at frame N.
+    var filmGrade = Grade()
+    try GradeCommand.applyFlags(args, to: &filmGrade)
+    var filmLook: ResolvedLook?
+    let filmWork = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-preview-\(UUID().uuidString).cube")
+    defer { try? FileManager.default.removeItem(at: filmWork) }
+    if filmGrade.activeFilm != nil {
+        let colour = CameraColour.load(url: URL(fileURLWithPath: clip.path)), input = clip.logProfile
+        let (cube, local) = GradeRender.make(grade: filmGrade, colour: colour, look: nil, size: 33, input: input)
+        try cube.text().write(to: filmWork, atomically: true, encoding: .utf8)
+        filmLook = ResolvedLook(source: .user(id: "film", cube: filmWork), name: "Film", local: local,
+                                film: GradeRender.film(grade: filmGrade, colour: colour, input: input))
+    }
+    let crashAt = Int(arg("--crash-at") ?? "") ?? -1
     let arrived = { (bytes: () -> Data) in
         lock.lock()
+        if count == crashAt, let pid = FilmEngine.preview.processID { print("killing the plug-in process \(pid) at frame \(count)"); kill(pid, SIGSEGV) }
         let now = Date()
         if firstAt == nil { firstAt = now }
         lastAt = now
@@ -865,8 +880,8 @@ case "preview":
     let started = Date()
     try src.start(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, rotationDegrees: rotation,
-                  maxWidth: args.contains("--native") ? 0 : LiveFrameSource.previewMaxWidth,
-                  startFrame: fromFrame)
+                  maxWidth: args.contains("--native") ? 0 : Int(arg("--width") ?? "") ?? LiveFrameSource.previewMaxWidth,
+                  look: filmLook, startFrame: fromFrame, input: filmLook == nil ? nil : clip.logProfile)
     let deadline = started.addingTimeInterval(120)
     while Date() < deadline {
         lock.lock(); let n = count; let done = ended; lock.unlock()
@@ -899,6 +914,7 @@ case "preview":
         print(String(format: "pipe read: %.2fs blocked in read() for %d frames (%.1f ms/frame, %.0f%% of wall)",
                      readSeconds, framesRead, readSeconds / Double(framesRead) * 1000, readSeconds / elapsed * 100))
     }
+    if filmLook != nil { print("film: \(FilmPlugin.status == .installed || FilmPlugin.status.catalogue != nil ? "working" : "\(FilmPlugin.status)")") }
     if !src.lastLog.isEmpty, src.activeRenderer != src.renderer { print(src.lastLog) }
     if let (data, geo) = snapshot {
         let raw = "/tmp/mcvault-live-frame.bgra"

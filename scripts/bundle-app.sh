@@ -33,6 +33,10 @@ echo "• assembling $DEST"
 rm -rf "$DEST"
 mkdir -p "$DEST/Contents/MacOS" "$DEST/Contents/Resources"
 cp "$ROOT/.build/release/MCVaultApp" "$DEST/Contents/MacOS/$APP_NAME"
+# The separate process that runs the film plug-in, so that a crash in it leaves the app open.
+mkdir -p "$DEST/Contents/Helpers" "$DEST/Contents/Resources"
+cp "$ROOT/.build/release/mcvault-ofx" "$DEST/Contents/Helpers/mcvault-ofx"
+cp "$ROOT/Sources/mcvault-ofx/openfx/LICENSE" "$DEST/Contents/Resources/openfx-LICENSE"
 cp "$ROOT/Resources/AppIcon.icns" "$DEST/Contents/Resources/AppIcon.icns"
 # The MotionCam lockup for the inspector's attribution, used unmodified; without it the plate says
 # "MotionCam" in plain text.
@@ -101,6 +105,7 @@ PLIST
 # each rebuild when it asks about disk access.
 echo "• signing (ad-hoc)"
 # A helper executable is nested code: sign it first, then the bundle that seals it.
+codesign --force --sign - --timestamp=none "$DEST/Contents/Helpers/mcvault-ofx" 2>&1 | sed 's/^/    /'
 if [ -f "$DEST/Contents/Helpers/mlvhelper" ]; then
     codesign --force --sign - --timestamp=none "$DEST/Contents/Helpers/mlvhelper" 2>&1 | sed 's/^/    /'
 fi

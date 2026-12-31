@@ -341,7 +341,7 @@ struct DotReadouts: View {
 // MARK: - The time ruler
 
 /// Time in lamps: the baseline fills as the clip plays, the light-blue column is the playhead. Dragging
-/// scrubs a loaded clip; the seek fires on release, because a seek re-decodes from the start.
+/// scrubs a loaded clip: `scrub` hears every frame passed, `seek` the one it is let go on.
 struct DotRuler: View {
     let frames: Int
     let fps: Double
@@ -375,7 +375,7 @@ struct DotRuler: View {
         .padding(.top, 6)
         .frame(height: 46, alignment: .top)
         .screen(radius: 7)
-        .hint(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub; the frame loads on release")
+        .hint(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub")
         .accessibilityElement()
         .accessibilityLabel("Position in clip")
         .accessibilityValue(InspectorFormat.timecode(frame: shown, fps: fps))

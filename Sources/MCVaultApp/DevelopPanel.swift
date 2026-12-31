@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import MCRAWCore
 import SwiftUI
 
@@ -14,7 +15,11 @@ final class DevelopState: ObservableObject {
     @Published private(set) var colour: CameraColour?
     /// Holding Before shows the clip without its grade.
     @Published var showBefore = false {
-        didSet { if showBefore != oldValue { push() } }
+        didSet { if showBefore != oldValue { if showBefore { showLog = false }; push() } }
+    }
+    /// The player shows the clip flat, as recorded. A way to look at it: nothing is stored.
+    @Published var showLog = false {
+        didSet { if showLog != oldValue { if showLog { showBefore = false }; push() } }
     }
 
     /// The grey picker is armed: the next click on the picture sets the white balance.
@@ -43,7 +48,69 @@ final class DevelopState: ObservableObject {
 
     static let directory = FileManager.default.temporaryDirectory.appendingPathComponent("mcvault-develop", isDirectory: true)
 
-    func attach(_ model: LibraryModel) { self.model = model }
+    private var filmWatch: AnyCancellable?
+
+    func attach(_ model: LibraryModel) {
+        self.model = model
+        // The plug-in stopped, went or came back: a clip with a film is drawn again, and so are the thumbnails.
+        filmWatch = FilmShelf.shared.$status.map(Self.canDraw).removeDuplicates().dropFirst().sink { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.grade.finish == .film { self.fillFilm(); self.push() }
+                self.model?.refreshGradedPosters()
+            }
+        }
+    }
+
+    static func canDraw(_ s: FilmPlugin.Status) -> Bool {
+        switch s { case .installed, .ready: true; case .missing, .stopped: false }
+    }
+
+    /// Puts this clip on a film stock, or on another one with the settings it has.
+    func choose(_ film: Film) {
+        showBefore = false
+        showLog = false
+        update { $0.film = $0.film?.changed(to: film) ?? film; $0.finish = .film }
+    }
+
+    func choose(look id: String) {
+        showBefore = false
+        showLog = false
+        update { $0.lookID = id; $0.finish = .look }
+    }
+
+    /// What gives this clip its colour, with the library's look filled in for a clip that has no choice of its own.
+    var finish: Grade.Finish { grade.finish ?? (model?.activeLook.userID == nil ? .standard : .look) }
+    var lookID: String? { grade.finish == .look ? grade.lookID : model?.activeLook.userID }
+
+    func choose(_ finish: Grade.Finish) {
+        showBefore = false
+        showLog = false
+        let usable = model?.userLooks.first(where: \.isSelectable)?.id
+        update { g in
+            if finish == .look, g.lookID == nil { g.lookID = lookID ?? usable }
+            g.finish = finish
+        }
+        if finish == .film { FilmShelf.shared.load(); fillFilm() }
+    }
+
+    /// Film chosen for the first time starts on a stock, as soon as the plug-in has said what it has.
+    func fillFilm() {
+        guard grade.finish == .film, grade.film == nil, let c = FilmShelf.shared.status.catalogue else { return }
+        let all = FilmCatalogue.Shelf.allCases.flatMap { c.films(on: $0) }
+        guard let film = all.first(where: { $0.stock == "Kodak Portra 400" }) ?? all.first else { return }
+        update { $0.film = film }
+    }
+
+    func setLookStrength(_ v: Double) {
+        let id = lookID
+        update { $0.lookStrength = v; $0.lookID = id; $0.finish = .look }
+    }
+
+    /// The frame on screen and its light, for the pictures of film stocks.
+    var frameSource: (tap: FrameTap, frame: Int, grade: Grade, colour: CameraColour?, input: DirectLogCST.Profile?)? {
+        sheetPlayer.map { ($0.tap, $0.currentFrame, grade, colour, input) }
+    }
 
     /// Loads the clip's stored grade and camera profile. Cheap: one catalogue row and the container header.
     func load(_ clip: Clip) {
@@ -65,15 +132,22 @@ final class DevelopState: ObservableObject {
     func look(for clip: Clip, fallback: ResolvedLook, inDevelop: Bool = false) -> ResolvedLook {
         guard clip.canDevelop else { return fallback }
         if clip.id != clipId { load(clip) }
-        guard !showBefore, inDevelop || !grade.isDefault else { return plain(fallback) }
+        if inDevelop, showLog { return flat }
+        if !inDevelop, fallback.source == .log { return libraryLog }
+        guard !showBefore, inDevelop || !grade.followsLibrary else { return plain(fallback) }
         return makeLook(fallback: fallback) ?? plain(fallback)
     }
 
     /// The clip without its grade. The app's looks are Apple Log tables, wrong for a DirectLog movie's own
     /// log, so a movie shows its plain conversion instead.
     private func plain(_ fallback: ResolvedLook) -> ResolvedLook {
-        input.flatMap(ResolvedLook.directLog) ?? fallback
+        input.flatMap(ResolvedLook.directLog) ?? (fallback.source == .log ? .standard : fallback)
     }
+
+    /// The recording's own values, untouched.
+    private var flat: ResolvedLook { ResolvedLook.flatLog() ?? .log }
+    /// The library's LOG, which for raw matches the thumbnails (`StillLook`).
+    private var libraryLog: ResolvedLook { input == nil ? .log : flat }
 
     func copy(_ grade: Grade, from name: String) {
         clipboard = grade
@@ -168,7 +242,10 @@ final class DevelopState: ObservableObject {
 
     func reset() {
         problem = nil
-        update { $0 = Grade() }
+        showLog = false
+        // Standard, also while the library plays a look.
+        let standard: Grade.Finish? = model?.activeLook.userID == nil ? nil : .standard
+        update { $0 = Grade(); $0.finish = standard }
     }
 
     /// The look changed in the Look Library: rebuild with the new one.
@@ -178,9 +255,11 @@ final class DevelopState: ObservableObject {
 
     /// The expanded player showing this clip, registered by the sheet while it is open.
     private weak var sheetPlayer: LivePlayerController?
+    var playerForSnapshot: LivePlayerController? { sheetPlayer }
     private var sheetClipId: Int64?
 
     func attachSheet(_ player: LivePlayerController, clip: Clip) {
+        if clip.id != sheetClipId { FilmShelf.shared.forget() }
         load(clip)
         sheetPlayer = player
         sheetClipId = clip.id
@@ -223,10 +302,11 @@ final class DevelopState: ObservableObject {
         let developing = showBefore ? plain(fallback) : (makeLook(fallback: fallback, size: size) ?? plain(fallback))
         for player in targets {
             // The Develop player always shows the grade; the library's own preview only a stored one.
-            player.look = (player === sheetPlayer || !grade.isDefault) ? developing : plain(fallback)
+            if player === sheetPlayer { player.look = showLog ? flat : developing }
+            else { player.look = fallback.source == .log ? libraryLog : grade.followsLibrary ? plain(fallback) : developing }
         }
         settleWork?.cancel()
-        guard !final, !showBefore else { return }
+        guard !final, !showBefore, !showLog else { return }
         let work = DispatchWorkItem { [weak self] in Task { @MainActor in self?.push(final: true) } }
         settleWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
@@ -235,14 +315,14 @@ final class DevelopState: ObservableObject {
     /// Builds the 33³ table and writes it under a fresh name: the renderers cache tables by path.
     private func makeLook(fallback: ResolvedLook, size: Int = GradeCube.finalSize) -> ResolvedLook? {
         var lookCube: CubeFile?
-        var g = grade
-        if fallback.userID != nil, let url = fallback.cubeURL() {
-            lookCube = try? LookTableCache.table(for: url)
-            g.lookID = fallback.userID
-        } else {
-            g.lookID = nil
+        // A film takes the place of a look; what plays where it cannot be drawn is the standard one.
+        let g = grade.resolved(library: fallback.userID)
+        if let id = g.lookID {
+            let look = id == fallback.userID ? fallback : ResolvedLook.resolve(.user(id), library: model?.lookLibrary)
+            if look.userID != nil, let url = look.cubeURL() { lookCube = try? LookTableCache.table(for: url) }
         }
         let (cube, local) = GradeRender.make(grade: g, colour: colour, look: lookCube, size: size, input: input)
+        let film = g.film.flatMap { FilmShelf.shared.trouble(with: $0) == nil ? GradeRender.film(grade: g, colour: colour, size: size, input: input) : nil }
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.directory, withIntermediateDirectories: true)
         counter += 1
@@ -257,7 +337,7 @@ final class DevelopState: ObservableObject {
             }
         }
         cubeURL = url
-        return ResolvedLook(source: .user(id: "grade-\(counter)", cube: url), name: "Grade", local: local)
+        return ResolvedLook(source: .user(id: "grade-\(counter)", cube: url), name: "Grade", local: local, film: film)
     }
 
     // MARK: storing
@@ -294,15 +374,24 @@ struct DevelopPanel: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
     @ObservedObject var develop: DevelopState
+    /// Whether the player shows this clip at half size.
+    var half = false
+    @ObservedObject private var shelf = FilmShelf.shared
 
     var body: some View {
         let g = develop.grade
         let asShotK = develop.colour?.asShot.temperature ?? 6500
         let asShotTint = develop.colour?.asShot.tint ?? 0
         let noColour = develop.colour == nil && develop.input == nil
+        let filmed = g.activeFilm.map { shelf.trouble(with: $0) == nil } ?? false
         VStack(alignment: .leading, spacing: 10) {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
+                    ColourGroup(half: half, model: model, develop: develop, shelf: shelf) { label, value, range, rest, step, text, set in
+                        row(label, value: value, range: range, origin: rest, step: step, text: text,
+                            isDefault: abs(value - rest) < step / 2, reset: { set(rest) }, set: set)
+                    }
+
                     group("White balance") {
                         HWKey(icon: .dropper, name: "Pick grey",
                               help: "Then click something white or grey in the picture, and the colour is set so that it has no tint",
@@ -333,36 +422,32 @@ struct DevelopPanel: View {
                               help: "Set Exposure from how bright this frame is. A starting point: adjust it from there",
                               iconSize: 15, width: 32, height: 24) { develop.autoExposure() }
                     } rows: {
-                        basePicker(g)
                         slider("Exposure", \.exposure, range: Grade.exposureRange, step: 0.05, format: "%+.2f EV")
                         slider("Contrast", \.contrast)
                         slider("Highlights", \.highlights)
+                        if !filmed { brightAreas(g) }   // the film has a shoulder of its own
                         slider("Shadows", \.shadows)
                         slider("Whites", \.whites)
                         slider("Blacks", \.blacks)
                     } note: {
                         if let p = develop.problem, p.tool == .exposure { warning(p.text) }
-                        Text("Highlights, Shadows and Clarity work region by region, like Lightroom's: "
-                             + "texture inside a sky or a shadow keeps its contrast.")
+                        Text(filmed ? "These change the light before it reaches the film. Film softens bright areas itself."
+                             : g.base == .raw ? "Soft keeps detail in skies and lamps."
+                             : "Clipped cuts bright areas to white, as Resolve does. They can turn pink.")
                     }
 
                     group("Presence") {} rows: {
                         slider("Clarity", \.clarity)
                         slider("Vibrance", \.vibrance)
                         slider("Saturation", \.saturation)
-                        if let name = model.activeLook.userID.flatMap({ model.lookLibrary.look(id: $0)?.shortName }) {
-                            row("Look: \(name)", value: g.lookStrength * 100, range: 0 ... 100, origin: 100, step: 1,
-                                text: { String(format: "%.0f%%", $0) }, isDefault: g.lookStrength == 1,
-                                reset: { develop.update { $0.lookStrength = 1 } }) { v in develop.update { $0.lookStrength = v / 100 } }
-                        }
-                        toggle(g.base == .raw ? "Neutralise clipped colour" : "Neutralise when pulled down",
+                        toggle(g.base == .raw || filmed ? "Neutralise clipped colour" : "Neutralise when pulled down",
                                Binding(get: { g.neutraliseClipped > 0 },
                                        set: { on in develop.update { $0.neutraliseClipped = on ? 1 : 0 } }))
                             .disabled(noColour)
                             .hint(develop.input != nil
                                   ? "Takes the purple cast out of blown skies and lamps. DirectLog keeps no sensor data, so it goes by colour: turn it off for a bright magenta light"
                                   : g.base == .raw
-                                  ? "Takes the purple cast out of areas the sensor clipped, which the raw base shows instead of cutting to white"
+                                  ? "Takes the purple cast out of areas the sensor clipped, which Soft shows instead of cutting to white"
                                   : "Takes the purple cast out of clipped skies and lamps while Exposure, Highlights or Whites pull them down")
                     } note: {}
 
@@ -403,19 +488,19 @@ struct DevelopPanel: View {
         }
     }
 
-    /// Raw: the standard look with a highlight shoulder, everything the camera recorded inside display
-    /// white. Standard: Resolve's conversion, clipping 2.5 stops over grey.
-    private func basePicker(_ g: Grade) -> some View {
+    /// Soft (`Base.raw`): a highlight shoulder, everything the camera recorded inside display white. Clipped
+    /// (`Base.standard`): Resolve's conversion, clipping 2.5 stops over grey.
+    private func brightAreas(_ g: Grade) -> some View {
         HStack {
-            Text("Base").font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink)
+            Text("Bright areas").font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink)
             Spacer()
-            ApertureSegmented(options: [(Grade.Base.raw, "Raw"), (Grade.Base.standard, "Standard")],
+            ApertureSegmented(options: [(Grade.Base.raw, "Soft"), (Grade.Base.standard, "Clipped")],
                               selection: Binding(get: { g.base }, set: { b in develop.update { $0.base = b } }),
                               height: 26, segmentWidth: 72)
         }
-        .padding(.bottom, 4)
-        .hint("Raw: highlights roll off gently, so everything the camera recorded stays visible. "
-              + "Standard: Apple Log to Rec.709 as Resolve shows it, clipping 2.5 stops over grey")
+        .padding(.vertical, 2)
+        .hint("Soft: bright areas roll off gently, so everything the camera recorded stays visible. "
+              + "Clipped: Apple Log to Rec.709 as Resolve shows it, cut to white 2.5 stops over grey")
     }
 
     /// A named screen of controls, its own keys beside the name.
@@ -446,7 +531,7 @@ struct DevelopPanel: View {
         HStack {
             Text(title).font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink).accessibilityHidden(true)
             Spacer(minLength: 6)
-            Toggle(title, isOn: on).toggleStyle(HWSwitchStyle()).labelsHidden()
+            Toggle("", isOn: on).toggleStyle(HWSwitchStyle()).accessibilityLabel(title)
         }
         .frame(minHeight: 24)
     }

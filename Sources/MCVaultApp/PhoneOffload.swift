@@ -692,7 +692,7 @@ private struct PhonePreviewCard: View {
 
     private func ruler(_ clip: Clip) -> some View {
         let fps = clip.fps ?? 24, frames = max(clip.numFrames, Int((clip.durationS ?? 0) * fps))
-        return DotRuler(frames: frames, fps: fps, position: frame, seek: frames < 2 ? nil : { frame in
+        return DotRuler(frames: frames, fps: fps, position: frame, scrub: { if rawPreview { live.previewScrub($0) } }, seek: frames < 2 ? nil : { frame in
             if rawPreview { live.seek(to: frame) } else { player.seek(to: Double(frame) / fps) }
         })
         .padding(.horizontal, InspectorMetrics.side)
@@ -724,6 +724,9 @@ private struct PhonePreviewCard: View {
                 } else if rawPreview {
                     LivePreviewLayerView(displayLayer: live.displayLayer)
                         .allowsHitTesting(false)
+                    if let scrub = live.scrubPreview {
+                        Image(nsImage: scrub).resizable().scaledToFit().allowsHitTesting(false)
+                    }
                     if let failure = live.error {
                         DecoderFailureCard(message: failure)
                             .padding(Theme.Space.m)

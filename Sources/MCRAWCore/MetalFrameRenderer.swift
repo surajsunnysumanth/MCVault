@@ -60,22 +60,16 @@ public final class MetalFrameRenderer {
         }
     }
 
-    /// A committed frame. `wait()` blocks until the GPU has written it.
+    /// A frame on its way. `wait()` blocks until it is drawn; a film is drawn there and then.
     public struct Pending {
-        fileprivate let commandBuffer: MTLCommandBuffer
-        public let pixelBuffer: CVPixelBuffer
-        /// Holds the Metal view of the pixel buffer alive until the GPU is done with it.
-        fileprivate let texture: CVMetalTexture
-
-        public func wait() throws -> CVPixelBuffer {
-            commandBuffer.waitUntilCompleted()
-            withExtendedLifetime(texture) {}
-            if commandBuffer.status != .completed {
-                throw Err.gpu(commandBuffer.error.map { "\($0)" } ?? "status \(commandBuffer.status.rawValue)")
-            }
-            return pixelBuffer
-        }
+        fileprivate let finish: () throws -> CVPixelBuffer
+        public func wait() throws -> CVPixelBuffer { try finish() }
     }
+
+    /// Which plug-in process draws the film.
+    public var filmEngine = FilmEngine.preview
+    /// False (the preview): a film that cannot be drawn leaves the picture without it. True: it is an error.
+    public var filmIsRequired = false
 
     public let sourceWidth: Int
     public let sourceHeight: Int
@@ -94,7 +88,6 @@ public final class MetalFrameRenderer {
 
     private let device: MTLDevice
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
     /// The look's table. Swapped by `setLook` under `paramsLock`, read once per `render`.
     private var lut: MTLBuffer
     private let cache: CVMetalTextureCache
@@ -104,6 +97,9 @@ public final class MetalFrameRenderer {
 
     /// The local stage, swapped with the look. Nil runs the cube alone.
     private var local: LocalTone?
+    /// The film, with a table and local stage of its own, swapped with the look.
+    private var film: FilmState?
+    private struct FilmState { let film: Film, table: MTLBuffer, size: UInt32, local: MTLBuffer, localOn: Bool, params: LocalParams }
     private var localParams: LocalParams
     private var localTable: MTLBuffer
     private let dummyBase: MTLTexture
@@ -185,16 +181,24 @@ public final class MetalFrameRenderer {
 
     /// Replace the look between frames: the next `render` uses the new table, with no decoder restart.
     /// `analytic` is true only for the standard look's cube (it enables the highlight-recovery branch).
-    public func setLook(table: CubeFile, analytic: Bool, local: LocalTone? = nil) throws {
+    public func setLook(table: CubeFile, analytic: Bool, local: LocalTone? = nil, film: FilmPass? = nil) throws {
         let buffer = try Self.buffer(for: table, device: device)
-        let stage = try localState(local)
+        let stage = try localState(local), film = try filmState(film)
         paramsLock.lock()
         lut = buffer
         params.lutSize = UInt32(table.size)
         self.analytic = analytic && input == nil
         params.recovery = analytic ? Float(requestedRecovery) : 0
         (self.local, localParams, localTable) = stage
+        self.film = film
         paramsLock.unlock()
+    }
+
+    private func filmState(_ new: FilmPass?) throws -> FilmState? {
+        guard let new else { return nil }
+        let (l, p, b) = try localState(new.local)
+        return FilmState(film: new.film, table: try Self.buffer(for: new.table, device: device), size: UInt32(new.table.size),
+                         local: b, localOn: l != nil, params: p)
     }
 
     private func localState(_ new: LocalTone?) throws -> (LocalTone?, LocalParams, MTLBuffer) {
@@ -233,7 +237,7 @@ public final class MetalFrameRenderer {
     /// From a parsed table (normally `LookTableCache`'s, so a seek does not re-read the file).
     public init(sourceWidth: Int, sourceHeight: Int, outWidth: Int, outHeight: Int, rotation: Int,
                 table: CubeFile, analytic: Bool, recovery: Double = 0, output: Output = .display8,
-                local: LocalTone? = nil, input: DirectLogCST.Profile? = nil) throws {
+                local: LocalTone? = nil, input: DirectLogCST.Profile? = nil, film: FilmPass? = nil) throws {
         guard let device = MTLCreateSystemDefaultDevice() else { throw Err.noDevice }
         guard let queue = device.makeCommandQueue() else { throw Err.alloc("command queue") }
         let rot = ((rotation % 360) + 360) % 360
@@ -249,7 +253,7 @@ public final class MetalFrameRenderer {
         self.output = output
         self.input = input
         inputParams = InputParams(input)
-        pipeline = try Self.pipeline(for: device, output: output)
+        _ = try Self.pipeline(for: device, output: output)   // a shader that will not compile fails here, not mid-clip
         lut = try Self.buffer(for: table, device: device)
 
         let block = max(1, (max(sourceWidth, sourceHeight) + Self.baseLongSide - 1) / Self.baseLongSide)
@@ -294,6 +298,7 @@ public final class MetalFrameRenderer {
                         recovery: 0, knee: 1, quantise8: output == .display8 ? 1 : 0)
         self.recovery = recovery
         (self.local, localParams, localTable) = try localState(local)
+        self.film = try filmState(film)
     }
 
     /// The base image and its blur, made once per renderer.
@@ -335,8 +340,12 @@ public final class MetalFrameRenderer {
         return Slot(buffer: buffer, planes: planes, aliased: false)
     }
 
-    /// Encode and commit one frame from `slot`. The slot must not be refilled until `wait()` returns.
-    public func render(_ slot: Slot) throws -> Pending {
+    /// What a frame is drawn with. Read together, so a look swap never pairs one look's size with another's table.
+    private struct Drawing { var params: Params, table: MTLBuffer, local: LocalParams, localTable: MTLBuffer, localOn: Bool }
+
+    /// Draw one frame from `slot`, which must not be refilled until `wait()` returns. `frame` is its number in the
+    /// clip: a film's grain is the same whenever that frame is shown.
+    public func render(_ slot: Slot, frame: Int = 0) throws -> Pending {
         if !slot.aliased {
             let planeBytes = sourceWidth * sourceHeight * 2
             for (i, tex) in slot.planes.enumerated() {
@@ -344,6 +353,22 @@ public final class MetalFrameRenderer {
                             withBytes: slot.bytes.advanced(by: i * planeBytes), bytesPerRow: sourceWidth * 2)
             }
         }
+        paramsLock.lock()
+        let plain = Drawing(params: params, table: lut, local: localParams, localTable: localTable, localOn: local != nil && params.recovery == 0)
+        let film = self.film
+        paramsLock.unlock()
+        guard let film else { return Pending(finish: try draw(slot, plain)) }
+        return Pending { [self] in
+            do { return try drawFilm(slot, film, plain.params, frame: frame) } catch {
+                if filmIsRequired { throw error }
+                return try draw(slot, plain)()
+            }
+        }
+    }
+
+    private typealias Target = (buffer: CVPixelBuffer, view: CVMetalTexture, pass: MTLRenderPassDescriptor)
+
+    private func makeTarget() throws -> Target {
         var pb: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &pb) == kCVReturnSuccess, let pb
         else { throw Err.alloc("pixel buffer") }
@@ -352,50 +377,97 @@ public final class MetalFrameRenderer {
                                                         outWidth, outHeight, 0, &cvTex) == kCVReturnSuccess,
               let cvTex, let target = CVMetalTextureGetTexture(cvTex)
         else { throw Err.alloc("render target") }
-
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
+        return (pb, cvTex, pass)
+    }
+
+    /// The blurred base image a local stage reads, when there is one to run.
+    private func encodeBase(_ slot: Slot, _ d: Drawing, in cb: MTLCommandBuffer) throws -> MTLTexture {
+        guard d.localOn else { return dummyBase }
+        let (raw, blurred, gauss) = try baseTextures()
+        guard let ce = cb.makeComputeCommandEncoder() else { throw Err.alloc("compute encoder") }
+        ce.setComputePipelineState(try Self.computePipeline("mcv_base", for: device))
+        ce.setTextures(slot.planes, range: 0 ..< 3)
+        ce.setTexture(raw, index: 3)
+        var g = baseGeometry
+        ce.setBytes(&g, length: MemoryLayout<BaseParams>.stride, index: 0)
+        ce.setBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 1)
+        let tg = MTLSize(width: 16, height: 16, depth: 1)
+        ce.dispatchThreadgroups(MTLSize(width: (Int(g.width) + 15) / 16, height: (Int(g.height) + 15) / 16, depth: 1),
+                                threadsPerThreadgroup: tg)
+        ce.endEncoding()
+        gauss.encode(commandBuffer: cb, sourceTexture: raw, destinationTexture: blurred)
+        return blurred
+    }
+
+    private static func done(_ cb: MTLCommandBuffer) throws {
+        cb.waitUntilCompleted()
+        if cb.status != .completed { throw Err.gpu(cb.error.map { "\($0)" } ?? "status \(cb.status.rawValue)") }
+    }
+
+    /// Commits the frame, and returns the wait for it.
+    private func draw(_ slot: Slot, _ d: Drawing) throws -> () throws -> CVPixelBuffer {
+        let target = try makeTarget()
         guard let cb = queue.makeCommandBuffer() else { throw Err.alloc("command buffer") }
-        // Params and tables are read together, so a look swap never pairs one look's size with another's table.
-        paramsLock.lock()
-        var p = params; let table = lut
-        var lp = localParams; let ltab = localTable; let localOn = local != nil && p.recovery == 0
-        paramsLock.unlock()
-        var base = dummyBase
-        if localOn {
-            let (raw, blurred, gauss) = try baseTextures()
-            guard let ce = cb.makeComputeCommandEncoder() else { throw Err.alloc("compute encoder") }
-            let bp = try Self.basePipeline(for: device)
-            ce.setComputePipelineState(bp)
-            ce.setTextures(slot.planes, range: 0 ..< 3)
-            ce.setTexture(raw, index: 3)
-            var g = baseGeometry
-            ce.setBytes(&g, length: MemoryLayout<BaseParams>.stride, index: 0)
-            ce.setBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 1)
-            let tg = MTLSize(width: 16, height: 16, depth: 1)
-            ce.dispatchThreadgroups(MTLSize(width: (Int(g.width) + 15) / 16, height: (Int(g.height) + 15) / 16, depth: 1),
-                                    threadsPerThreadgroup: tg)
-            ce.endEncoding()
-            gauss.encode(commandBuffer: cb, sourceTexture: raw, destinationTexture: blurred)
-            base = blurred
-        } else {
-            lp.enabled = 0
-        }
-        guard let enc = cb.makeRenderCommandEncoder(descriptor: pass) else { throw Err.alloc("command buffer") }
-        enc.setRenderPipelineState(pipeline)
+        var p = d.params, lp = d.local
+        if !d.localOn { lp.enabled = 0 }
+        let base = try encodeBase(slot, d, in: cb)
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: target.pass) else { throw Err.alloc("command buffer") }
+        enc.setRenderPipelineState(try Self.pipeline(for: device, output: output))
         enc.setFragmentTextures(slot.planes, range: 0 ..< 3)
         enc.setFragmentTexture(base, index: 3)
         enc.setFragmentBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
-        enc.setFragmentBuffer(table, offset: 0, index: 1)
+        enc.setFragmentBuffer(d.table, offset: 0, index: 1)
         enc.setFragmentBytes(&lp, length: MemoryLayout<LocalParams>.stride, index: 2)
-        enc.setFragmentBuffer(ltab, offset: 0, index: 3)
+        enc.setFragmentBuffer(d.localTable, offset: 0, index: 3)
         enc.setFragmentBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 4)
         enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         enc.endEncoding()
         cb.commit()
-        return Pending(commandBuffer: cb, pixelBuffer: pb, texture: cvTex)
+        // The Metal view of the pixel buffer has to outlive the GPU's work on it.
+        return { try Self.done(cb); return withExtendedLifetime(target.view) { target.buffer } }
+    }
+
+    /// Graded light into shared memory, the plug-in's film over it, and its picture into the target.
+    private func drawFilm(_ slot: Slot, _ f: FilmState, _ params: Params, frame: Int) throws -> CVPixelBuffer {
+        var p = params, lp = f.params
+        p.lutSize = f.size; p.recovery = 0
+        let d = Drawing(params: p, table: f.table, local: lp, localTable: f.local, localOn: f.localOn)
+        if !f.localOn { lp.enabled = 0 }
+        return try filmEngine.frame(width: outWidth, height: outHeight, time: frame, film: f.film, fill: { shared in
+            guard let cb = queue.makeCommandBuffer() else { throw Err.alloc("command buffer") }
+            let base = try encodeBase(slot, d, in: cb)
+            guard let ce = cb.makeComputeCommandEncoder() else { throw Err.alloc("compute encoder") }
+            ce.setComputePipelineState(try Self.computePipeline("mcv_film_in", for: device))
+            ce.setTextures(slot.planes, range: 0 ..< 3)
+            ce.setTexture(base, index: 3)
+            ce.setBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
+            ce.setBuffer(f.table, offset: 0, index: 1)
+            ce.setBytes(&lp, length: MemoryLayout<LocalParams>.stride, index: 2)
+            ce.setBuffer(f.local, offset: 0, index: 3)
+            ce.setBytes(&inputParams, length: MemoryLayout<InputParams>.stride, index: 4)
+            ce.setBuffer(shared, offset: 0, index: 5)
+            ce.dispatchThreadgroups(MTLSize(width: (outWidth + 15) / 16, height: (outHeight + 15) / 16, depth: 1),
+                                    threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
+            ce.endEncoding()
+            cb.commit()
+            try Self.done(cb)
+        }, take: { shared in
+            let target = try makeTarget()
+            guard let cb = queue.makeCommandBuffer(), let enc = cb.makeRenderCommandEncoder(descriptor: target.pass)
+            else { throw Err.alloc("command buffer") }
+            enc.setRenderPipelineState(try Self.pipeline(for: device, output: output, fragment: "mcv_film_out"))
+            enc.setFragmentBytes(&p, length: MemoryLayout<Params>.stride, index: 0)
+            enc.setFragmentBuffer(shared, offset: 0, index: 1)
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            enc.endEncoding()
+            cb.commit()
+            try Self.done(cb)
+            return withExtendedLifetime(target.view) { target.buffer }
+        })
     }
 
     // MARK: cube
@@ -439,7 +511,7 @@ public final class MetalFrameRenderer {
     private static let lock = NSLock()
     private static var compiled: [String: MTLRenderPipelineState] = [:]
     private static var libraries: [UInt64: MTLLibrary] = [:]
-    private static var computeCompiled: [UInt64: MTLComputePipelineState] = [:]
+    private static var computeCompiled: [String: MTLComputePipelineState] = [:]
 
     /// The shader library, compiled once per device. Callers hold `lock`.
     private static func library(for device: MTLDevice) throws -> MTLLibrary {
@@ -451,13 +523,14 @@ public final class MetalFrameRenderer {
         } catch { throw Err.shader("\(error)") }
     }
 
-    private static func basePipeline(for device: MTLDevice) throws -> MTLComputePipelineState {
+    private static func computePipeline(_ name: String, for device: MTLDevice) throws -> MTLComputePipelineState {
         lock.lock(); defer { lock.unlock() }
-        if let p = computeCompiled[device.registryID] { return p }
-        guard let f = try library(for: device).makeFunction(name: "mcv_base") else { throw Err.shader("missing mcv_base") }
+        let key = "\(device.registryID)-\(name)"
+        if let p = computeCompiled[key] { return p }
+        guard let f = try library(for: device).makeFunction(name: name) else { throw Err.shader("missing \(name)") }
         do {
             let p = try device.makeComputePipelineState(function: f)
-            computeCompiled[device.registryID] = p
+            computeCompiled[key] = p
             return p
         } catch { throw Err.shader("\(error)") }
     }
@@ -467,13 +540,13 @@ public final class MetalFrameRenderer {
     }
 
     /// Compiled once per device and kept: source compile costs tens of ms, every loop restart would pay it.
-    private static func pipeline(for device: MTLDevice, output: Output) throws -> MTLRenderPipelineState {
+    private static func pipeline(for device: MTLDevice, output: Output, fragment: String = "mcv_yuv_look") throws -> MTLRenderPipelineState {
         lock.lock(); defer { lock.unlock() }
-        let key = "\(device.registryID)-\(output)"
+        let key = "\(device.registryID)-\(output)-\(fragment)"
         if let p = compiled[key] { return p }
         let library = try Self.library(for: device)
         guard let vf = library.makeFunction(name: "mcv_fullscreen"),
-              let ff = library.makeFunction(name: "mcv_yuv_look") else { throw Err.shader("missing function") }
+              let ff = library.makeFunction(name: fragment) else { throw Err.shader("missing function") }
         let desc = MTLRenderPipelineDescriptor()
         desc.vertexFunction = vf
         desc.fragmentFunction = ff
@@ -680,19 +753,14 @@ public final class MetalFrameRenderer {
         return pow(e, 2.4 / 1.961);
     }
 
-    fragment float4 mcv_yuv_look(float4 pos [[position]],
-                                 texture2d<float, access::read> yT [[texture(0)]],
-                                 texture2d<float, access::read> cbT [[texture(1)]],
-                                 texture2d<float, access::read> crT [[texture(2)]],
-                                 texture2d<float> baseT [[texture(3)]],
-                                 constant Params& P [[buffer(0)]],
-                                 const device float4* lut [[buffer(1)]],
-                                 constant LocalP& L [[buffer(2)]],
-                                 const device float2* ltab [[buffer(3)]],
-                                 constant InputP& I [[buffer(4)]]) {
+    // One output pixel, `o` from the top left: resampled, decoded, through the local stage and the table.
+    static float3 lookAt(float2 o,
+                         texture2d<float, access::read> yT, texture2d<float, access::read> cbT,
+                         texture2d<float, access::read> crT, texture2d<float> baseT,
+                         constant Params& P, const device float4* lut, constant LocalP& L,
+                         const device float2* ltab, constant InputP& I) {
         // This output pixel's footprint in the upright (rotated) source, in source pixels. Exact
         // integers at native size, so each output pixel reads exactly one source sample.
-        float2 o = floor(pos.xy);
         float ux0 = o.x * P.scaleX, ux1 = (o.x + 1) * P.scaleX;
         float uy0 = o.y * P.scaleY, uy1 = (o.y + 1) * P.scaleY;
         float W = float(P.srcW), H = float(P.srcH);
@@ -738,16 +806,57 @@ public final class MetalFrameRenderer {
         } else {
             float3 v = clamp(rgb, 0.0, 1.0);                                // rgb48 clips, then the cube
             if (L.enabled != 0) {
-                constexpr sampler s(filter::linear, address::clamp_to_edge);
+                constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
                 float2 centre = float2(0.5 * (s0 + s1), 0.5 * (t0 + t1));
-                v = localTone(v, L, ltab, baseT.sample(s, centre * float2(L.baseSX, L.baseSY)).r, I);
+                v = localTone(v, L, ltab, baseT.sample(s, centre * float2(L.baseSX, L.baseSY), level(0)).r, I);
             }
             look = tetrahedral(lut, P.lutSize, v);
         }
+        return look;
+    }
+
+    static float4 finished(float3 look, constant Params& P) {
         if (P.quantise8 == 0) return float4(clamp(look, 0.0, 1.0), 1.0);   // an export: the encoder quantises
         float3 v16 = floor(clamp(look, 0.0, 1.0) * 65535.0);  // lut3d writes rgb48 by truncation
         float3 v8 = min(floor((v16 + 128.0) / 256.0), 255.0); // ffmpeg rgb48 -> bgra
         return float4(v8 / 255.0, 1.0);
+    }
+
+    fragment float4 mcv_yuv_look(float4 pos [[position]],
+                                 texture2d<float, access::read> yT [[texture(0)]],
+                                 texture2d<float, access::read> cbT [[texture(1)]],
+                                 texture2d<float, access::read> crT [[texture(2)]],
+                                 texture2d<float> baseT [[texture(3)]],
+                                 constant Params& P [[buffer(0)]],
+                                 const device float4* lut [[buffer(1)]],
+                                 constant LocalP& L [[buffer(2)]],
+                                 const device float2* ltab [[buffer(3)]],
+                                 constant InputP& I [[buffer(4)]]) {
+        return finished(lookAt(floor(pos.xy), yT, cbT, crT, baseT, P, lut, L, ltab, I), P);
+    }
+
+    // Graded Apple Log for a film plug-in: the same pixel, into float RGBA with the bottom row first.
+    kernel void mcv_film_in(texture2d<float, access::read> yT [[texture(0)]],
+                            texture2d<float, access::read> cbT [[texture(1)]],
+                            texture2d<float, access::read> crT [[texture(2)]],
+                            texture2d<float> baseT [[texture(3)]],
+                            constant Params& P [[buffer(0)]],
+                            const device float4* lut [[buffer(1)]],
+                            constant LocalP& L [[buffer(2)]],
+                            const device float2* ltab [[buffer(3)]],
+                            constant InputP& I [[buffer(4)]],
+                            device float4* out [[buffer(5)]],
+                            uint2 at [[thread_position_in_grid]]) {
+        if (at.x >= P.outW || at.y >= P.outH) return;
+        out[(P.outH - 1 - at.y) * P.outW + at.x] = float4(lookAt(float2(at), yT, cbT, crT, baseT, P, lut, L, ltab, I), 1.0);
+    }
+
+    // The film's picture back: Rec.709 for a 2.4 display, re-encoded for the Mac's 1.961 as looks are.
+    fragment float4 mcv_film_out(float4 pos [[position]],
+                                 constant Params& P [[buffer(0)]],
+                                 const device float4* film [[buffer(1)]]) {
+        uint2 at = uint2(pos.xy);
+        return finished(pow(clamp(film[(P.outH - 1 - at.y) * P.outW + at.x].rgb, 0.0, 1.0), 2.4 / 1.961), P);
     }
     """
 }

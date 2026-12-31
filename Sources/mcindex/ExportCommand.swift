@@ -45,9 +45,12 @@ enum ExportCommand {
         }
         try GradeCommand.applyFlags(args, to: &grade)
         grade = grade.clamped()
+        if grade.active.lookID != nil { print("note:   the stored grade names a look; the standard look is used here") }
+        grade = grade.active
         grade.lookID = nil
         let colour = input == nil ? CameraColour.load(url: URL(fileURLWithPath: path)) : nil
         let (cube, local) = GradeRender.make(grade: grade, colour: colour, look: nil, size: GradeCube.finalSize, input: input)
+        let film = GradeRender.film(grade: grade, colour: colour, input: input)
 
         let preset = GradedExport.Preset(rawValue: arg("--preset") ?? "share") ?? .share
         let size = GradedExport.Size(rawValue: arg("--size") ?? "original") ?? .original
@@ -62,7 +65,7 @@ enum ExportCommand {
         var last = Date.distantPast
         let result = try GradedExport.run(
             .init(path: path, width: geo.w, height: geo.h, fps: geo.fps, frameCount: geo.frames, rotation: geo.rotation,
-                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit, input: input),
+                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit, input: input, film: film),
             progress: { n in
                 if Date().timeIntervalSince(last) > 2 { last = Date(); print("        \(n)/\(total)") }
             })
@@ -79,7 +82,7 @@ enum ExportCommand {
             defer { try? FileManager.default.removeItem(at: work); LookTableCache.evict() }
             let cubeURL = work.appendingPathComponent("grade.cube")
             try cube.text().write(to: cubeURL, atomically: true, encoding: .utf8)
-            let look = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade", local: local)
+            let look = ResolvedLook(source: .user(id: "grade", cube: cubeURL), name: "Grade", local: local, film: film)
             let maxWidth = size == .original ? 0 : max(result.width, result.height) == result.width ? result.width : result.height
             for frame in list.split(separator: ",").compactMap({ Int($0) }) {
                 let movie = try frameOf(result.url, index: frame, fps: geo.fps)

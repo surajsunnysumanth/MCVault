@@ -39,6 +39,9 @@ enum OpenAs: String, CaseIterable, Identifiable {
 }
 
 extension LibraryModel {
+    /// Where a send starts: the saved answer, or DNG frames while MCRAW OFX is not installed. The saved one stays.
+    var usualOpenAs: OpenAs { MotionCamMovie.pluginInstalled ? openAs : .dng }
+
     /// The two saved settings behind the question, as its answer.
     var openAs: OpenAs {
         get { !sendsWithOFX ? .dng : ofxPage == .fusion ? .stabilize : .grade }
@@ -118,6 +121,15 @@ struct ResolveSendSheet: View {
     @ObservedObject var model: LibraryModel
     @Environment(\.dismiss) private var dismiss
     @State private var newProject = false
+    /// How this send opens. It starts on the usual way (Settings) and changes only this one.
+    @State private var openAs: OpenAs
+
+    init(clips: [Clip], model: LibraryModel) {
+        self.clips = clips
+        self.model = model
+        _openAs = State(initialValue: model.usualOpenAs)
+    }
+
     /// Clips with no link or MOV: sent as DNG frames, or left out.
     @State private var leaveOut = false
     @State private var sent = false
@@ -136,11 +148,11 @@ struct ResolveSendSheet: View {
     /// Tall enough for what it lists, up to the most that fits a small screen; past that the list scrolls.
     private var height: CGFloat {
         let asks = clips.contains { model.ofxMovies[$0.id] != nil || $0.format == .mcrawMovie }
-        let unpaired = asks && model.openAs != .dng
+        let unpaired = asks && openAs != .dng
             && clips.contains { $0.format == .mcraw && model.ofxMovies[$0.id] == nil }
         var h: CGFloat = asks ? 500 : 250
         if unpaired { h += 32 + 41 }
-        if asks, model.openAs != .dng, !MotionCamMovie.pluginInstalled { h += 70 }
+        if asks, openAs != .dng, !MotionCamMovie.pluginInstalled { h += 70 }
         if clips.contains(where: { ResolveSend.Review($0) != nil }) { h += 36 }
         if InspectorFormat.ratesDiffer(clips) { h += 70 }
         return min(760, h + CGFloat(Set(clips.map(\.format)).count) * 32 + CGFloat(clips.count) * SendRow.height)
@@ -151,7 +163,7 @@ struct ResolveSendSheet: View {
         let paired = raw.filter { model.ofxMovies[$0.id] != nil }
         let inside = clips.contains { $0.format == .mcrawMovie }
         let asks = !paired.isEmpty || inside
-        let unpaired = asks && model.openAs != .dng ? raw.filter { model.ofxMovies[$0.id] == nil } : []
+        let unpaired = asks && openAs != .dng ? raw.filter { model.ofxMovies[$0.id] == nil } : []
         let skipped = leaveOut ? Set(unpaired.map(\.id)) : []
         let going = clips.filter { !skipped.contains($0.id) }
         let noun = ClipFormat.sendNoun(clips, count: clips.count)
@@ -172,13 +184,13 @@ struct ResolveSendSheet: View {
                     HStack(spacing: 9) {
                         ForEach(OpenAs.allCases) { way in
                             // A RAW inside a MOV has no frames to mount, so with nothing else there is no choice of DNG.
-                            OpenAsKey(way: way, on: model.openAs == way) { model.openAs = way }
+                            OpenAsKey(way: way, on: openAs == way) { openAs = way }
                                 .disabled(way == .dng && raw.isEmpty)
                         }
                     }
-                    OpenAsLine(way: raw.isEmpty && model.openAs == .dng ? (model.ofxPage == .fusion ? .stabilize : .grade) : model.openAs)
+                    OpenAsLine(way: raw.isEmpty && openAs == .dng ? (model.ofxPage == .fusion ? .stabilize : .grade) : openAs)
                 }
-                if !MotionCamMovie.pluginInstalled, model.openAs != .dng {
+                if !MotionCamMovie.pluginInstalled, openAs != .dng {
                     ApertureNotice(text: Text("The MCRAW OFX plug-in is not installed. ").fontWeight(.medium)
                         .foregroundStyle(Theme.Text.primary)
                         + Text("Without it Resolve shows only the preview movie. Install it from MotionCam, then restart Resolve."))
@@ -227,7 +239,7 @@ struct ResolveSendSheet: View {
                     .buttonStyle(SheetButtonStyle(kind: .plain))
                     .keyboardShortcut(.cancelAction)
                 Button("Send \(going.count) \(goingNoun)") {
-                    sent = model.sendToResolve(going, newProject: newProject)
+                    sent = model.sendToResolve(going, newProject: newProject, openAs: openAs)
                     if !sent { dismiss() }
                 }
                 .buttonStyle(SheetButtonStyle(kind: .send))
@@ -255,10 +267,10 @@ struct ResolveSendSheet: View {
     }
 
     private func list(unpaired: [Clip]) -> some View {
-        let ofx = model.ofxSends, waiting = Set(unpaired.map(\.id))
+        let ofx = openAs == .dng ? [] : Set(model.ofxMovies.keys), waiting = Set(unpaired.map(\.id))
         let rest = clips.filter { !waiting.contains($0.id) }
         func route(_ r: ClipFormat.SendRoute) -> [Clip] { rest.filter { ClipFormat.sendRoute($0, ofx: ofx) == r } }
-        let page = model.ofxPage == .fusion ? "Fusion page" : "Color page"
+        let page = (openAs == .dng ? model.ofxPage == .fusion : openAs == .stabilize) ? "Fusion page" : "Color page"
         // What needs an answer comes first, so a long list cannot hide it.
         let groups: [(title: String, note: String, clips: [Clip])] = [
             ("No MotionCam file yet", "The plug-in needs a link or MOV", unpaired),
@@ -279,7 +291,8 @@ struct ResolveSendSheet: View {
                     .padding(.horizontal, 12)
                     .frame(height: 32)
                     .background(HW.screenRow.opacity(0.55))
-                    ForEach(group.clips, id: \.id) { clip in
+                    // Keyed by group too: a lazy row that moves to another group would keep its old tag.
+                    ForEach(group.clips.map { (key: "\(group.title)/\($0.id)", clip: $0) }, id: \.key) { _, clip in
                         SendRow(clip: clip, tag: waiting.contains(clip.id) ? (leaveOut ? "LEFT OUT" : "DNG") : tag(clip, ofx: ofx),
                                 version: model.posterVersion)
                             .opacity(leaveOut && waiting.contains(clip.id) ? 0.5 : 1)

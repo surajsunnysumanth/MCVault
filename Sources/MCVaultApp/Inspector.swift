@@ -1074,7 +1074,8 @@ private struct LiveInstrument: View {
                     }
                 }
             }
-            DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: live.currentFrame, seek: { live.seek(to: $0) })
+            DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: live.currentFrame,
+                     scrub: { live.previewScrub($0) }, seek: { live.seek(to: $0) })
                 .padding(.horizontal, InspectorMetrics.side)
                 .padding(.top, 10)
             Transport(playing: live.isPlaying, loaded: true, enabled: true, clip: clip, model: model,
