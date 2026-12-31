@@ -18,6 +18,7 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.
 - Settings has three pages, and remembers how RAW clips usually open in Resolve.
+- **Fixed:** the Magic Lantern reader is built for macOS 14 and later, like the rest of the app.
 
 ## 0.8.0 — 22 December 2026
 

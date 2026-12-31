@@ -169,7 +169,8 @@ the single drive need the modified one: unpack its source from the [release](../
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
   straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
-- MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
+- MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app. They need
+  [FUSE-T](https://www.fuse-t.org/), installed separately. Mounting RAW clips needs [macFUSE](https://macfuse.github.io/).
 - Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.

@@ -83,6 +83,8 @@ Resolve.
 
 ## Good to know
 
+- **Fixed:** the Magic Lantern reader is now built for macOS 14 and later, like the rest of the app. The copy in 0.8.0 was
+  built for a newer macOS.
 - Halation, grain and diffusion are heavy. MCVault switches the player to half size when one is on; exports are always
   full size, and slower.
 - The plug-ins are made by others and installed separately. Settings shows which are present and where to get them.
@@ -102,7 +104,7 @@ MCVault is signed locally but not notarised, so macOS warns you the first time y
 - **On macOS 14**, right-click the app and choose **Open**.
 
 After that it opens normally. Send to Resolve needs DaVinci Resolve Studio, and mounting DNG frames needs
-[macFUSE](https://macfuse.github.io/). Phones need `adb` for Android (`brew install android-platform-tools`) or
+[macFUSE](https://macfuse.github.io/). Magic Lantern clips need [FUSE-T](https://www.fuse-t.org/). Phones need `adb` for Android (`brew install android-platform-tools`) or
 `libimobiledevice` for iPhone.
 
 Requirements: Apple silicon, macOS 14 or later.

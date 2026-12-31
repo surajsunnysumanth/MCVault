@@ -72,6 +72,13 @@ else
     echo "• note: no decoder at $ENGINE — this copy will offer to install the official one. Not for a release."
 fi
 cp "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/Contents/Resources/THIRD-PARTY-NOTICES.md"
+# Every program inside has to run where the app does. A helper built with no target takes this Mac's own version; for
+# mlvhelper, build with MACOSX_DEPLOYMENT_TARGET=14.0 make.
+find "$DEST" -type f -perm -u+x | while read -r f; do
+    otool -l "$f" 2>/dev/null | awk '$1 == "minos" { print $2 }' | while read -r v; do
+        [ "${v%%.*}" -le 14 ] || { echo "✗ $f needs macOS $v; MCVault promises 14"; exit 1; }
+    done || exit 1
+done
 printf 'APPL????' > "$DEST/Contents/PkgInfo"
 
 cat > "$DEST/Contents/Info.plist" <<PLIST
