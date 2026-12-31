@@ -89,10 +89,14 @@ public struct MCRAWContainer {
         }
     }
 
+    /// The recording at `url`: a `.mcraw`, or a MotionCam MOV that holds one.
     public static func parse(url: URL) throws -> MCRAWContainer {
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
-        let size = Int64((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
+        if MotionCamMovie.rawStem(filename: url.lastPathComponent) != nil, let payload = MotionCamMovie.read(url: url)?.payload {
+            return try parse(handle: fh, size: payload.upperBound - payload.lowerBound, base: payload.lowerBound)
+        }
+        let size = Int64(try fh.seekToEnd())   // of the file itself, also when `url` is a link to it
         return try parse(handle: fh, size: size)
     }
 

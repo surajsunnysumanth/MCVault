@@ -66,6 +66,45 @@ public enum ResolveSend {
     /// page the plug-in draws the RAW afterwards and the stabilizer has no effect.
     public enum OFXPage: String, Sendable, Codable, CaseIterable { case color, fusion }
 
+    /// What Resolve's plug-ins can take over from a clip's Develop settings. Only a start: each stays adjustable there.
+    public struct Develop: Sendable, Codable, Equatable {
+        /// Spektrafilm's settings, in the order they have to be made (`Film.settings`).
+        public var film: [String]?
+        public var temperature: Double?
+        public var tint: Double?
+        /// Stops.
+        public var exposure: Double?
+        /// What could not go along, for the send's report.
+        public var leftOut: String?
+
+        /// Nil when the grade has nothing of what is asked for. `asShot` fills in the half of a white balance that was
+        /// left alone. Without it (a clip with no colour profile) MCVault's temperature is only a shift from a nominal
+        /// one, which means nothing to the plug-in.
+        public init?(_ grade: Grade, film: Bool = true, whiteBalance: Bool = true, exposure: Bool = true,
+                     asShot: CameraColour.White?) {
+            let g = grade.clamped()
+            if film, let f = g.activeFilm { self.film = f.clamped().settings }
+            if whiteBalance, Self.hasWhiteBalance(g) {
+                if let asShot { (temperature, tint) = (g.temperature ?? asShot.temperature, g.tint ?? asShot.tint) }
+                else { leftOut = "the white balance stays as shot: the clip has no colour profile to set it by" }
+            }
+            if exposure, g.exposure != 0 { self.exposure = g.exposure }
+            if self.film == nil, temperature == nil, self.exposure == nil, leftOut == nil { return nil }
+        }
+
+        /// The changes in `g` that no plug-in in Resolve can take over, in a few words; nil when there are none.
+        /// `film` is the one named when its plug-in is not there to carry it.
+        public static func stays(_ g: Grade, film: String? = nil) -> String? {
+            let sliders: [(Double, String)] = [(g.contrast, "contrast"), (g.highlights, "highlights"), (g.shadows, "shadows"),
+                                               (g.whites, "whites"), (g.blacks, "blacks"), (g.saturation, "saturation"),
+                                               (g.vibrance, "vibrance"), (g.clarity, "clarity")]
+            let all = [film].compactMap { $0 } + (g.active.finish == .look ? ["the LUT"] : []) + sliders.filter { $0.0 != 0 }.map(\.1)
+            return all.count > 2 ? "\(all[0]) and \(all.count - 1) more" : all.isEmpty ? nil : all.joined(separator: " or ")
+        }
+
+        public static func hasWhiteBalance(_ g: Grade) -> Bool { g.temperature != nil || g.tint != nil }
+    }
+
     public struct Item: Sendable, Codable {
         /// How the helper brings a source into Resolve. Written into the manifest so the Python side branches
         /// on what the source is, never on which of `pattern` / `path` happens to be set.
@@ -104,6 +143,19 @@ public enum ResolveSend {
         /// For `ofxMovie`: the page the plug-in goes on, and the RAW's size, to tell a small picture from it.
         public var ofxPage: OFXPage?
         public var rawPixels: Int?
+        /// The part between the clip's in and out points, counted from its first frame, both included. All of it is
+        /// imported; the timeline gets the part.
+        public var trimStart: Int?
+        public var trimEnd: Int?
+        /// For `ofxMovie` in Fusion: what the plug-ins there start with.
+        public var develop: Develop?
+        /// How many frames go on the timeline.
+        public var usedFrames: Int { if let trimStart, let trimEnd { trimEnd - trimStart + 1 } else { end - start + 1 } }
+
+        mutating func trim(to part: ClosedRange<Int>?) {
+            guard let part, part.lowerBound >= 0, part.upperBound <= end - start, part.count < end - start + 1 else { return }
+            (trimStart, trimEnd) = (part.lowerBound, part.upperBound)
+        }
 
         public init(name: String, route: Route, pattern: String?, path: String?, start: Int, end: Int,
                     audio: String?, zoomX: Double, zoomY: Double, fps: String, rotation: Double) {
@@ -135,6 +187,8 @@ public enum ResolveSend {
         public var useCurrentProject: Bool?
         /// Read-only probe: ask Resolve for its version and edition without creating a project.
         public var check: Bool?
+        /// Send nothing: make the MCRAW OFX nodes on Fusion pages of the open project find their RAW again.
+        public var wake: Bool?
         /// Put each item in place of the same recording on this timeline of the open project, instead of
         /// building a new timeline: how a clip MCRAW OFX could not open is swapped for its DNG frames.
         public var replaceTimeline: String?
@@ -179,6 +233,8 @@ public enum ResolveSend {
         public var failures: [Failure]?
         /// Clips that landed but lost some of their review: which, and what Resolve would not take.
         public var reviewFailures: [Failure]?
+        /// After `wake`: clips that show their RAW again, and those that already did.
+        public var woken, awake: Int?
     }
 
     /// Resolve, whether it is running or not. The free and Studio editions share this bundle identifier.
@@ -259,9 +315,10 @@ public enum ResolveSend {
     public static func manifest(for clips: [Clip], project: String, timeline: String,
                                 bin: String?, useCurrentProject: Bool,
                                 rotations: [Int64: Int] = [:],
-                                ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color) throws -> Manifest {
+                                ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
+                                parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:]) throws -> Manifest {
         try manifest(for: clips, project: project, timeline: timeline, bin: bin,
-                     useCurrentProject: useCurrentProject, rotations: rotations, ofx: ofx, ofxPage: ofxPage,
+                     useCurrentProject: useCurrentProject, rotations: rotations, ofx: ofx, ofxPage: ofxPage, parts: parts, develop: develop,
                      rawMountPoints: MountRegistry.liveMountPoints)
     }
 
@@ -282,6 +339,7 @@ public enum ResolveSend {
     static func manifest(for clips: [Clip], project: String, timeline: String,
                          bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
                          ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
+                         parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:],
                          rawMountPoints: () -> [URL]) throws -> Manifest {
         let clips = chronological(clips)
         var items: [Item] = []
@@ -302,12 +360,13 @@ public enum ResolveSend {
             let clipFPS = clip.fps.flatMap { $0 > 0 ? $0 : nil } ?? baseFPS
             let fps = String(format: "%g", clipFPS)
 
-            // RAW clips going by MotionCam's plug-in: the MOV beside the clip, or the clip when it is one.
-            if let movie = ofx[clip.id]?.path ?? (clip.format == .mcrawMovie ? clip.path : nil) {
+            // RAW clips going by MotionCam's plug-in: the link or MOV beside the clip, or the clip when it is one.
+            if let plugged = ofx[clip.id] {
+                let movie = plugged.path
                 guard FileManager.default.fileExists(atPath: movie) else {
                     throw Err.failed("\((movie as NSString).lastPathComponent) is not on disk.")
                 }
-                let frames = ofx[clip.id]?.frameCount ?? clip.numFrames
+                let frames = plugged.frameCount
                 guard frames > 0 else { throw Err.failed("\(stem) has no frames to import.") }
                 width = max(width, clip.width)
                 height = max(height, clip.height)
@@ -315,9 +374,12 @@ public enum ResolveSend {
                                 audio: nil, zoomX: 1, zoomY: 1, fps: fps,
                                 // None: the plug-in turns the picture itself, by the RAW's own orientation.
                                 rotation: 0)
-                item.ofxPage = ofxPage
+                // The settings need a node each, which only Fusion lets a script add.
+                item.develop = develop[clip.id]
+                item.ofxPage = item.develop == nil ? ofxPage : .fusion
                 item.rawPixels = clip.width * clip.height
                 item.review = Review(clip)
+                item.trim(to: parts[clip.id])
                 items.append(item)
                 continue
             }
@@ -385,6 +447,7 @@ public enum ResolveSend {
             }
             // Every route above appends exactly one item or throws.
             items[items.count - 1].review = Review(clip)
+            if clip.kind != .still { items[items.count - 1].trim(to: parts[clip.id]) }
         }
         guard !items.isEmpty else { throw Err.failed("Nothing to send.") }
         if width == 0 || height == 0 { width = stillWidth; height = stillHeight }
@@ -456,7 +519,7 @@ public enum ResolveSend {
         /// The part a reported stage belongs to.
         public init(stage: String) {
             switch stage {
-            case "checking mounts", "mounting", "mounting MLV": self = .mount
+            case "checking mounts", "mounting", "mounting MLV", "waiting for macOS": self = .mount
             case "building the timeline", "sizing": self = .timeline
             case "adding MCRAW OFX": self = .plugin
             case "checking RAW": self = .check
@@ -579,6 +642,13 @@ public enum ResolveSend {
 
     /// Read-only probe used by the CLI and the review checks. It asks Resolve for its version and whether
     /// external scripting is live, without creating or switching a project.
+    /// Clips on Fusion pages show black after their project is opened again, until MCRAW OFX is made to look for its RAW.
+    public static func wake() throws -> Outcome {
+        var manifest = Manifest(project: "", timeline: "", width: 1, height: 1, fps: "24", audioRate: 48000, items: [])
+        manifest.wake = true
+        return try send(manifest)
+    }
+
     public static func check() throws -> String {
         let manifest = Manifest(project: "", timeline: "", width: 1, height: 1,
                                 fps: "24", audioRate: 48000, items: [], check: true)

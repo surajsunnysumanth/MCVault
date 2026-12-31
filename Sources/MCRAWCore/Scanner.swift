@@ -92,8 +92,8 @@ public enum Scanner {
         return try indexRaw(url: url, payload: nil)
     }
 
-    /// The row of a RAW recording: a `.mcraw`, or the one at `payload` inside a MotionCam MOV. The MOV's own
-    /// picture is an ordinary movie, so that is how it plays; what the clip is comes from the RAW. Its
+    /// The row of a RAW recording: a `.mcraw`, or the one at `payload` inside a MotionCam MOV. It is
+    /// that RAW in every way, read from where it lies in the file; only its origin says which file it is. Its
     /// fingerprint is the original's, so a clip whose `.mcraw` was deleted keeps its ratings on the MOV.
     static func indexRaw(url: URL, payload: Range<Int64>?) throws -> Catalog.IndexResult {
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -163,11 +163,7 @@ public enum Scanner {
             indexedAt: Date().timeIntervalSince1970
         )
 
-        if payload != nil {
-            clip.kind = .movie
-            clip.origin = .mcrawMovie
-            clip.codec = "h264"
-        }
+        if payload != nil { clip.origin = .mcrawMovie }
         _ = mid // second sample reserved for exposure-variation metrics
         let frames = c.offsets.enumerated().map { i, o in
             FrameRow(index: i, timestampNs: o.timestampNs, offset: o.offset)

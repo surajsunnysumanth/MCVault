@@ -148,6 +148,8 @@ struct MCVaultApp: App {
                     .disabled(model.selectedFolder == nil || model.moveProgress != nil || model.offloadRunning)
                 Button("Put Back Last Folder") { model.restoreLastFolderDelete() }
                     .disabled(model.lastFolderDelete.isEmpty)
+                Button("Remove Duplicates and Links…") { if let f = model.selectedFolder { model.requestCopies(inFolder: f) } }
+                    .disabled(model.selectedFolder.map(model.isOfflinePath) ?? true || model.moveProgress != nil || model.offloadRunning)
                 Button("Reveal in Finder") { model.revealInFinder(model.actionIds().compactMap { id in
                     model.allClips.first { $0.id == id }?.path
                 }) }
@@ -158,7 +160,7 @@ struct MCVaultApp: App {
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Settings…") { model.showSettings = true }
                     .keyboardShortcut(",", modifiers: .command)
-                Button("Looks…") { model.showLookLibrary = true }
+                Button("LUTs…") { model.showLookLibrary = true }
                 Divider()
                 Button("Copy Grade") {
                     let id = model.develop.sheetClip ?? model.selection
@@ -496,7 +498,7 @@ final class LibraryModel: ObservableObject {
         let wasSelected = previewLook.userID == id
         let removed: LookLibrary.Removed?
         do { removed = try lookLibrary.remove(id: id) } catch {
-            notice = "Could not remove the look: \(error.localizedDescription)"
+            notice = "Could not remove the LUT: \(error.localizedDescription)"
             noticeIsProblem = true
             return nil
         }
@@ -507,7 +509,7 @@ final class LibraryModel: ObservableObject {
 
     func restoreLook(_ removed: LookLibrary.Removed, select: Bool) {
         do { try lookLibrary.restore(removed) } catch {
-            notice = "Could not put the look back: \(error.localizedDescription)"
+            notice = "Could not put the LUT back: \(error.localizedDescription)"
             noticeIsProblem = true
             return
         }
@@ -596,6 +598,8 @@ final class LibraryModel: ObservableObject {
     let exportStop = ExportStop()
     /// Export options asked for from the library (a sheet); the expanded player uses a popover.
     @Published var exportRequest: ExportRequest?
+    @Published var trimRequest: TrimRequest?
+    @Published var copiesRequest: CopiesRequest?
     /// What the last grade paste replaced, by fingerprint, for Undo Paste Grade.
     @Published var gradeUndo: [(String, Grade?)] = []
 
@@ -820,6 +824,7 @@ final class LibraryModel: ObservableObject {
         stopPreview()
         let rotation = catalog?.playbackRotation(for: clip)
         let live = LivePlayerController()
+        live.range = part(of: clip)
         live.play(path: clip.path, width: clip.width, height: clip.height,
                   fps: clip.fps ?? 24, frameCount: clip.numFrames, rotation: rotation ?? 0,
                   look: develop.look(for: clip, fallback: activeLook), input: clip.logProfile)
@@ -964,11 +969,14 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    /// MCVault and its decoder together: what "Check for updates" means to the person pressing it.
+    /// MCVault and its decoder together: what "Check for updates" means to the person pressing it. A decoder
+    /// that came inside the app is updated with it, so there is nothing separate to ask about.
     func checkForUpdates() {
         checkAppUpdate()
-        checkEngine()
+        if !engineIsBuiltIn { checkEngine() }
     }
+
+    var engineIsBuiltIn: Bool { engineInUse?.source == Engine.Source.bundled.rawValue }
 
     // MARK: - the decoder engine
 
@@ -986,9 +994,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var engineChecked = false
 
     var engineUpdateAvailable: Bool {
-        guard let latest = engineLatest?.version else { return false }
-        guard let have = engineInUse?.version else { return true }
-        return Engine.isNewer(latest, than: have)
+        Engine.offersUpdate(to: engineLatest?.version, over: engineInUse?.version,
+                            from: engineInUse.flatMap { Engine.Source(rawValue: $0.source) })
     }
 
     /// Ask GitHub what the newest release is. Off the main thread: it is a network call, and the sheet must
@@ -1041,6 +1048,73 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var proxiedIDs: Set<Int64> = []
     /// Recordings with a Develop grade: the Library marks their clips GRADED.
     @Published var gradedFingerprints: Set<String> = []
+
+    /// In and out points, by recording (`Clip.marksKey`).
+    @Published private(set) var marks: [String: ClipMarks] = [:]
+    /// The movie playing in the side panel, which keeps its own player: the frame on show, and a way to go to one.
+    var movieFrame: (() -> Int)?
+    var movieSeek: ((Int) -> Void)?
+
+    func refreshMarks() { marks = ((try? catalog?.clipMarks()) ?? nil) ?? [:] }
+
+    /// Frames a clip has to mark: a stock movie's may only be known from its length.
+    static func markable(_ clip: Clip) -> Int {
+        if clip.kind == .still { return 0 }
+        if clip.numFrames > 0 { return clip.numFrames }
+        return Int((clip.durationS ?? 0) * (clip.fps ?? 24))
+    }
+
+    /// The marked part of `clip`; nil when it is used whole.
+    func part(of clip: Clip) -> ClosedRange<Int>? {
+        marks.isEmpty ? nil : marks[clip.marksKey]?.range(of: Self.markable(clip))
+    }
+
+    /// How long the used part of `clip` is, in seconds.
+    func usedSeconds(_ clip: Clip) -> Double? {
+        guard let part = part(of: clip) else { return clip.durationS }
+        return Double(part.count) / max(1, clip.fps ?? 24)
+    }
+
+    enum MarkEdit { case start(Int), end(Int), clear }
+
+    func mark(_ clip: Clip, _ edit: MarkEdit) {
+        let key = clip.marksKey, n = Self.markable(clip), old = marks[key] ?? ClipMarks()
+        guard !key.isEmpty, n > 1, let catalog else { return }
+        let new: ClipMarks = switch edit {
+        case .start(let f): old.markingIn(f, of: n)
+        case .end(let f): old.markingOut(f, of: n)
+        case .clear: ClipMarks()
+        }
+        guard new != old else { return }
+        do { try catalog.setClipMarks(new, fingerprint: key) } catch {
+            notice = "The in and out points could not be saved: \(error.localizedDescription)"
+            noticeIsProblem = true
+            return
+        }
+        marks[key] = new.isEmpty ? nil : new
+        if previewClipId == clip.id { livePreview?.range = part(of: clip) }
+    }
+
+    /// `I`, `O`, `⇧I`, `⇧O` and `⌥X` on the clip loaded in the side panel. False when none is.
+    func markKey(_ key: MarkKey) -> Bool {
+        guard let clip = selectedClip, !clip.marksKey.isEmpty else { return false }
+        if key == .clear { mark(clip, .clear); return true }
+        let live = previewClipId == clip.id ? livePreview : nil, movie = movieClip?.id == clip.id
+        guard let frame = live?.currentFrame ?? (movie ? movieFrame?() : nil) else { return false }
+        func go(_ f: Int) { if let live { live.seek(to: f) } else { movieSeek?(f) } }
+        switch key {
+        case .markIn: mark(clip, .start(frame))
+        case .markOut: mark(clip, .end(frame))
+        case .goIn: go(part(of: clip)?.lowerBound ?? 0)
+        case .goOut: go(part(of: clip)?.upperBound ?? max(0, Self.markable(clip) - 1))
+        case .clear: break
+        }
+        return true
+    }
+
+    /// A press as the keyboard monitors pass it on: to the viewer when it is open. The snapshot has no key window.
+    var viewerMark: ((MarkKey) -> Void)?
+    func markForSnapshot(_ key: MarkKey) { if let viewerMark { viewerMark(key) } else { _ = markKey(key) } }
 
     func refreshGraded() { gradedFingerprints = ((try? catalog?.gradedFingerprints()) ?? nil) ?? [] }
 
@@ -1415,14 +1489,14 @@ final class LibraryModel: ObservableObject {
         indexInBackground(roots: [VolumeCatalog.root(ofVolume: name)], label: name)
     }
 
-    /// The MotionCam movie beside each RAW clip that has one, by clip.
+    /// The MotionCam movie beside each RAW clip that has one, by clip. A clip inside a MOV has that MOV.
     @Published private(set) var ofxMovies: [Int64: MotionCamMovie] = [:]
     /// Send those clips with MCRAW OFX rather than as DNG sequences. Offered in the Send sheet.
     @Published var sendsWithOFX = UserDefaults.standard.object(forKey: "sendsWithOFX") == nil
         ? MotionCamMovie.pluginInstalled : UserDefaults.standard.bool(forKey: "sendsWithOFX") {
         didSet { UserDefaults.standard.set(sendsWithOFX, forKey: "sendsWithOFX") }
     }
-    /// Where the plug-in goes on those clips, and on MOVs that hold their RAW.
+    /// Where the plug-in goes on those clips.
     @Published var ofxPage = ResolveSend.OFXPage(rawValue: UserDefaults.standard.string(forKey: "ofxPage") ?? "") ?? .color {
         didSet { UserDefaults.standard.set(ofxPage.rawValue, forKey: "ofxPage") }
     }
@@ -1768,11 +1842,11 @@ final class LibraryModel: ObservableObject {
     /// need no mount: only the raw clips in a mixed send are mounted.
     /// False when it did not start.
     @discardableResult
-    func sendToResolve(_ requested: [Clip], newProject: Bool, openAs: OpenAs? = nil) -> Bool {
+    func sendToResolve(_ requested: [Clip], newProject: Bool, openAs: OpenAs? = nil, start: SendStart? = nil) -> Bool {
         // Without an answer of its own, a send goes the usual way (Settings).
         let way = openAs ?? usualOpenAs
         return startSend(requested, newProject: newProject, ofx: way == .dng ? [:] : ofxMovies,
-                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, replacing: nil)
+                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, start: start, replacing: nil)
     }
 
     /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
@@ -1782,7 +1856,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], page ofxPage: ResolveSend.OFXPage,
-                           replacing: String?) -> Bool {
+                           start: SendStart? = nil, replacing: String?) -> Bool {
         let clips = requested.filter(ClipFormat.sendable)
         guard !clips.isEmpty else { return false }
         guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return false }
@@ -1799,6 +1873,8 @@ final class LibraryModel: ObservableObject {
         resolveSending = true
         resolveProgress = ResolveProgress(stage: "checking mounts")
         let names = Self.resolveNames(newProject: newProject, at: Date())
+        // In and out points go along whatever the way: Resolve gets all of the clip, the timeline the part.
+        let parts = Dictionary(uniqueKeysWithValues: clips.compactMap { c in part(of: c).map { (c.id, $0) } })
         Task { @MainActor in
             let outcome = await Task.detached(priority: .userInitiated) { () -> Result<ResolveSend.Outcome, Error> in
                 @Sendable func report(_ p: ResolveProgress) { Task { @MainActor in self.resolveProgress = p } }
@@ -1818,11 +1894,18 @@ final class LibraryModel: ObservableObject {
                         return !points.contains { $0.hasPrefix(stem + "__") }
                     }
                     if !rawMissing.isEmpty {
-                        _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) }) { at, of, name in
-                            report(ResolveProgress(stage: "mounting", done: at, total: of, item: name))
+                        let mounted = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) }) { at, of, name in
+                            report(name == LibraryMount.waitingNote ? ResolveProgress(stage: "waiting for macOS", item: name)
+                                   : ResolveProgress(stage: "mounting", done: at, total: of, item: name))
                         }
+                        // No drive at all: say why here, before Resolve is asked for anything.
+                        if !mounted.contains(where: \.ok), let first = mounted.first { throw MountRegistry.Err.failed(first.note) }
                     }
                     report(ResolveProgress(stage: "starting Resolve scripting"))
+                    var develop: [Int64: ResolveSend.Develop] = [:]
+                    if let start {
+                        for clip in clips where plugin.contains(clip.id) { develop[clip.id] = start.settings(for: clip) }
+                    }
                     var manifest = try ResolveSend.manifest(
                         for: clips,
                         project: names.project,
@@ -1831,7 +1914,9 @@ final class LibraryModel: ObservableObject {
                         useCurrentProject: !newProject,
                         rotations: rotations,
                         ofx: ofx,
-                        ofxPage: ofxPage)
+                        ofxPage: ofxPage,
+                        parts: parts,
+                        develop: develop)
                     if let replacing {
                         manifest.timeline = replacing
                         manifest.replaceTimeline = replacing
@@ -2049,6 +2134,7 @@ final class LibraryModel: ObservableObject {
     func reload() {
         refreshProxies()
         refreshGraded()
+        refreshMarks()
         defer { refreshGradedPosters() }
         startAppUpdateChecks()
         guard let catalog else { return }
@@ -2194,7 +2280,7 @@ final class LibraryModel: ObservableObject {
             rows = rows.filter { clip in
                 switch wanted {
                 case .link: ofxMovies[clip.id]?.kind == .link
-                case .movie: clip.format == .mcrawMovie || ofxMovies[clip.id]?.kind == .container
+                case .movie: ofxMovies[clip.id]?.kind == .container
                 case .none: clip.format == .mcraw && ofxMovies[clip.id] == nil
                 }
             }
@@ -2483,10 +2569,9 @@ final class LibraryModel: ObservableObject {
     /// are not "not yet" — they are impossible.
     func needsRawFrames(_ clip: Clip, for action: String) -> Bool {
         switch clip.format {
-        case .mcraw, .mlv: return true
+        case .mcraw, .mcrawMovie, .mlv: return true
         case .directLog: notice = "DirectLog bakes the development in at capture, so there are no raw frames to \(action)."
         case .blackmagic: notice = "The Blackmagic Camera app records an ordinary movie, so there are no raw frames to \(action)."
-        case .mcrawMovie: notice = "This RAW is inside a MOV, which the engine cannot open to \(action). MCRAW OFX reads it in Resolve."
         case .stockMovie: notice = "A stock camera movie is an ordinary movie, so there are no raw frames to \(action)."
         case .still: notice = "A stock camera still is one photograph, so there are no raw frames to \(action)."
         }
@@ -2564,16 +2649,7 @@ final class LibraryModel: ObservableObject {
             return
         }
         guard needsRawFrames(clip, for: "mount") else { return }
-        Task { @MainActor in
-            do {
-                _ = try await Task.detached(priority: .userInitiated) {
-                    try MountRegistry.mount(clipID: clip.id, path: clip.path)
-                }.value
-            } catch {
-                problems.append("mount: \(error)")
-            }
-            refreshMounts()
-        }
+        mountClips([clip])
     }
 
     /// Mount MLV clips through the helper, which serves their source folder and filters it to these stems.
@@ -2650,10 +2726,12 @@ struct ResolveProgress: Equatable, Sendable {
 
     /// "mounting 12/194", "building the timeline · 194 clips", "opening the project".
     var detail: String {
+        if isWaitingForMacOS { return "choose Allow if macOS asks" }
         if let done, let total { return "\(stage) \(done)/\(total)" }
         if let total { return "\(stage) · \(total) clip\(total == 1 ? "" : "s")" }
         return stage
     }
+    var isWaitingForMacOS: Bool { item == LibraryMount.waitingNote }
     var fraction: Double? {
         guard let done, let total, total > 0 else { return nil }
         return Double(done) / Double(total)
@@ -2666,5 +2744,6 @@ struct MountProgress: Equatable {
     let total: Int
     let file: String
 
-    var fraction: Double { total > 0 ? Double(done - 1) / Double(total) : 0 }
+    var fraction: Double { total > 0 ? Double(max(0, done - 1)) / Double(total) : 0 }
+    var isWaitingForMacOS: Bool { file == LibraryMount.waitingNote }
 }

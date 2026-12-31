@@ -11,6 +11,7 @@ enum ExportCommand {
 
           Writes <stem>_graded.mov beside the clip (or --out), through the grade at 65³.
           --frames N  stop after N frames (no sound); the whole clip otherwise
+          --range A-B only frames A to B, both included, with their sound
           --check     decode those frames of the movie and compare them with the Metal preview of the same grade
         """
 
@@ -57,7 +58,9 @@ enum ExportCommand {
         let limit = Int(arg("--frames") ?? "") ?? 0
         let out = arg("--out").map { URL(fileURLWithPath: NSString(string: $0).expandingTildeInPath) }
             ?? GradedExport.outputURL(forClip: path)
-        let total = limit > 0 ? min(limit, geo.frames) : geo.frames
+        let ends = (arg("--range") ?? "").split(separator: "-").compactMap { Int($0) }
+        let range = ends.count == 2 && ends[0] <= ends[1] ? ends[0] ... ends[1] : nil
+        let total = limit > 0 ? min(limit, geo.frames) : range?.count ?? geo.frames
         print("clip:   \(path), \(geo.w)x\(geo.h) @ \(String(format: "%.3f", geo.fps)), \(geo.frames) frames, rotation \(geo.rotation)")
         print("grade:  \(grade.isDefault ? "as shot" : (try? grade.payload()) ?? "?")")
         print("export: \(preset.title) (\(preset.detail)), \(size.title), \(limit > 0 ? "\(limit) frames" : "whole clip")")
@@ -65,7 +68,7 @@ enum ExportCommand {
         var last = Date.distantPast
         let result = try GradedExport.run(
             .init(path: path, width: geo.w, height: geo.h, fps: geo.fps, frameCount: geo.frames, rotation: geo.rotation,
-                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit, input: input, film: film),
+                  cube: cube, local: local, preset: preset, size: size, output: out, frameLimit: limit, input: input, film: film, range: range),
             progress: { n in
                 if Date().timeIntervalSince(last) > 2 { last = Date(); print("        \(n)/\(total)") }
             })
@@ -86,7 +89,7 @@ enum ExportCommand {
             let maxWidth = size == .original ? 0 : max(result.width, result.height) == result.width ? result.width : result.height
             for frame in list.split(separator: ",").compactMap({ Int($0) }) {
                 let movie = try frameOf(result.url, index: frame, fps: geo.fps)
-                let preview = try GradeCommand.render(path: path, geo: geo, frame: frame, look: look,
+                let preview = try GradeCommand.render(path: path, geo: geo, frame: frame + (range?.lowerBound ?? 0), look: look,
                                                       maxWidth: size == .original ? 0 : maxWidth, input: input).image
                 guard movie.width == preview.width, movie.height == preview.height else {
                     print("check:  frame \(frame): sizes differ, movie \(movie.width)x\(movie.height), preview \(preview.width)x\(preview.height)")

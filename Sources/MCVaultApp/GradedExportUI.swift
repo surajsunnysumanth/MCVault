@@ -29,7 +29,8 @@ extension LibraryModel {
     static let exportSizeKey = "gradedExportSize"
 
     /// Queues graded movies of `ids` (MotionCam raw and DirectLog clips) with the remembered preset and size.
-    func exportGraded(_ ids: [Int64]) {
+    /// `markedOnly`: a clip with in and out points exports just that part.
+    func exportGraded(_ ids: [Int64], markedOnly: Bool = true) {
         let defaults = UserDefaults.standard
         let preset = GradedExport.Preset(rawValue: defaults.string(forKey: Self.exportPresetKey) ?? "") ?? .share
         let size = GradedExport.Size(rawValue: defaults.string(forKey: Self.exportSizeKey) ?? "") ?? .original
@@ -48,11 +49,20 @@ extension LibraryModel {
         let look = activeLook
         let lookCube = look.userID != nil ? look.cubeURL().flatMap { try? LookTableCache.table(for: $0) } : nil
         for clip in raw {
-            exportQueue.append(QueuedExport(clip: clip, preset: preset, size: size, look: lookCube, lookID: look.userID))
+            exportQueue.append(QueuedExport(clip: clip, preset: preset, size: size, look: lookCube, lookID: look.userID,
+                                            range: markedOnly ? part(of: clip) : nil))
         }
         let skipped = chosen.count - raw.count
         if skipped > 0 { notice = "\(skipped) clip\(skipped == 1 ? "" : "s") left out: offline, or not in a format that can be graded" }
         runExportQueue()
+    }
+
+    /// The export window's line for the marked clips in `ids`; nil when none is.
+    func markedSummary(_ ids: [Int64]) -> String? {
+        let clips = allClips.filter { ids.contains($0.id) && part(of: $0) != nil }
+        guard let clip = clips.first else { return nil }
+        if ids.count > 1 { return "\(clips.count) of \(ids.count) clips \(clips.count == 1 ? "has" : "have") in and out points" }
+        return String(format: "%.1f s of %.1f s, between the in and out points", usedSeconds(clip) ?? 0, clip.durationS ?? 0)
     }
 
     func stopExports() {
@@ -71,7 +81,7 @@ extension LibraryModel {
         let job = exportQueue.removeFirst()
         let clip = job.clip
         exportStop.set(false)
-        exportRun = ExportRun(name: (clip.path as NSString).lastPathComponent, done: 0, total: clip.numFrames,
+        exportRun = ExportRun(name: (clip.path as NSString).lastPathComponent, done: 0, total: job.range?.count ?? clip.numFrames,
                               queued: exportQueue.count)
         var grade = ((try? catalog?.grade(fingerprint: clip.gradeKey)) ?? nil) ?? Grade()
         // The clip's own look, or the one the library had when the export was asked for.
@@ -97,7 +107,7 @@ extension LibraryModel {
                     frameCount: clip.numFrames, rotation: rotation, cube: render.cube, local: render.local,
                     preset: job.preset, size: job.size,
                     output: GradedExport.outputURL(forClip: clip.path), input: input,
-                    film: GradeRender.film(grade: grade, colour: colour, input: input))
+                    film: GradeRender.film(grade: grade, colour: colour, input: input), range: job.range)
                 var last = Date.distantPast
                 do {
                     return .success(try GradedExport.run(request, progress: { n in
@@ -111,6 +121,7 @@ extension LibraryModel {
             switch outcome {
             case .success(let r):
                 notice = "Exported \(r.url.lastPathComponent) · \(job.preset.title), \(r.width)×\(r.height)"
+                    + (job.range == nil ? "" : " · marked part only")
                     + (r.hasAudio ? "" : " · no sound in the clip")
                     + (ExportLocations.directory(for: .movie, clipPath: clip.path).fellBack
                        ? " · export folder not available, saved next to the clip" : "")
@@ -130,7 +141,7 @@ extension LibraryModel {
 
 /// An export never leaves a clip's look out without saying so.
 struct ExportLookGone: LocalizedError {
-    var errorDescription: String? { "its look is no longer in Looks. Add it again, or choose another in Develop" }
+    var errorDescription: String? { "its LUT is no longer in the library. Add it again, or choose another in Develop" }
 }
 
 struct QueuedExport {
@@ -139,12 +150,17 @@ struct QueuedExport {
     let size: GradedExport.Size
     let look: CubeFile?
     let lookID: String?
+    var range: ClosedRange<Int>?
 }
 
 /// Preset and size, then Export. In a popover from the expanded player, in a sheet from the library.
 struct ExportOptionsView: View {
     let count: Int
-    let onExport: () -> Void
+    /// What the marked part comes to, when a clip going has in and out points.
+    var marked: String?
+    /// Whether only the marked part goes.
+    let onExport: (Bool) -> Void
+    @State private var markedOnly = true
     let onCancel: () -> Void
     @AppStorage(LibraryModel.exportPresetKey) private var preset = GradedExport.Preset.share.rawValue
     @AppStorage(LibraryModel.exportSizeKey) private var size = GradedExport.Size.original.rawValue
@@ -161,6 +177,15 @@ struct ExportOptionsView: View {
             .screen()
             ApertureSegmented(options: GradedExport.Size.allCases.map { ($0.rawValue, $0.title) }, selection: $size,
                               height: 28, segmentWidth: (348 - 4 - 2 * CGFloat(GradedExport.Size.allCases.count - 1)) / CGFloat(GradedExport.Size.allCases.count))
+            if let marked {
+                Toggle(isOn: $markedOnly) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Marked part only").font(Theme.Typography.system(13))
+                        Text(markedOnly ? marked : "The whole clip goes").font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
+                    }
+                }
+                .toggleStyle(HWSwitchStyle())
+            }
             Text((ExportLocations.folder(for: .movie).map { "Saved to \($0.lastPathComponent)" } ?? "Saved beside each clip")
                  + " as <name>_graded.mov, Rec.709. An existing file is never replaced. Change where in Settings (⌘,).")
                 .font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
@@ -168,7 +193,7 @@ struct ExportOptionsView: View {
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel).buttonStyle(SheetButtonStyle(kind: .plain)).keyboardShortcut(.cancelAction)
-                Button("Export", action: onExport).buttonStyle(SheetButtonStyle(kind: .defaultWhite)).keyboardShortcut(.defaultAction)
+                Button("Export") { onExport(markedOnly) }.buttonStyle(SheetButtonStyle(kind: .defaultWhite)).keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)

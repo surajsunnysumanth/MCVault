@@ -3,9 +3,11 @@ import Foundation
 
 /// The `mcraw4vulkan` decoder engine: where it is, which version, and installing or updating it.
 ///
-/// The engine is a separate program — Rust/wgpu, GPL-3.0-or-later — and MCVault calls it as a process. It
-/// was previously something the user had to find and install by hand, and its absence was the single most
-/// common reason RAW clips would not play. This installs it **into the user's own Application Support
+/// The engine is a separate program — Rust/wgpu, GPL-3.0-or-later — and MCVault calls it as a process.
+/// Released copies of MCVault carry a modified one inside the app (`bundled`, made by
+/// `scripts/build-decoder.sh`), which serves every clip from one drive and can begin at any frame.
+///
+/// A copy built without it installs the official engine **into the user's own Application Support
 /// folder**, from the engine's own GitHub releases:
 ///
 ///  - no administrator password: the `.pkg` is expanded with `pkgutil --expand-full` rather than run
@@ -55,7 +57,7 @@ public enum Engine {
         return candidates.first
     }
 
-    /// An engine inside this app's own bundle: a test build carrying an engine that is not released yet.
+    /// The engine inside this app's own bundle. It is updated with the app, never on its own.
     static func bundled() -> (executable: URL, version: String?, source: Source)? {
         guard let app = Bundle.main.resourceURL?.appendingPathComponent("Engine/mcraw4vulkan.app") else { return nil }
         let exe = app.appendingPathComponent("Contents/Helpers/\(executableName)")
@@ -149,6 +151,13 @@ public enum Engine {
             if x != y { return x < y ? -1 : 1 }
         }
         return 0
+    }
+
+    /// Whether to offer `latest` in place of the engine in use. Never over the one inside the app: that one is
+    /// always used, so an installed update would change nothing.
+    public static func offersUpdate(to latest: String?, over version: String?, from source: Source?) -> Bool {
+        guard let latest, source != .bundled else { return false }
+        return version.map { isNewer(latest, than: $0) } ?? true
     }
 
     /// True when `a` is a later version than `b`.

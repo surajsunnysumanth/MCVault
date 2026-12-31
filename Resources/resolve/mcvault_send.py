@@ -20,9 +20,12 @@ The manifest is written by MCVault and holds one item per clip, each with a
                saved grade beside this script holding only an unused instance.
                With "ofxPage": "fusion" it goes on a Fusion node instead, which
                lets the Edit page stabilize the RAW picture.
+               "develop" adds the film, white balance and exposure set in MCVault.
   still        one picture (JPEG/PNG/HEIC), imported as a still -- never as a
                DNG sequence -- and held on the timeline for a short source
                range (one second at the project rate). No FPS, no audio.
+
+An item with "trimStart" and "trimEnd" goes on the timeline as that part of it.
 
 An item may carry a "review": a flag and clip colour, keywords and comments from
 MCVault. It is added to the media-pool clip and never replaces what is there.
@@ -37,6 +40,7 @@ no handle comes back, or the edition is not Studio, it reports the reason and
 exits.
 """
 import json
+import math
 import os
 import sys
 import traceback
@@ -82,13 +86,40 @@ def project_frames_per_second(project, fallback):
     return 24.0
 
 
+def sound_part(entry, sound, duration, timeline_rate):
+    """The first frame and the number of frames of a WAV that go under `duration` timeline frames of picture.
+
+    Resolve counts a WAV in the frame rate it gives that sound, which is the recording's and not the timeline's:
+    a 30 fps clip's sound has 30 frames a second on a 24 fps timeline too."""
+    clip_rate = float(entry.get("fps") or timeline_rate)
+    try:
+        sound_rate = float(sound.GetClipProperty("FPS")) or timeline_rate
+    except (TypeError, ValueError):
+        sound_rate = timeline_rate
+    first = int(entry.get("trimStart") or entry.get("soundStart") or 0)
+    # Resolve rounds the converted length down, so ask for the first whole number that covers the picture.
+    return round(first / clip_rate * sound_rate), math.ceil(round(duration / timeline_rate * sound_rate, 3))
+
+
+def used_range(entry):
+    """The first and last source frame on the timeline: all of the clip, or its part between MCVault's in and out
+    points ("trimStart" and "trimEnd", counted from the clip's first frame). All of it is imported either way, so
+    the edit can still be opened up in Resolve."""
+    start, end = int(entry.get("start", 0)), int(entry["end"])
+    first, last = entry.get("trimStart"), entry.get("trimEnd")
+    if first is None or last is None:
+        return start, end
+    return min(end, start + int(first)), min(end, start + int(last))
+
+
 def source_range(entry):
     """The {startFrame, endFrame} a timeline takes for an entry. endFrame is exclusive."""
+    first, last = used_range(entry)
     return {
-        "startFrame": int(entry.get("start", 0)),
+        "startFrame": first,
         # endFrame is exclusive here: 1,315 source frames need endFrame 1,315, and GetDuration
         # then reports 1,315. Passing the last index loses the final frame.
-        "endFrame": int(entry["end"]) + 1,
+        "endFrame": last + 1,
     }
 
 
@@ -156,24 +187,97 @@ def raw_stem(path):
     return stem
 
 
+# MCRAW OFX draws this much brighter than MCVault does, in stops: measured with a film on, on three clips.
+MCRAW_OFX_BRIGHTER = 0.38
+DAVINCI_INTERMEDIATE = 9  # MCRAW OFX's own number for that output, and Spektrafilm's name for the same thing:
+FILM_INPUT = "DaVinci Intermediate WideGamut"
+
+
+def set_control(node, setting):
+    """One "name=value"; "name=@text" picks from a menu by what it says. False when the node has no such thing."""
+    name, value = setting.split("=", 1)
+    if not value.startswith("@"):
+        node.SetInput(name, float(value))
+        return True
+    for control in node.GetInputList().values():
+        attrs = control.GetAttrs()
+        if attrs.get("INPS_ID") == name:
+            menu = attrs.get("INPST_ComboControl_String") or {}
+            words = [menu[key] for key in sorted(menu)]
+            if value[1:] not in words:
+                return False
+            node.SetInput(name, words.index(value[1:]))
+            return True
+    return False
+
+
+def apply_develop(comp, node, develop):
+    """MCVault's film, white balance and exposure, on the clip's MCRAW OFX node and a Spektrafilm node after it.
+    Returns what could not be set, or None. Only once the plug-in has opened its RAW: it then fills in the light the
+    clip was shot in, over anything set before."""
+    exposure = float(develop.get("exposure") or 0)
+    problem, raw = develop.get("leftOut"), {}
+    film = develop.get("film")
+    if film:
+        target = comp.FindTool("MediaOut1")
+        comp.Lock()
+        try:
+            stock = comp.AddTool("ofx.org.spektrafilm", 2, 1)
+            joined = stock and stock.ConnectInput("Source", node) and target.ConnectInput("Input", stock)
+            if not joined:
+                if stock:
+                    stock.Delete()
+                target.ConnectInput("Input", node)
+                stock = None
+                problem = "the Spektrafilm plug-in is not installed in Resolve, so the clip has no film"
+        finally:
+            comp.Unlock()
+        if stock:
+            raw["outputTransform"] = DAVINCI_INTERMEDIATE
+            exposure -= MCRAW_OFX_BRIGHTER
+            # In order: a category fills the menu its stock is picked from.
+            lost = [setting.split("=")[0] for setting in film
+                    if not set_control(stock, "inputColorSpace=@" + FILM_INPUT
+                                       if setting.startswith("inputColorSpace=") else setting)]
+            if lost:
+                problem = "Spektrafilm in Resolve did not take " + ", ".join(lost)
+    if develop.get("temperature") is not None:
+        raw["wbMode"] = 6  # Custom
+        raw["wbTemperature"] = float(develop["temperature"])
+        raw["wbTint"] = float(develop.get("tint") or 0)
+    if exposure:
+        raw["exposure"] = exposure
+    for name, value in raw.items():
+        node.SetInput(name, value)
+    if any(abs(float(node.GetInput(name) or 0) - value) > 0.01 for name, value in raw.items()):
+        problem = problem or "MCRAW OFX did not take the white balance or exposure"
+    return problem
+
+
 def add_mcraw_ofx_in_fusion(item):
-    """MediaIn > MCRAW OFX > MediaOut on the clip. Returns the node and why it could not (one is None)."""
+    """MediaIn > MCRAW OFX > MediaOut on the clip. Returns its composition and node, and why it could not (None when
+    it did)."""
     comp = item.AddFusionComp()
     if not comp:
-        return None, "Resolve would not add a Fusion composition, so the clip shows its preview only"
+        return None, None, "Resolve would not add a Fusion composition, so the clip shows its preview only"
     comp.Lock()
     try:
         source, target = comp.FindTool("MediaIn1"), comp.FindTool("MediaOut1")
-        node = comp.AddTool("ofx.com.motioncam.mcraw.ofx", 1, 1)
+        node = comp.AddTool(MCRAW_OFX, 1, 1)
         if not node:
-            return None, "the MCRAW OFX plug-in is not installed in Resolve, so the clip shows its preview only"
+            return None, None, "the MCRAW OFX plug-in is not installed in Resolve, so the clip shows its preview only"
         # "Use plugin RoD for output size": without it a portrait clip is shrunk into the preview's landscape.
         node.SetInput("AllowResize", 1)
+        # Fusion counts a clip's own frames, with 0 where the edit begins. The plug-in would read that as time on the
+        # timeline from the clip's first frame: a trimmed clip showed the frames before its in point, and a 30 fps one
+        # on a 24 fps timeline ran fast. Count frames, from the clip's start wherever the edit is trimmed to.
+        node.SetInput("timingMode", 1)
         if not (source and target and node.ConnectInput("Source", source) and target.ConnectInput("Input", node)):
-            return None, "Resolve would not connect the MCRAW OFX node, so the clip shows its preview only"
+            return None, None, "Resolve would not connect the MCRAW OFX node, so the clip shows its preview only"
+        node.frameOffset.SetExpression("-%s.GlobalIn" % source.Name)
     finally:
         comp.Unlock()
-    return node, None
+    return comp, node, None
 
 
 def check_mcraw_ofx(node, entry):
@@ -194,6 +298,77 @@ def check_mcraw_ofx(node, entry):
     if image and expected and image.Width * image.Height < expected * 0.5:
         return "this link was made for the Color page, so Fusion gets a small picture"
     return None
+
+
+MCRAW_OFX = "ofx.com.motioncam.mcraw.ofx"
+KEPT = ("wbMode", "wbTemperature", "wbTint", "exposure", "outputTransform", "timingMode")
+
+
+def wake(project):
+    """Make every MCRAW OFX node on a Fusion page find its RAW again. Returns (woken, already fine, failures).
+
+    The plug-in looks for its RAW when its input is connected. Opening a project does not count, so its clips stay
+    black (seen in MCRAW OFX 0.61.00). Connecting the same input again is enough, and changes nothing else."""
+    # Never on the timeline in the viewer. There the plug-in and the viewer can end up waiting for each other, and Resolve
+    # freezes for good; a clip that is not on screen has never done that. So an empty timeline is shown meanwhile.
+    shown, pool = project.GetCurrentTimeline(), project.GetMediaPool()
+    folder, at = pool.GetCurrentFolder(), shown.GetCurrentTimecode() if shown else None
+    timelines = [project.GetTimelineByIndex(n) for n in range(1, int(project.GetTimelineCount() or 0) + 1)]
+    if not timelines:
+        return 0, 0, []
+    empty = pool.CreateEmptyTimeline("MCVault is waking clips")
+    if not empty or not project.SetCurrentTimeline(empty):
+        if empty:
+            pool.DeleteTimelines([empty])
+        return 0, 0, [{"name": project.GetName(), "error": "Resolve would not show an empty timeline, so nothing was changed"}]
+    try:
+        return wake_timelines(timelines)
+    finally:
+        if shown:
+            project.SetCurrentTimeline(shown)
+            if at:
+                shown.SetCurrentTimecode(at)
+        pool.DeleteTimelines([empty])
+        if folder:
+            pool.SetCurrentFolder(folder)
+
+
+def wake_timelines(timelines):
+    woken, fine, failures, seen = 0, 0, [], 0
+    for timeline in timelines:
+        for track in range(1, int(timeline.GetTrackCount("video") or 0) + 1):
+            for item in timeline.GetItemListInTrack("video", track) or []:
+                for number in range(1, int(item.GetFusionCompCount() or 0) + 1):
+                    comp = item.GetFusionCompByIndex(number)
+                    nodes = [t for t in (comp.GetToolList() or {}).values() if t.ID == MCRAW_OFX] if comp else []
+                    for node in nodes:
+                        seen += 1
+                        progress(f"waking {seen}: {item.GetName()}")
+                        # It says so itself when it has no clip; asking it for a picture then takes seconds.
+                        lost = str(node.GetInput("stabilizeAvailabilityStatus") or "").startswith("No clip bound")
+                        if not lost and node.Output.GetValue(0):
+                            fine += 1
+                            continue
+                        source = node.Source.GetConnectedOutput()
+                        if not source:
+                            continue  # not in use
+                        feeder = source.GetTool()
+                        kept = {key: node.GetInput(key) for key in KEPT}
+                        comp.Lock()
+                        try:
+                            node.ConnectInput("Source", None)
+                            joined = node.ConnectInput("Source", feeder)
+                        finally:
+                            comp.Unlock()
+                        image = node.Output.GetValue(0)
+                        for key, value in kept.items():
+                            if value is not None and node.GetInput(key) != value:
+                                node.SetInput(key, value)
+                        if joined and image:
+                            woken += 1
+                        else:
+                            failures.append({"name": item.GetName(), "error": f"still has no picture on {timeline.GetName()}"})
+    return woken, fine, failures
 
 
 def find_timeline(project, name):
@@ -240,7 +415,7 @@ def replace_on_timeline(pool, timeline, imported, failures):
                              "error": "Resolve would not place the DNG frames; the movie was put back"})
             continue
         # The sound that follows starts where the picture does.
-        placed.append((dict(entry, start=first, end=last - 1, soundStart=skip), clip))
+        placed.append((dict(entry, start=first, end=last - 1, soundStart=skip, trimStart=None, trimEnd=None), clip))
         new_items.append(added[0])
     return placed, new_items
 
@@ -285,6 +460,16 @@ def main(argv):
             "studio": True,
             "live": True,
         })
+        return 0
+
+    if manifest.get("wake"):
+        project = resolve.GetProjectManager().GetCurrentProject()
+        if not project:
+            write_result(result_path, {"ok": False, "error": "No project is open in Resolve."})
+            return 1
+        woken, fine, failures = wake(project)
+        write_result(result_path, {"ok": True, "project": project.GetName(), "woken": woken, "awake": fine,
+                                   "failures": failures})
         return 0
 
     items = manifest.get("items") or []
@@ -496,10 +681,10 @@ def main(argv):
     to_check = []
     for number, (entry, item) in enumerate(with_ofx, start=1):
         progress(f"plug-in {number}/{len(with_ofx)}")
-        node = None
+        comp = node = None
         try:
             if entry.get("ofxPage") == "fusion":
-                node, problem = add_mcraw_ofx_in_fusion(item)
+                comp, node, problem = add_mcraw_ofx_in_fusion(item)
             else:
                 problem = add_mcraw_ofx(item)
         except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
@@ -507,8 +692,8 @@ def main(argv):
         if problem:
             failures.append({"name": describe_clip(entry), "error": problem, "plugin": True})
         elif node:
-            to_check.append((entry, node))
-    for number, (entry, node) in enumerate(to_check, start=1):
+            to_check.append((entry, comp, node))
+    for number, (entry, comp, node) in enumerate(to_check, start=1):
         progress(f"checking {number}/{len(to_check)}")
         try:
             problem = check_mcraw_ofx(node, entry)
@@ -516,6 +701,14 @@ def main(argv):
             problem = str(exc)
         if problem:
             failures.append({"name": describe_clip(entry), "error": problem, "plugin": True})
+        elif entry.get("develop"):
+            try:
+                problem = apply_develop(comp, node, entry["develop"])
+            except Exception as exc:  # noqa: BLE001
+                problem = str(exc)
+            if problem:
+                # The RAW is there and only a setting is not: the DNG frames would not mend that.
+                failures.append({"name": describe_clip(entry), "error": problem, "plugin": False})
 
     # Audio is best-effort: the mount writes <stem>.wav beside the frames. A missing or
     # refused audio import must not turn a working picture into a failed send. Stills have none.
@@ -523,7 +716,9 @@ def main(argv):
     record = 0
     for index, (entry, _clip) in enumerate(placed):
         progress(f"sound {index + 1}/{len(placed)}")
-        frames = int(entry["end"]) - int(entry.get("start", 0)) + 1
+        first, last = used_range(entry)
+        frames = last - first + 1
+        sound_start, used = 0, frames
         if route_of(entry) != "still" and entry.get("audio") and os.path.exists(entry["audio"]):
             try:
                 # A plain path string is what Resolve accepts for a WAV; the FilePath dictionary is for
@@ -535,10 +730,13 @@ def main(argv):
                     # A new Resolve timeline starts at 01:00:00:00 (86400), so record 0 put the WAV an
                     # hour before the picture — present in the media pool, invisible on the timeline.
                     record_frame = int(video_item.GetStart()) if video_item else record
+                    if video_item:
+                        rate = project_frames_per_second(project, manifest.get("fps", "24"))
+                        sound_start, frames = sound_part(entry, sound[0], int(video_item.GetDuration()), rate)
                     appended = pool.AppendToTimeline([{
                         "mediaPoolItem": sound[0],
-                        "startFrame": int(entry.get("soundStart", 0)),
-                        "endFrame": int(entry.get("soundStart", 0)) + frames,
+                        "startFrame": sound_start,
+                        "endFrame": sound_start + frames,
                         "mediaType": 2,
                         "trackIndex": 1,
                         "recordFrame": record_frame,
@@ -553,7 +751,7 @@ def main(argv):
                     audio_notes.append({"name": entry["name"], "ok": False, "error": "no audio item"})
             except Exception as exc:  # noqa: BLE001
                 audio_notes.append({"name": entry["name"], "ok": False, "error": str(exc)})
-        record += frames
+        record += used
 
     manager.SaveProject()
     write_result(result_path, {

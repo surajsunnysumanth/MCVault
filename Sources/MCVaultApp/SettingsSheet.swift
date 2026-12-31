@@ -153,11 +153,11 @@ struct SettingsSheet: View {
                         NSWorkspace.shared.open(update.download ?? update.page)
                     }
                 }
-                HWWordKey(title: "Check for updates", help: "Checks MCVault and the decoder", height: 26) { model.checkForUpdates() }
+                HWWordKey(title: "Check for updates", help: model.engineIsBuiltIn ? "Checks for a newer MCVault" : "Checks MCVault and the decoder", height: 26) { model.checkForUpdates() }
                     .disabled(model.appUpdateChecking || model.engineBusy)
             }
-            // The decoder engine: installed into the app's own data folder, with no administrator password, and
-            // updated from the engine's own releases.
+            // The decoder engine comes inside the app. A copy built without it installs the official one into the
+            // app's own data folder, with no administrator password.
             BoardRow(title: "Decoder", detail: engineNote) {
                 if model.engineBusy { DotMeter(value: model.engineProgress, colour: HW.main) }
                 if model.engineInUse?.source == "managed" {
@@ -176,7 +176,8 @@ struct SettingsSheet: View {
                 if !model.engineStatus.isEmpty { Text(model.engineStatus).foregroundStyle(HW.ink) }
                 Text(model.engineInUse == nil
                      ? "The decoder plays raw clips and makes exports, proxies and mounts. It is free, goes in MCVault’s own folder and needs no password."
-                     : "The decoder plays raw clips and makes exports, proxies and mounts.")
+                     : "The decoder plays raw clips and makes exports, proxies and mounts."
+                        + (model.engineIsBuiltIn ? " It comes with MCVault and is updated with it." : ""))
             }
         }
     }
@@ -265,7 +266,7 @@ struct SettingsSheet: View {
                 .disabled(busy || (report?.posterCount ?? 0) == 0)
             }
         } note: {
-            Text("Posters can always be made again. The catalogue, looks, move journal and offload receipts are never "
+            Text("Posters can always be made again. The catalogue, LUTs, move journal and offload receipts are never "
                  + "touched: they are the only copy of what you made.")
         }
     }

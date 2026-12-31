@@ -263,12 +263,12 @@ struct HeaderBar: View {
         }
         .buttonStyle(HWKeyStyle())
         .fixedSize()
-        .hint(Hint(title: "Look", detail: "\(name). Changes playback only."))
-        .accessibilityLabel("Look: \(name)")
+        .hint(Hint(title: "LUT", detail: "\(name). Changes playback only."))
+        .accessibilityLabel("LUT: \(name)")
         .linePin(LinePins.look)
         .background(Color.clear.popover(isPresented: $showAbout, arrowEdge: .bottom) { ColourPanel(model: model).hwPopover() })
         .contextMenu {
-            Button("Manage Looks…") { model.showLookLibrary = true }
+            Button("Manage LUTs…") { model.showLookLibrary = true }
             Button("About the colour transform…") { showAbout = true }
         }
     }
@@ -399,7 +399,7 @@ struct ColourPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            MonoLabel(text: "Look", size: 10, tracking: 0.12)
+            MonoLabel(text: "LUT", size: 10, tracking: 0.12)
 
             Text("Standard")
                 .font(Theme.Typography.display(15))
@@ -1238,7 +1238,7 @@ private struct ClipLedgerRow: View {
                 .foregroundStyle(Theme.Text.primary)
                 .cell(cols[1])
             mono(model.shot(clip), cols[2], ink)
-            mono(clip.durationS.map { String(format: "%.1f s", $0) } ?? "—", cols[3], ink)
+            length(cols[3], ink)
             mono(clip.fps.map { String(format: "%.2f", $0) } ?? "—", cols[4], ink)
             mono(model.res(clip), cols[5], ink)
             mono(clip.iso.map(String.init) ?? "—", cols[6], ink)
@@ -1321,6 +1321,29 @@ private struct ClipLedgerRow: View {
                     .tracking(Theme.Typography.tracking(0.06, size: 9.5))
                     .lineLimit(1)
             }
+        }
+    }
+
+    /// The clip's length; with in and out points, the marked part's, the whole under it, and where it lies.
+    @ViewBuilder private func length(_ column: ClipTable.Column, _ ink: Color) -> some View {
+        let whole = clip.durationS.map { String(format: "%.1f s", $0) } ?? "—"
+        if let part = model.part(of: clip), let used = model.usedSeconds(clip) {
+            let all = CGFloat(max(1, LibraryModel.markable(clip)))
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(String(format: "%.1f s", used)).font(Theme.Typography.mono(11.5)).foregroundStyle(ink)
+                Text("of " + whole).font(Theme.Typography.mono(9.5)).foregroundStyle(Theme.Text.tertiary)
+                Rectangle().fill(HW.lampTrack).frame(width: 40, height: 2)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(HW.lamp).frame(width: max(2, 40 * CGFloat(part.count) / all))
+                            .offset(x: min(38, 40 * CGFloat(part.lowerBound) / all))
+                    }
+            }
+            .lineLimit(1)
+            .cell(column)
+            .hint("In and out points: \(part.count.formatted()) of \(LibraryModel.markable(clip).formatted()) frames are used")
+            .accessibilityElement(children: .combine)
+        } else {
+            mono(whole, column, ink)
         }
     }
 

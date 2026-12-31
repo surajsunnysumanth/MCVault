@@ -349,25 +349,41 @@ struct DotRuler: View {
     /// Nil when nothing is loaded: the ruler is then a readout, not a control.
     var scrub: ((Int) -> Void)?
     var seek: ((Int) -> Void)?
+    /// The marked part, between two brackets, and what a dragged bracket sets (frame, and whether it is the in point).
+    var part: ClosedRange<Int>?
+    var mark: ((Int, Bool) -> Void)?
     @State private var drag: Int?
+    private enum Hold { case head, start, end }
+    @State private var hold: Hold?
     private static let pitch: CGFloat = 2.4
 
     var body: some View {
         let last = max(1, frames - 1)
         let shown = min(drag ?? position, last)
         GeometryReader { g in
-            Canvas { context, size in draw(&context, size, at: Double(shown) / Double(last)) }
+            Canvas { context, size in draw(&context, size, at: Double(shown) / Double(last), part: held(shown)) }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { d in
                         guard seek != nil else { return }
                         let frame = Int((min(max(d.location.x / g.size.width, 0), 1) * CGFloat(last)).rounded())
-                        drag = frame
-                        scrub?(frame)
+                        let held = hold ?? grab(d.startLocation.x, width: g.size.width, shown: position)
+                        hold = held
+                        let to = switch held {
+                        case .head: frame
+                        case .start: min(frame, max(0, (part?.upperBound ?? last) - 1))
+                        case .end: max(frame, min(last, (part?.lowerBound ?? 0) + 1))
+                        }
+                        drag = to
+                        scrub?(to)
                     }
                     .onEnded { _ in
-                        if let target = drag { seek?(target) }
+                        if let target = drag {
+                            if let hold, hold != .head { mark?(target, hold == .start) }
+                            seek?(target)
+                        }
                         drag = nil
+                        hold = nil
                     })
         }
         .frame(height: 34)
@@ -375,21 +391,42 @@ struct DotRuler: View {
         .padding(.top, 6)
         .frame(height: 46, alignment: .top)
         .screen(radius: 7)
-        .hint(seek == nil ? "Press play to load the clip and scrub" : "Drag to scrub")
+        .hint(seek == nil ? "Press play to load the clip and scrub" : part == nil ? "Drag to scrub. I and O mark an in and an out point" : "Drag to scrub, or drag a bracket to change where the clip starts or ends")
         .accessibilityElement()
         .accessibilityLabel("Position in clip")
-        .accessibilityValue(InspectorFormat.timecode(frame: shown, fps: fps))
+        .accessibilityValue(InspectorFormat.timecode(frame: shown, fps: fps)
+                            + (part.map { ", marked from \(InspectorFormat.timecode(frame: $0.lowerBound, fps: fps)) to \(InspectorFormat.timecode(frame: $0.upperBound, fps: fps))" } ?? ""))
         .accessibilityAdjustableAction { direction in
             let step = direction == .increment ? 1 : -1
             seek?(min(max(position + step, 0), last))
         }
     }
 
-    private func draw(_ context: inout GraphicsContext, _ size: CGSize, at fraction: Double) {
+    /// A press on a bracket takes it, unless the playhead is nearer.
+    private func grab(_ x: CGFloat, width: CGFloat, shown: Int) -> Hold {
+        guard let part, mark != nil else { return .head }
+        func away(_ f: Int) -> CGFloat { abs(CGFloat(f) / CGFloat(max(1, frames - 1)) * width - x) }
+        let a = away(part.lowerBound), b = away(part.upperBound), near = min(a, b)
+        return near <= 9 && near < away(shown) ? (a < b ? .start : .end) : .head
+    }
+
+    /// The part as it will be when a bracket being dragged is let go.
+    private func held(_ frame: Int) -> ClosedRange<Int>? {
+        guard let part else { return nil }
+        switch hold {
+        case .start: return min(frame, part.upperBound) ... part.upperBound
+        case .end: return part.lowerBound ... max(frame, part.lowerBound)
+        default: return part
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, _ size: CGSize, at fraction: Double, part: ClosedRange<Int>?) {
         let n = Int(size.width / Self.pitch)
         let seconds = Double(max(1, frames)) / max(1, fps)
         guard n > 20 else { return }
         let head = Int((fraction * Double(n - 1)).rounded()), per = Double(n - 1) / seconds
+        func column(_ f: Int) -> Int { Int((Double(f) / Double(max(1, frames - 1)) * Double(n - 1)).rounded()) }
+        let inside = part.map { column($0.lowerBound) ... max(column($0.lowerBound), column($0.upperBound)) } ?? 0 ... (n - 1)
         // Ticks inside a second only while there is room for them, labels never closer than 13 lamps.
         let sub = [4.0, 2, 1].first { per / $0 >= 3 } ?? 1
         var every = 1.0
@@ -397,15 +434,18 @@ struct DotRuler: View {
         var board = DotBoard(pitch: Self.pitch)
         board.field(n, 8)
         board.fill(HW.lampTrack, radius: 0.42, (0 ..< n).lazy.map { ($0, 7) })
-        board.fill(HW.lamp, radius: 0.42, (0 ... head).lazy.map { ($0, 7) })
-        var done: [(Int, Int)] = [], ahead: [(Int, Int)] = []
+        if part != nil { board.fill(HW.lampDim, radius: 0.42, inside.lazy.map { ($0, 7) }) }
+        if head >= inside.lowerBound {
+            board.fill(HW.lamp, radius: 0.42, (inside.lowerBound ... min(head, inside.upperBound)).lazy.map { ($0, 7) })
+        }
+        var done: [(Int, Int)] = [], ahead: [(Int, Int)] = [], outside: [(Int, Int)] = []
         var tick = 0, lastColumn = -3
         while Double(tick) / sub <= seconds + 0.001 {
             let t = Double(tick) / sub, column = min(n - 1, Int((t * per).rounded()))
             let whole = tick % Int(sub) == 0, major = whole && t.truncatingRemainder(dividingBy: every) == 0
             if major || column - lastColumn >= 2 {
                 let height = major ? 5 : whole || tick % Int(sub) * 2 == Int(sub) ? 3 : 2
-                for y in 1 ..< height { if column <= head { done.append((column, 7 - y)) } else { ahead.append((column, 7 - y)) } }
+                for y in 1 ..< height { if !inside.contains(column) { outside.append((column, 7 - y)) } else if column <= head { done.append((column, 7 - y)) } else { ahead.append((column, 7 - y)) } }
                 lastColumn = column
             }
             if major {
@@ -416,6 +456,12 @@ struct DotRuler: View {
         }
         board.fill(HW.lampDim, ahead)
         board.fill(HW.lamp, done)
+        if part != nil {
+            board.fill(HW.lampTrack, outside)
+            let (a, b) = (inside.lowerBound, inside.upperBound)
+            board.fill(HW.lamp, (0 ..< 8).flatMap { [(a, $0), (b, $0)] } + (1 ..< 4).flatMap { [(a + $0, 0), (b - $0, 0), (a + $0, 7), (b - $0, 7)] }
+                .filter { (0 ..< n).contains($0.0) })
+        }
         board.fill(HW.time, (0 ..< 8).map { (head, $0) } + [(-2, 0), (-1, 0), (1, 0), (2, 0), (-1, 1), (1, 1)]
             .map { (head + $0.0, $0.1) }.filter { (0 ..< n).contains($0.0) })
         board.draw(in: &context)

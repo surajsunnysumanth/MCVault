@@ -92,6 +92,18 @@ final class LivePlayerController: NSObject, ObservableObject {
     /// The decoder can start at any frame, so the picture can follow the drag. Found out as the clip opens.
     private var followsDrag = false
     private var startFrame = 0
+    /// The marked part of the clip: playback begins at its first frame and goes back there after its last. Nil is all of it.
+    var range: ClosedRange<Int>? {
+        didSet {
+            guard range != oldValue else { return }
+            outPoint.value = range?.upperBound
+            if range != nil, isPlaying { fetchSound() }
+        }
+    }
+    /// Read by the decode queue between frames, so a point set while the clip plays counts at once.
+    private let outPoint = OutPoint()
+    /// The clip whose sound is being read on its own: a loop that never reaches the end never gets it from the player.
+    private var soundFor = ""
     private var holdAfterFirstFrame = false
     /// Metal unless overridden (`LiveFrameSource.Renderer.preferred`). Drops to ffmpeg for the rest of
     /// this controller's life if the GPU path fails mid-stream.
@@ -131,7 +143,7 @@ final class LivePlayerController: NSObject, ObservableObject {
         self.path = ""          // no seek from the didSet: the loop below starts with this look
         self.look = look
         self.path = path
-        self.startFrame = 0
+        self.startFrame = range?.lowerBound ?? 0
         error = nil
         isStarting = true
         scrubCache.reset(frameCount: frameCount)
@@ -148,7 +160,19 @@ final class LivePlayerController: NSObject, ObservableObject {
         startLoop()
     }
 
+    private func fetchSound() {
+        let path = self.path, frames = frameCount
+        guard input == nil, soundFor != path, ClipAudioCache.audio(for: path) == nil else { return }
+        soundFor = path
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let pcm = PCMAudio.ofRaw(path: path, frames: frames) else { return }
+            ClipAudioCache.store(pcm, for: path)
+            await MainActor.run { if let self, self.path == path { self.presenter.audio.setAudio(pcm) } }
+        }
+    }
+
     private func startLoop() {
+        if range != nil, !holdAfterFirstFrame { fetchSound() }
         let src = LiveFrameSource()
         src.renderer = renderer
         src.tap = tap
@@ -162,6 +186,8 @@ final class LivePlayerController: NSObject, ObservableObject {
         let cancelled = { run.current != generation }
         var frameIndex = startFrame   // only touched on the source's serial queue
         let startFrameSnapshot = startFrame
+        let outPoint = self.outPoint
+        var ended = false
 
         // Background queue. `enqueue` blocks until the renderer wants another frame, so the clock, not
         // the decoder, sets the pace.
@@ -178,6 +204,9 @@ final class LivePlayerController: NSObject, ObservableObject {
         // Both renderers end here with a BGRA pixel buffer: ffmpeg's bytes copied into one, or Metal's
         // render target as is. From this point on the frame is timed and paced identically.
         func present(_ buffer: CVPixelBuffer, fps: Double) {
+            guard !ended else { return }
+            // Played from beyond the out point, the clip runs to its own end.
+            if let last = outPoint.value, frameIndex > last, startFrameSnapshot <= last { end(); return }
             guard let sample = FrameTiming.sampleBuffer(for: buffer, frameIndex: frameIndex, fps: fps)
             else { return }
             let shown = frameIndex
@@ -245,20 +274,23 @@ final class LivePlayerController: NSObject, ObservableObject {
             }
         }
 
-        src.onEnd = { [weak self] in
+        func end() {
+            guard !ended else { return }
+            ended = true
             // Still on the decode queue: let the queued tail play out at its own pace, then loop. A
             // six-second take is easier to judge repeating than stopped.
             guard presenter.playOut(isCancelled: cancelled) else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 guard let self, self.run.current == generation else { return }
                 if self.isPlaying {
-                    self.startFrame = 0     // a loop goes back to the top, not to where play was pressed
+                    self.startFrame = self.range?.lowerBound ?? 0     // a loop goes back to the top, not to where play was pressed
                     self.restart()
                 } else {
                     self.isStarting = false
                 }
             }
         }
+        src.onEnd = { end() }
 
         do {
             try src.start(path: path, width: sourceWidth, height: sourceHeight,
@@ -375,6 +407,10 @@ final class LivePlayerController: NSObject, ObservableObject {
         scrubTarget = nil
         holdAfterFirstFrame = false
         startFrame = currentFrame
+        if let range, !range.contains(startFrame) || startFrame == range.upperBound {
+            startFrame = range.lowerBound
+            currentFrame = startFrame
+        }
         isStarting = false
         presenter.reset()
         startLoop()
@@ -393,6 +429,15 @@ final class LivePlayerController: NSObject, ObservableObject {
         source?.stop()
         source = nil
         presenter.reset()
+    }
+}
+
+private final class OutPoint: @unchecked Sendable {
+    private let lock = NSLock()
+    private var frame: Int?
+    var value: Int? {
+        get { lock.lock(); defer { lock.unlock() }; return frame }
+        set { lock.lock(); frame = newValue; lock.unlock() }
     }
 }
 

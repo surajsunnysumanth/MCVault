@@ -134,6 +134,76 @@ class Timeline:
         return item
 
 
+class Control:
+    def __init__(self, name, menu):
+        self.attrs = {"INPS_ID": name, "INPST_ComboControl_String": {float(i + 1): word for i, word in enumerate(menu)}}
+
+    def GetAttrs(self):
+        return self.attrs
+
+
+class Expression:
+    expression = None
+
+    def SetExpression(self, text):
+        self.expression = text
+
+
+class Tool:
+    """A Fusion node: it remembers its settings, and what is wired into it."""
+
+    MENUS = {"inputColorSpace": ["Apple Log", "DaVinci Intermediate WideGamut"], "filmCategory": ["Still", "Slide"],
+             "film": ["Provia", "Velvia"]}
+
+    def __init__(self, name):
+        self.ID, self.Name, self.values, self.source, self.frameOffset = name, name, {}, None, Expression()
+
+    def SetInput(self, name, value):
+        self.values[name] = value
+
+    def GetInput(self, name):
+        return self.values.get(name)
+
+    def GetInputList(self):
+        return {i: Control(name, menu) for i, (name, menu) in enumerate(self.MENUS.items())}
+
+    def ConnectInput(self, _name, source):
+        self.source = source
+        return True
+
+
+class Comp:
+    def __init__(self, without=None):
+        self.without, self.tools = without, {"MediaIn1": Tool("MediaIn1"), "MediaOut1": Tool("MediaOut1")}
+
+    locked = False
+
+    def Lock(self):
+        self.locked = True
+
+    def Unlock(self):
+        self.locked = False
+
+    def FindTool(self, name):
+        return self.tools.get(name)
+
+    def GetToolList(self):
+        return dict(enumerate(self.tools.values()))
+
+    def AddTool(self, name, _x, _y):
+        if name == self.without:
+            return None
+        return self.tools.setdefault(name, Tool(name))
+
+
+class FusionItem:
+    def __init__(self, comp):
+        self.comp = comp
+
+    def AddFusionComp(self):
+        return self.comp
+
+
 class Pool:
     def __init__(self, refuse_stills_in_create=False, refuse_still_append=False):
         self.imports = []
@@ -384,6 +454,143 @@ def main():
         clip.refuse_metadata = True
         check(helper.apply_review(clip, review) == ["keywords", "comments"], "refused details are named")
         check(clip.flags == ["Green"] and clip.color == "Pink", "the rest is still applied")
+        # 10. A trimmed clip: all of it is imported, the part goes on the timeline, and its sound starts with it.
+        part = {**copy.deepcopy(base["items"][0]), "start": 0, "end": 99, "trimStart": 30, "trimEnd": 49}
+        check(helper.source_range(part) == {"startFrame": part["start"] + 30, "endFrame": part["start"] + 50},
+              "a part is counted from the clip's first frame")
+        check(helper.source_range({**part, "trimStart": None, "trimEnd": None})["endFrame"] == part["end"] + 1,
+              "without points all of the clip is used")
+        code, result, pool = run({**base, "items": [part]}, root)
+        check(code == 0 and pool.timelines[0].video[0].frames == 20, "the timeline gets the part")
+
+        # The sound is counted in its own rate, not the timeline's.
+        sound = Item("x.wav")
+        sound.GetClipProperty = lambda key: "30.0"
+        thirty = {"fps": "30.0098", "trimStart": 50}
+        check(helper.sound_part(thirty, sound, 56, 24.0) == (50, 70), "a 30 fps clip's sound starts and ends with its picture")
+        check(helper.sound_part({"fps": "30.0098"}, sound, 142, 24.0) == (0, 178), "and is not cut short when untrimmed")
+        sound.GetClipProperty = lambda key: ""
+        check(helper.sound_part({"fps": "24", "trimStart": 5}, sound, 20, 24.0) == (5, 20), "without a rate the timeline's is used")
+
+        # 11. Develop settings on the Fusion page: what is set, in what order, and what is said when it does not take.
+        comp = Comp()
+        node, problem = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1:]
+        check(problem is None and node.values["timingMode"] == 1 and node.frameOffset.expression == "-MediaIn1.GlobalIn",
+              "the plug-in counts the clip's own frames, from where the edit begins")
+        film = ["inputColorSpace=@Apple Log", "filmCategory=@Slide", "film=@Velvia", "process=1", "grainAmount=1.5000"]
+        develop = {"film": film, "temperature": 5200, "tint": -5, "exposure": 0.5}
+        check(helper.apply_develop(comp, node, develop) is None, "every setting takes")
+        stock = comp.tools["ofx.org.spektrafilm"]
+        check(stock.values == {"inputColorSpace": 1, "filmCategory": 1, "film": 1, "process": 1, "grainAmount": 1.5}
+              and list(stock.values)[:3] == ["inputColorSpace", "filmCategory", "film"], "menus are picked by name, in order")
+        check(node.values["outputTransform"] == 9 and node.values["wbMode"] == 6 and node.values["wbTemperature"] == 5200
+              and node.values["wbTint"] == -5 and abs(node.values["exposure"] - 0.12) < 1e-9, "the RAW is set to match")
+        check(comp.tools["MediaOut1"].source is stock and stock.source is node, "the film comes after the RAW")
+        comp = Comp()
+        node = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1]
+        lost = helper.apply_develop(comp, node, {"film": ["film=@Not there"], "exposure": 0})
+        check("film" in lost, "a stock Resolve's plug-in lacks is named")
+        comp = Comp(without="ofx.org.spektrafilm")
+        node = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1]
+        check("not installed" in helper.apply_develop(comp, node, {"film": film, "exposure": 0.5})
+              and node.values["exposure"] == 0.5 and "outputTransform" not in node.values
+              and comp.tools["MediaOut1"].source is node, "without Spektrafilm the clip still shows its RAW")
+        # 12. A reopened project: the plug-in has let go of its RAW until its input is connected again.
+        shown = []
+
+        def asleep(broken=False):
+            comp = Comp()
+            node = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1]
+            node.ID, node.found = helper.MCRAW_OFX, False
+            node.values.update(wbMode=6, wbTemperature=5200, exposure=-0.38)
+            join = node.ConnectInput
+
+            def connect(name, source):
+                shown.append(shelf.shown)
+                node.found = source is not None and not broken
+                node.values["wbTemperature"] = 4800  # it fills in the as-shot value as it opens
+                return join(name, source)
+
+            node.ConnectInput = connect
+            node.Output = type("Output", (), {"GetValue": lambda _s, _t: "picture" if node.found else None})()
+            node.Source = type("Input", (), {"GetConnectedOutput": lambda _s: type("O", (), {"GetTool": lambda _o: node.source})()})()
+            return comp, node
+
+        class Woken:
+            def __init__(self, comp):
+                self.comp = comp
+
+            def GetFusionCompCount(self):
+                return 1 if self.comp else 0
+
+            def GetFusionCompByIndex(self, _n):
+                return self.comp
+
+            def GetName(self):
+                return "clip"
+
+        class Reel:
+            def __init__(self, items):
+                self.items = items
+
+            def GetTrackCount(self, _kind):
+                return 1
+
+            def GetItemListInTrack(self, _kind, _n):
+                return self.items
+
+            def GetName(self):
+                return "reel"
+
+        (one, first), (two, second), (three, _) = asleep(), asleep(), asleep(broken=True)
+        second.found = True
+        before = second.source
+        reel = Reel([Woken(one), Woken(two), Woken(three), Woken(None)])
+        steps = []
+
+        class Shelf:
+            """A project that notes which timeline is on screen."""
+
+            def __init__(self):
+                self.shown = reel
+
+            def GetTimelineCount(self):
+                return 1
+
+            def GetTimelineByIndex(self, _n):
+                return reel
+
+            def GetCurrentTimeline(self):
+                return self.shown
+
+            def SetCurrentTimeline(self, timeline):
+                self.shown = timeline
+                return True
+
+            def GetMediaPool(self):
+                return self
+
+            def GetCurrentFolder(self):
+                return "bin"
+
+            def SetCurrentFolder(self, folder):
+                steps.append(folder)
+
+            def CreateEmptyTimeline(self, _name):
+                return "empty"
+
+            def DeleteTimelines(self, timelines):
+                steps.append(timelines)
+
+        shelf = Shelf()
+        reel.GetCurrentTimecode = lambda: "01:00:05:00"
+        reel.SetCurrentTimecode = steps.append
+        woken, fine, lost = helper.wake(shelf)
+        check(set(shown) == {"empty"}, "no clip is touched while it is on screen")
+        check(shelf.shown is reel and steps == ["01:00:05:00", ["empty"], "bin"], "the timeline, playhead and bin come back")
+        check((woken, fine, len(lost)) == (1, 1, 1), "clips without a picture are woken, and one that stays black is named")
+        check(first.values["wbTemperature"] == 5200 and first.source is one.tools["MediaIn1"], "their settings and wiring stay")
+        check(second.values["wbTemperature"] == 5200 and second.source is before, "a clip that is fine is left alone")
     print("resolve-send selftest: all passed")
 
 

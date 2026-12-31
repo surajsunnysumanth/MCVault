@@ -33,6 +33,10 @@ final class MovieFrameStrip: ObservableObject {
         var look: DirectLogCST.Profile?
     }
     private var spec: Spec?
+    /// The marked part, in seconds: it plays from its start and goes round. Nil plays the clip once through.
+    var part: ClosedRange<Double>?
+    /// Called as it goes round, with the second it goes back to.
+    var onRound: ((Double) -> Void)?
     private var process: Process?
     private var carry = Data()
     private var generation = 0
@@ -67,7 +71,7 @@ final class MovieFrameStrip: ObservableObject {
                     fps: fps > 0 ? fps : 24, duration: max(0, duration), look: look)
         failure = nil
         finished = false
-        start(from: 0)
+        start(from: part?.lowerBound ?? 0)
     }
 
     func toggle() { playing ? pause() : resume() }
@@ -75,14 +79,15 @@ final class MovieFrameStrip: ObservableObject {
     /// Play from the start, or again after the end.
     func replay() {
         finished = false
-        start(from: 0)
+        start(from: part?.lowerBound ?? 0)
     }
 
     /// Continue from where the frames stopped.
     func resume() {
         guard let spec else { return }
-        let atEnd = spec.duration > 0 && position >= spec.duration - 0.02
+        let atEnd = spec.duration > 0 && position >= spec.duration - 1.02 / spec.fps
         finished = false
+        if let part, atEnd || position < part.lowerBound - 0.02 || position + 1.02 / spec.fps >= part.upperBound { start(from: part.lowerBound); return }
         start(from: atEnd ? 0 : position)
     }
 
@@ -136,8 +141,9 @@ final class MovieFrameStrip: ObservableObject {
         var arguments = ["-v", "error"]
         if paced { arguments += ["-re"] }
         if seconds > 0 { arguments += ["-ss", String(format: "%.3f", seconds)] }
-        arguments += ["-i", spec.path, "-vf", filters.joined(separator: ","),
-                      "-f", "rawvideo", "-pix_fmt", "bgra", "-"]
+        arguments += ["-i", spec.path, "-vf", filters.joined(separator: ",")]
+        if !paced { arguments += ["-frames:v", "1"] }   // paused: the frame asked for, and no more
+        arguments += ["-f", "rawvideo", "-pix_fmt", "bgra", "-"]
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -158,7 +164,13 @@ final class MovieFrameStrip: ObservableObject {
                     if let image = Self.image(bytes, width: spec.width, height: spec.height) {
                         self.frame = image
                         self.delivered += 1
-                        self.position = self.startSeconds + Double(self.delivered) / spec.fps
+                        // Of the frame on show, not the one after it.
+                        self.position = self.startSeconds + Double(self.delivered - 1) / spec.fps
+                        if self.playing, let part = self.part, self.startSeconds < part.upperBound, self.position + 1.02 / spec.fps >= part.upperBound {
+                            self.start(from: part.lowerBound)
+                            self.onRound?(part.lowerBound)
+                            return
+                        }
                     }
                 }
             }
@@ -167,8 +179,14 @@ final class MovieFrameStrip: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, generation == self.generation else { return }
                 handle.readabilityHandler = nil
+                if self.playing, let part = self.part, self.frame != nil, self.startSeconds < part.upperBound {
+                    self.start(from: part.lowerBound)   // the out point is the clip's own end
+                    self.onRound?(part.lowerBound)
+                    return
+                }
                 self.playing = false
                 self.process = nil
+                guard paced else { return }
                 // The clip plays once through and holds its last frame. Looping silently is not free —
                 // a 4K ProRes or CineForm file at 24 fps for as long as the window stays open — and it
                 // hides the one fact the strip most needs to say out loud: the clip has finished.

@@ -117,12 +117,12 @@ struct LookPicker: View {
                 onDone()
             }
 
-            HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks") {
+            HWWordKey(title: "Manage LUTs…", icon: .gear, help: "Add, remove and set up your .cube LUTs") {
                 onDone()
                 // The picker must be gone before a sheet can attach to the window.
                 DispatchQueue.main.async { model.showLookLibrary = true }
             }
-            Text("A clip with a look or film of its own keeps it. Stills, proxies and Resolve keep the standard look.")
+            Text("A clip with a LUT or film of its own keeps it. Stills, proxies and Resolve keep the standard picture.")
                 .font(Theme.Typography.system(12))
                 .foregroundStyle(HW.ink2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -187,7 +187,7 @@ struct UserLookList: View {
     var body: some View {
         let groups = LookGroups.make(model.userLooks)
         VStack(alignment: .leading, spacing: 10) {
-            Text("Your looks").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
+            Text("Your LUTs").font(Theme.Typography.system(13, weight: Theme.Typography.weightMedium)).foregroundStyle(HW.ink2)
                 .padding(.leading, 4)
                 .padding(.bottom, -3)
             if model.userLooks.isEmpty {
@@ -259,7 +259,7 @@ struct UserLookList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .hint(!present ? "The copy is missing from ~/.mcvault/looks. Remove it in Manage Looks… and add it again."
+        .hint(!present ? "The copy is missing from ~/.mcvault/looks. Remove it in Manage LUTs… and add it again."
               : look.disabledReason ?? "\(look.name): \(look.sourceLine), \(look.size)³ nodes.")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
@@ -278,7 +278,7 @@ struct ClipLooks: View {
                 develop.choose(look: look.id)
                 onDone()
             }
-            HWWordKey(title: "Manage looks…", icon: .gear, help: "Add, remove and set up your .cube looks", action: manage)
+            HWWordKey(title: "Manage LUTs…", icon: .gear, help: "Add, remove and set up your .cube LUTs", action: manage)
         }
         .padding(12)
         .frame(width: LookPicker.width)
@@ -412,8 +412,8 @@ struct LookLibrarySheet: View {
 
     private var header: some View {
         let n = model.userLooks.count
-        return SheetTitle(icon: .look, title: "Looks",
-                          note: "\(n) look\(n == 1 ? "" : "s")" + (selectable != n ? ", \(selectable) playable" : "") + ", for Apple Log")
+        return SheetTitle(icon: .look, title: "LUTs",
+                          note: "\(n) LUT\(n == 1 ? "" : "s")" + (selectable != n ? ", \(selectable) playable" : "") + ", for Apple Log")
     }
 
     // MARK: list
@@ -462,7 +462,7 @@ struct LookLibrarySheet: View {
             }
             .buttonStyle(.plain)
             .disabled(!usable)
-            .hint(usable ? "Play MCRAW previews through this look" : (look.disabledReason ?? "The copy is missing"))
+            .hint(usable ? "Play MCRAW previews through this LUT" : (look.disabledReason ?? "The copy is missing"))
 
             Group {
                 if present { LookSwatchView(look: look, model: model) }
@@ -488,7 +488,7 @@ struct LookLibrarySheet: View {
 
             if hover {
                 rowButton("folder", help: "Reveal the copy in Finder") { model.revealLook(look) }
-                rowButton("xmark", help: "Remove from Looks. Only MCVault's copy is deleted; the original stays where it is.") {
+                rowButton("xmark", help: "Remove from LUTs. Only MCVault's copy is deleted; the original stays where it is.") {
                     remove(look)
                 }
             }
@@ -538,7 +538,7 @@ struct LookLibrarySheet: View {
                 }
             }
             Divider()
-            Button("Remove from Looks") { remove(look) }
+            Button("Remove from LUTs") { remove(look) }
         }
     }
 
@@ -574,7 +574,7 @@ struct LookLibrarySheet: View {
             ZStack {
                 CropMarks(length: 18, weight: 1.5).fill(Theme.Text.tertiary.opacity(0.8))
                 VStack(spacing: 4) {
-                    Text("0 LOOKS")
+                    Text("0 LUTS")
                     Text("APPLE LOG → .CUBE")
                 }
                 .font(Theme.Typography.mono(11))
@@ -582,7 +582,7 @@ struct LookLibrarySheet: View {
             }
             .frame(width: 180, height: 110)
             .padding(.bottom, 6)
-            Text("No looks yet")
+            Text("No LUTs yet")
                 .font(Theme.Typography.display(15))
                 .foregroundStyle(Theme.Text.primary)
             Text("Add a .cube built for Apple Log. MCVault keeps a copy on this Mac for previews. "
@@ -592,7 +592,7 @@ struct LookLibrarySheet: View {
                 .foregroundStyle(Theme.Text.secondary)
                 .frame(maxWidth: 380)
             HStack(spacing: 8) {
-                OutlineButton(title: "Add Looks…", glyph: "plus", help: "Choose .cube files or folders") { addLooks() }
+                OutlineButton(title: "Add LUTs…", glyph: "plus", help: "Choose .cube files or folders") { addLooks() }
                     .frame(width: 150)
                 if Self.resolveFolderExists {
                     OutlineButton(title: "Open Resolve's LUT folder", glyph: "folder",
@@ -629,7 +629,7 @@ struct LookLibrarySheet: View {
             }
             Spacer(minLength: 0)
             if !model.userLooks.isEmpty {
-                Button("Add Looks…") { addLooks() }
+                Button("Add LUTs…") { addLooks() }
                     .buttonStyle(SheetButtonStyle(kind: .plain))
             }
             Button("Done") { dismiss() }
@@ -644,7 +644,7 @@ struct LookLibrarySheet: View {
 
     private func addLooks() {
         let panel = NSOpenPanel()
-        panel.title = "Add Looks"
+        panel.title = "Add LUTs"
         panel.message = "Choose .cube files or folders of them. MCVault copies each one; the originals are not changed."
         panel.prompt = "Add"
         panel.canChooseFiles = true
@@ -741,7 +741,7 @@ struct ImportReview: View {
         var parts: [String] = ["\(added.count) added"]
         let foreignAll = outcomes.filter { if case .notAppleLog = $0.kind { return true } else { return false } }.count
         if foreignAll > 0 { parts.append("\(foreignAll) not built for Apple Log (kept, can't play)") }
-        if !duplicates.isEmpty { parts.append("\(duplicates.count) already in Looks") }
+        if !duplicates.isEmpty { parts.append("\(duplicates.count) already in LUTs") }
         if !rejected.isEmpty { parts.append("\(rejected.count) skipped") }
         return Text(parts.joined(separator: " · ")).fontWeight(.medium).foregroundStyle(Theme.Text.primary)
     }
@@ -752,7 +752,7 @@ struct ImportReview: View {
             case .rejected(let why): return (o.fileName, why)
             case .notAppleLog(let look):
                 return (o.fileName, look.inputSpace == .unknown ? "input space unknown" : "built for \(look.inputSpace.displayName)")
-            case .duplicate(let existing): return (o.fileName, "already in Looks as “\(existing.name)”")
+            case .duplicate(let existing): return (o.fileName, "already in LUTs as “\(existing.name)”")
             case .added: return nil
             }
         }

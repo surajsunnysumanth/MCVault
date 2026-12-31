@@ -46,8 +46,69 @@ final class LibraryMountTests: XCTestCase {
         XCTAssertTrue(LibraryMount.isServed())
     }
 
+    /// Starting a server ends the last one of its name, so a test drive must not share the user's.
+    func testADriveInAnotherPlaceHasItsOwnServer() {
+        let usual = LibraryMount.label(for: MountRegistry.defaultRoot())
+        let one = LibraryMount.label(for: URL(fileURLWithPath: "/tmp/one")), two = LibraryMount.label(for: URL(fileURLWithPath: "/tmp/two"))
+        XCTAssertEqual(usual, "co.nocturnalsun.mcvault.dng-drive")
+        XCTAssertEqual(Set([usual, one, two]).count, 3)
+    }
+
     func testTheMountTableIsReadWithoutTheMountTool() {
         let table = MountRegistry.mountTable()
         XCTAssertTrue(LibraryMount.isMounted(in: table, root: URL(fileURLWithPath: "/")), table)
+    }
+
+    // MARK: - macOS asking about network volumes
+
+    private let asking = "clips added: 2, removed: 0\n", gaveUp = "clips added: 2, removed: 0\nDNG mount cleanup pending: x\n"
+    private let ready = "clips added: 2, removed: 0\nDNG library mounted: /x\n"
+
+    private func wait(limit: TimeInterval = 2, log: @escaping () -> String?, served: @escaping () -> Bool = { true },
+                      list: @escaping () -> String = { "" }, remove: @escaping () -> Void = {},
+                      restart: @escaping () throws -> Void = {}) -> (told: Int, error: String?) {
+        var told = 0
+        do {
+            try LibraryMount.waitUntilReady(noticeAfter: 0.05, limit: limit, step: 0.01, log: log, isServed: served,
+                                            list: list, remove: remove, restart: restart) { told += 1 }
+            return (told, nil)
+        } catch { return (told, "\(error)") }
+    }
+
+    func testAReadyDriveSaysNothing() {
+        XCTAssertEqual(wait(log: { self.ready }).told, 0)
+        XCTAssertNil(wait(log: { nil }).error)
+    }
+
+    func testAnAnswerInTimeCarriesOn() {
+        let began = Date()
+        let end = wait(log: { Date().timeIntervalSince(began) > 0.3 ? self.ready : self.asking })
+        XCTAssertNil(end.error)
+        XCTAssertEqual(end.told, 1)
+    }
+
+    /// The server gave up before the answer, then ended: a new one is started and the mount goes on.
+    func testALateAnswerStartsTheServerAgain() {
+        let began = Date()
+        var restarts = 0
+        let end = wait(log: { restarts > 0 ? self.ready : self.gaveUp },
+                       served: { Date().timeIntervalSince(began) < 0.3 }, restart: { restarts += 1 })
+        XCTAssertNil(end.error)
+        XCTAssertEqual(restarts, 1)
+        XCTAssertEqual(end.told, 1)
+    }
+
+    func testARefusalSaysWhereToChangeItAndTakesTheDriveAway() {
+        var removed = false
+        let end = wait(log: { self.gaveUp }, list: { "ls: /x: Operation not permitted" }, remove: { removed = true })
+        XCTAssertTrue(removed)
+        XCTAssertTrue(end.error?.contains("Network Volumes") == true, end.error ?? "")
+    }
+
+    func testNoAnswerEndsAndAServerThatKeepsEndingIsNotStartedForever() {
+        XCTAssertTrue(wait(limit: 0.2, log: { self.asking }).error?.contains("still waiting") == true)
+        var restarts = 0
+        XCTAssertTrue(wait(log: { "Error: boom\n" }, served: { false }, restart: { restarts += 1 }).error?.contains("boom") == true)
+        XCTAssertEqual(restarts, 2)
     }
 }

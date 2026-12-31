@@ -587,6 +587,10 @@ struct Sidebar: View {
                             Button("Move Folder to Trash…") { model.requestDeleteFolder(node.path) }
                                 .disabled(model.moveProgress != nil || model.offloadRunning)
                         }
+                        Button("Remove Duplicates and Links…") {
+                            model.requestCopies(inFolder: node.path, named: node.depth == 0 ? model.displayVolume(node.name) : node.name)
+                        }
+                        .disabled(model.isOfflinePath(node.path) || model.moveProgress != nil || model.offloadRunning)
                         Button("Reveal in Finder") { model.revealInFinder([node.path]) }
                     }
                 }

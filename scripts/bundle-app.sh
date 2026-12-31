@@ -16,11 +16,10 @@ cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 APP_NAME="MCVault"
 BUNDLE_ID="co.nocturnalsun.mcvault"
-VERSION="0.8.0"
+VERSION="0.9.0"
 BUILD_NUMBER=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 DEST="$ROOT/build/$APP_NAME.app"
-# A test build: MCVAULT_TEST_NAME gives it its own name in ./build, and MCVAULT_BUNDLED_ENGINE puts an engine
-# (a complete mcraw4vulkan.app) inside it, used in place of the installed one. Never installed.
+# A test build: MCVAULT_TEST_NAME gives it its own name in ./build. Never installed.
 if [ -n "${MCVAULT_TEST_NAME:-}" ]; then
     DEST="$ROOT/build/$MCVAULT_TEST_NAME.app"
     set -- --no-install
@@ -63,10 +62,16 @@ if [ -f "$ROOT/Resources/resolve/mcvault_send.py" ]; then
     mkdir -p "$DEST/Contents/Resources/resolve"
     cp "$ROOT/Resources/resolve/mcvault_send.py" "$ROOT/Resources/resolve/mcraw_ofx.drx" "$DEST/Contents/Resources/resolve/"
 fi
-if [ -n "${MCVAULT_BUNDLED_ENGINE:-}" ]; then
+# The decoder is a separate GPL-3 program, never linked into the app. scripts/build-decoder.sh makes it, with the
+# source archive that has to be on the same release page. Override with MCVAULT_BUNDLED_ENGINE.
+ENGINE="${MCVAULT_BUNDLED_ENGINE:-$ROOT/build/decoder/mcraw4vulkan.app}"
+if [ -d "$ENGINE" ]; then
     mkdir -p "$DEST/Contents/Resources/Engine"
-    ditto "$MCVAULT_BUNDLED_ENGINE" "$DEST/Contents/Resources/Engine/mcraw4vulkan.app"
+    ditto "$ENGINE" "$DEST/Contents/Resources/Engine/mcraw4vulkan.app"
+else
+    echo "• note: no decoder at $ENGINE — this copy will offer to install the official one. Not for a release."
 fi
+cp "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/Contents/Resources/THIRD-PARTY-NOTICES.md"
 printf 'APPL????' > "$DEST/Contents/PkgInfo"
 
 cat > "$DEST/Contents/Info.plist" <<PLIST
@@ -90,6 +95,7 @@ cat > "$DEST/Contents/Info.plist" <<PLIST
 	<key>NSPrincipalClass</key>                     <string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>             <string>MCVault</string>
 	<key>NSLocalNetworkUsageDescription</key>       <string>MCVault finds Android phones with Wireless debugging on, so it can pair with them and copy their recordings over Wi-Fi.</string>
+	<key>NSNetworkVolumesUsageDescription</key>     <string>MCVault puts your RAW clips on a drive of its own as DNG frames, for Resolve and other apps to read. macOS counts it as a network volume. The files stay on this Mac.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_adb-tls-pairing._tcp</string>

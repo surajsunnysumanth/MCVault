@@ -612,12 +612,11 @@ enum ClipFormat {
         /// A MotionCam movie: imported as it is, then given the MCRAW OFX plug-in, which reads the RAW.
         case ofx
     }
-    /// `ofx`: the RAW clips that go by the MotionCam movie beside them (`LibraryModel.ofxSends`).
+    /// `ofx`: the RAW clips that go by the MotionCam movie beside or around them (`LibraryModel.ofxSends`).
     static func sendRoute(_ clip: Clip, ofx: Set<Int64> = []) -> SendRoute {
         if ofx.contains(clip.id) { return .ofx }
         switch clip.format {
-        case .mcrawMovie: return .ofx
-        case .mcraw, .mlv: return .dng
+        case .mcraw, .mcrawMovie, .mlv: return .dng
         case .directLog, .blackmagic, .stockMovie: return .movie
         case .still: return .still
         }
@@ -675,8 +674,7 @@ enum ClipFormat {
         let plugin = clips.filter { ofx.contains($0.id) }.count
         if plugin > 0 { return plugin == clips.count ? "OFX" : "OFX + DNG" }
         return switch format {
-        case .mcraw, .mlv: "DNG SEQ"
-        case .mcrawMovie: "OFX"
+        case .mcraw, .mcrawMovie, .mlv: "DNG SEQ"
         case .directLog, .blackmagic, .stockMovie: "MOVIE"
         case .still: "STILL"
         }

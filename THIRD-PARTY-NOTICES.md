@@ -1,6 +1,6 @@
 # Third-party notices
 
-MCVault is MIT-licensed. It uses, and in one case installs, other people's work; those components keep their
+MCVault is MIT-licensed. It uses, and in two cases includes, other people's programs; those components keep their
 own copyright and licence. Nothing here is a claim of authorship over them.
 
 ## mcraw4vulkan — the RAW decoder
@@ -9,14 +9,15 @@ own copyright and licence. Nothing here is a claim of authorship over them.
 - **Author:** nate808-gh
 - **Source:** https://github.com/nate808-gh/mcraw4vulkan
 - **Licence:** GNU General Public License v3.0 — Copyright (C) 2026 nate808-gh
-- **How MCVault uses it:** as a **separate program**, invoked as a process. No mcraw4vulkan source code is
-  included in, linked into, or modified by MCVault. MCVault can download a release of it and unpack it into
-  its own folder at the user's request (Settings → Decoder engine), and otherwise uses whichever copy the
-  user already has installed.
+- **How MCVault uses it:** as a **separate program**, invoked as a process and included at
+  `MCVault.app/Contents/Resources/Engine/mcraw4vulkan.app`. No mcraw4vulkan source code is linked into MCVault.
+- **Modified:** the included copy is version 0.9.8-mcvault.1, a modified version of 0.9.8 Beta made for MCVault in
+  December 2026. It is not an official release, and problems with it should be reported to MCVault. What changed is
+  listed in its `Contents/Resources/legal/MODIFICATIONS.md`, beside the licence and its own third-party notices.
+- **Source of the modified version:** published with the release as `mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz`.
 
 Because the two are separate programs communicating through a command line and pipes, MCVault's own code
-stays MIT-licensed. If you redistribute mcraw4vulkan yourself, its GPL-3.0 terms apply to that copy — the
-licence text ships inside the package.
+stays MIT-licensed. If you redistribute the included decoder, its GPL-3.0 terms apply to it.
 
 ## mlvhelper — the MLV reader
 
@@ -40,7 +41,9 @@ licence text ships inside the package.
 - **Project:** macFUSE, the user-space filesystem layer mcraw4vulkan uses to present a clip as a DNG sequence
 - **Source:** https://macfuse.github.io/
 - **Relationship:** installed separately by the user, only needed for mounting clips as DNG sequences.
-  MCVault does not install or modify it.
+  MCVault does not install or modify it. The included decoder carries macFUSE's client library, unmodified, as
+  its official release does; its licence is in the decoder's `Contents/Resources/mount-runtimes/macFUSE`. That
+  licence does not allow bundling with commercial software without permission.
 
 ## Colour work
 

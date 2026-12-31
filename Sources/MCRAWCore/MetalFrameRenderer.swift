@@ -366,7 +366,15 @@ public final class MetalFrameRenderer {
         }
     }
 
-    private typealias Target = (buffer: CVPixelBuffer, view: CVMetalTexture, pass: MTLRenderPassDescriptor)
+    /// A texture view and the cache it came from. Letting go of a view after its cache is gone crashes, and a finished frame can
+    /// wait to be shown on another queue while the renderer that made it is let go. Here the view always goes first.
+    private final class View {
+        private var texture: CVMetalTexture?
+        private let cache: CVMetalTextureCache
+        init(_ texture: CVMetalTexture, of cache: CVMetalTextureCache) { self.texture = texture; self.cache = cache }
+        deinit { texture = nil }
+    }
+    private typealias Target = (buffer: CVPixelBuffer, view: View, pass: MTLRenderPassDescriptor)
 
     private func makeTarget() throws -> Target {
         var pb: CVPixelBuffer?
@@ -381,7 +389,7 @@ public final class MetalFrameRenderer {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .dontCare
         pass.colorAttachments[0].storeAction = .store
-        return (pb, cvTex, pass)
+        return (pb, View(cvTex, of: cache), pass)
     }
 
     /// The blurred base image a local stage reads, when there is one to run.

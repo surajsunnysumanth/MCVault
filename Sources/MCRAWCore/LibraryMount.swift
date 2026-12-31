@@ -101,10 +101,11 @@ public enum LibraryMount {
         progress?(0, clips.count, "the DNG drive")
         do {
             clearIfDead()
-            let live = isMounted() ? Set(folders().compactMap(MountRegistry.stem(fromMountPoint:))) : []
+            let live = isMounted() && isReady(log()) ? Set(folders().compactMap(MountRegistry.stem(fromMountPoint:))) : []
             let new = clips.map(\.path).filter { !live.contains(stem($0)) }
             if !new.isEmpty { try write(adding(new, to: paths())) }
             try start()
+            try waitUntilReady { progress?(0, clips.count, waitingNote) }
         } catch {
             return clips.map { ($0.id, false, "\(error)") }
         }
@@ -167,6 +168,55 @@ public enum LibraryMount {
         throw MountRegistry.Err.mountTimedOut("the DNG drive")
     }
 
+    // MARK: - macOS asking first
+
+    /// Passed to `progress` in place of a file name while macOS waits for the person.
+    public static let waitingNote = "If macOS asks about files on a network volume, choose Allow."
+    static let refusedMessage = "macOS does not let MCVault read its DNG drive. In System Settings, open Privacy & "
+        + "Security, then Files & Folders, turn on Network Volumes for MCVault, and mount again."
+    static let unansweredMessage = "macOS is still waiting for an answer about files on a network volume. "
+        + "Choose Allow, then mount again."
+
+    static func log() -> String? { try? String(contentsOf: logFile, encoding: .utf8) }
+
+    /// Whether the server has read its own drive. No log means a drive this version did not start.
+    static func isReady(_ log: String?) -> Bool { log?.contains("DNG library mounted:") ?? true }
+
+    /// macOS counts the drive as a network volume and asks once whether MCVault may read those. Until the
+    /// person answers, every read of the drive hangs, the server's first one included. The server gives up after
+    /// 20 s and ends once the answer comes, so a late answer needs a new server.
+    static func waitUntilReady(noticeAfter: TimeInterval = 2, limit: TimeInterval = 300, step: TimeInterval = 0.1,
+                               log: () -> String? = log, isServed: () -> Bool = isServed,
+                               list: () -> String = { Tool.run("/bin/ls", [MountRegistry.root().path], timeout: 2) },
+                               remove: () -> Void = { _ = Tool.run("/sbin/umount", ["-f", MountRegistry.root().path], timeout: 20) },
+                               restart: () throws -> Void = { clearIfDead(); try start() },
+                               waiting: () -> Void) throws {
+        let began = Date()
+        var restarts = 0, checked = began, told = false
+        while true {
+            let text = log()
+            if isReady(text) { return }
+            let now = Date()
+            if now.timeIntervalSince(began) > limit { throw MountRegistry.Err.failed(unansweredMessage) }
+            if !told, now.timeIntervalSince(began) > noticeAfter { told = true; waiting() }
+            if now.timeIntervalSince(checked) > min(1, noticeAfter) {
+                checked = now
+                if !isServed() {
+                    guard restarts < 2 else {
+                        throw MountRegistry.Err.failed("The DNG drive did not start: \(MountRegistry.lastLine(of: text ?? ""))")
+                    }
+                    restarts += 1
+                    try restart()
+                } else if text?.contains("cleanup pending") == true, list().contains("not permitted") {
+                    // A refused server cannot tell which drive is its own, so it would keep it for good.
+                    remove()
+                    throw MountRegistry.Err.failed(refusedMessage)
+                }
+            }
+            usleep(UInt32(step * 1_000_000))
+        }
+    }
+
     private static let serveFlag = "--serve-drive"
     nonisolated(unsafe) private static var server: pid_t = 0
 
@@ -186,9 +236,17 @@ public enum LibraryMount {
         exit(status & 0x7F == 0 ? (status >> 8) & 0xFF : 1)
     }
 
+    /// The server's name for launchd, one for each place a drive can be. Starting a server ends the last one of
+    /// that name, so with a single name a test drive would take the user's own away while files on it are open.
+    static func label(for root: URL) -> String {
+        let name = "co.nocturnalsun.mcvault.dng-drive"
+        guard root.path != MountRegistry.defaultRoot().path else { return name }
+        return name + "." + root.path.utf8.map { String(format: "%02x", $0) }.joined().suffix(80)
+    }
+
     /// Hand the server to launchd. A child of the app belongs to it even after the app quits: the Dock still
     /// shows MCVault running, and Force Quit there ends the server and leaves a dead drive behind.
-    static func launch(_ command: [String], label: String = "co.nocturnalsun.mcvault.dng-drive") throws {
+    static func launch(_ command: [String], label: String = label(for: MountRegistry.root())) throws {
         let job: [String: Any] = [
             "Label": label, "ProgramArguments": command, "RunAtLoad": true, "ProcessType": "Interactive",
             "StandardOutPath": logFile.path, "StandardErrorPath": logFile.path,

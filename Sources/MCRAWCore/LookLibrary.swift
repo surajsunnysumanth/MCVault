@@ -134,7 +134,7 @@ public struct UserLook: Codable, Identifiable, Equatable, Hashable, Sendable {
         case .unknown:
             return "Input space unknown. MCVault plays Apple Log; mark it Apple Log if it was built for Apple Log."
         default:
-            return "Built for \(inputSpace.displayName). MCVault plays Apple Log, so this look would show the wrong colours."
+            return "Built for \(inputSpace.displayName). MCVault plays Apple Log, so this LUT would show the wrong colours."
         }
     }
 
@@ -559,17 +559,17 @@ public struct ResolvedLook: Equatable, Sendable {
         case .user(let id):
             guard let library, let entry = library.look(id: id) else {
                 return ResolvedLook(source: .standard, name: "Standard",
-                                    notice: "The selected look is no longer in Looks — showing Standard.")
+                                    notice: "The selected LUT is no longer in the library. Showing Standard.")
             }
             guard entry.isSelectable else {
                 return ResolvedLook(source: .standard, name: "Standard",
-                                    notice: "“\(entry.name)” isn't built for Apple Log — showing Standard.")
+                                    notice: "“\(entry.name)” isn't built for Apple Log. Showing Standard.")
             }
             do {
                 let url = try library.preparedCube(for: entry)
                 return ResolvedLook(source: .user(id: id, cube: url), name: entry.name)
             } catch {
-                return ResolvedLook(source: .standard, name: "Standard", notice: "Look \(error) — showing Standard.")
+                return ResolvedLook(source: .standard, name: "Standard", notice: "LUT \(error). Showing Standard.")
             }
         }
     }

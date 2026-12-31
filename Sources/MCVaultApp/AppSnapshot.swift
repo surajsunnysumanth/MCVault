@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless, trim, copies
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -320,7 +320,7 @@ enum AppSnapshot {
                                         ? Array(model.clips.prefix(1)) : model.selectedClips,
                                      model: model)
                 .apertureSheet()
-                .frame(width: 648, height: 760, alignment: .top))
+                .frame(width: 648, height: 900, alignment: .top))
         case .mounted:
             AnyView(MountedSheet(model: model, tab: value("--mount-tab") == "timelines" ? .timelines : .clips)
                 .apertureSheet())
@@ -330,6 +330,14 @@ enum AppSnapshot {
                 rotation: (model.selectedClip ?? model.clips.first).flatMap { model.catalog?.playbackRotation(for: $0) } ?? 0),
                 model: model)
                 .apertureSheet())
+        case .trim:
+            // `--trim trash|busy|odd|done`: a stage as it looks, with nothing written. `--trim-extra 0.5`.
+            AnyView(TrimSheet(run: trimDemo(model, value("--trim"), extra: value("--trim-extra").flatMap(Double.init) ?? 0), model: model)
+                .apertureSheet().frame(maxHeight: .infinity, alignment: .top))
+        case .copies:
+            // `--copies DIR [--copies-show raw|mov|both|busy|done]`: what the window says of that folder, with nothing moved.
+            AnyView(CopiesSheet(run: copiesDemo(model, value("--copies") ?? "/"), model: model)
+                .apertureSheet().frame(maxHeight: .infinity, alignment: .top))
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
         case .wireless:
@@ -369,7 +377,7 @@ enum AppSnapshot {
                 HintBubble(hint: Hint("Clear the search"))
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(HW.body))
         case .export:
-            AnyView(ExportOptionsView(count: 1, onExport: {}, onCancel: {}).apertureSheet())
+            AnyView(ExportOptionsView(count: 1, marked: model.selectedClip.flatMap { model.markedSummary([$0.id]) }, onExport: { _ in }, onCancel: {}).apertureSheet())
         case .picker:
             // The popover's content on the popover's surface: a popover cannot be opened offscreen.
             // `--film-picker`: the film stocks under Develop's Stock key; `--clip-looks`: the looks under its Look key.
@@ -390,14 +398,16 @@ enum AppSnapshot {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 520, height: 640)
         case .settings: CGSize(width: 620, height: 760)
-        case .send: CGSize(width: 648, height: 760)
+        case .send: CGSize(width: 648, height: value("--send-stage") == nil ? 900 : 760)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
         case .looks: CGSize(width: 648, height: 600)
+        case .trim: CGSize(width: 648, height: 640)
+        case .copies: CGSize(width: 648, height: 600)
         case .wireless: CGSize(width: 560, height: 500)
         case .menus: CGSize(width: 960, height: 400)
         case .hints: CGSize(width: 330, height: 330)
-        case .export: CGSize(width: 380, height: 420)
+        case .export: CGSize(width: 380, height: 470)
         case .picker: CGSize(width: LookPicker.width, height: filmPicker ? 660 : 560)
         default: size
         }
@@ -459,6 +469,59 @@ enum AppSnapshot {
             applyPhoneFixture(model, name: name)
             settle(model, seconds: 0.6)
         }
+        if let run = copiesRun {
+            pump(until: { if case .looking = run.stage { false } else { true } }, timeout: 20)
+            if value("--copies-links") == "all" { run.links = .all }
+            switch value("--copies-show") {
+            case "mov": run.keep = .movie
+            case "both": run.keep = .both; run.links = .all
+            case "busy": run.pretend(.working, index: 0, fraction: 0.37, left: 840)
+            case "done": run.pretend(.done(CopiesRun.Outcome(bytes: 324_500_000_000, compared: 162, problems: ["VIDEO_69mm.mcraw and its MOV were both kept. The MOV holds different data."])))
+            default: break
+            }
+            // `--copies-do raw|mov|links|back|stop`: for real. Wants a scratch `MCVAULT_HOME` and copies of clips.
+            if let how = value("--copies-do") {
+                guard getenv("MCVAULT_HOME") != nil else { fail("--copies-do needs a scratch MCVAULT_HOME") }
+                run.keep = how == "raw" || how == "stop" ? .raw : how == "links" ? .both : .movie
+                if how == "links" { run.links = .all }
+                Task { await run.start() }
+                pump(until: { run.working }, timeout: 5)
+                if how == "stop" { pump(until: { run.index > 0 }, timeout: 30); run.cancel() }
+                pump(until: { !run.working }, timeout: 60)
+                func say() {
+                    if case .done(let o) = run.stage {
+                        print("copies: trash \(o.trashed.map { "\($0.source.lastPathComponent) -> \($0.destination!.path)" }), \(o.bytes) bytes, compared \(o.compared), problems \(o.problems), stopped \(o.stopped)")
+                    }
+                    for c in (try? model.catalog?.find()) ?? [] {
+                        let a = (try? model.catalog?.annotations(clipId: c.id)) ?? nil
+                        print("  \((c.path as NSString).lastPathComponent) \(c.format) \(c.numFrames) fr, rating \(a?.rating ?? -1), tags \(a?.tags ?? "-"), graded \(model.isGraded(c)), part \(model.part(of: c).map { "\($0)" } ?? "whole")")
+                    }
+                }
+                say()
+                if how == "back" { run.putBack(); say() }
+            }
+            settle(model, seconds: 0.5)
+        }
+        // `--trim-do keep|trash|back|stop`: the selected clips through a real trim. Wants a scratch `MCVAULT_HOME` and copies of clips.
+        if let how = value("--trim-do"), let run = trimRun {
+            guard getenv("MCVAULT_HOME") != nil else { fail("--trim-do needs a scratch MCVAULT_HOME") }
+            pump(until: { run.ready }, timeout: 20)
+            if !run.ready { print("trim: not ready, \(run.blocked ?? "nothing to trim")") }
+            run.trash = how == "trash" || how == "back"
+            Task { await run.start() }
+            pump(until: { run.working }, timeout: 5)
+            if how == "stop" { pump(until: { run.index > 0 }, timeout: 30); run.cancel() }
+            pump(until: { !run.working }, timeout: 60)
+            if how == "back" { run.putBack() }
+            if case .done(let o) = run.stage {
+                print("trim: made \(o.made.map(\.copy.lastPathComponent)), \(o.was) -> \(o.now), trash \(o.trashed.compactMap(\.file.destination?.path)), problems \(o.problems), stopped \(o.stopped), back \(o.putBack)")
+            }
+            for c in model.allClips {
+                let a = (try? model.catalog?.annotations(clipId: c.id)) ?? nil
+                print("  \((c.path as NSString).lastPathComponent) \(c.numFrames) fr, rating \(a?.rating ?? -1), flag \(a?.flag ?? -9), tags \(a?.tags ?? "-"), notes \(a?.notes ?? "-"), graded \(model.isGraded(c)), part \(model.part(of: c).map { "\($0)" } ?? "whole")")
+            }
+            settle(model, seconds: 0.5)
+        }
         // `--export-to DIR`: the selected clip through the real export queue. Wants a scratch `MCVAULT_HOME`, which holds the folder.
         if let dir = value("--export-to"), let c = model.selectedClip {
             guard getenv("MCVAULT_HOME") != nil else { fail("--export-to needs a scratch MCVAULT_HOME") }
@@ -501,6 +564,26 @@ enum AppSnapshot {
                     print("  picture \(pictures): \(PosterGenerator.render(request, to: URL(fileURLWithPath: dir).appendingPathComponent("p\(pictures).jpg"), look: player.look))")
                 }
             }
+        }
+        // `--keys "i o shift-i opt-x wait"`: real key presses on the offscreen window, a second apart, then the marks.
+        for word in (value("--keys") ?? "").split(separator: " ") {
+            let parts = word.split(separator: "-"), letter = String(parts.last ?? "")
+            var flags: NSEvent.ModifierFlags = []
+            if parts.contains("shift") { flags.insert(.shift) }
+            if parts.contains("opt") { flags.insert(.option) }
+            if letter != "wait", let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                              context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false,
+                                                              keyCode: ["i": 34, "o": 31, "x": 7][letter] ?? 0) {
+                if let key = MarkKey(event) { model.markForSnapshot(key) }
+            }
+            var lowest = Int.max, highest = 0
+            let player = model.develop.playerForSnapshot ?? model.livePreview, end = Date().addingTimeInterval(letter == "wait" ? 4 : 1)
+            while Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+                if let f = player?.currentFrame ?? model.movieFrame?() { lowest = min(lowest, f); highest = max(highest, f) }
+            }
+            print("key \(word): marks \(model.selectedClip.flatMap { model.part(of: $0) }.map { "\($0)" } ?? "none"), frames \(lowest)-\(highest), \(player?.isPlaying == true ? "playing" : "paused")")
         }
         // `--drag "x0,x1,y"`: a slow real drag along the timeline, printing each new frame that arrives and when.
         if let spec = value("--drag") {
@@ -682,7 +765,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless, .trim, .copies: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:
@@ -1296,6 +1379,10 @@ enum AppSnapshot {
             model.resolveProgress = ResolveProgress(stage: "mounting", done: 117, total: 194,
                                                     item: "260101_142703_HighTea_69mm.mcraw")
         }
+        if jobs.contains("mount-waiting") {
+            model.mountingCount = 3
+            model.mountProgress = MountProgress(done: 0, total: 3, file: LibraryMount.waitingNote)
+        }
         if jobs.contains("resolve-import") {
             model.resolveProgress = ResolveProgress(stage: "importing", done: 42, total: 194,
                                                     item: "260101_151659_HighTea_117mm")
@@ -1309,9 +1396,11 @@ enum AppSnapshot {
     /// Resolve is not asked for anything.
     private static func sendDemo(_ model: LibraryModel, _ stage: String) -> LibraryModel {
         let clips = model.selectedClips
-        var run = SendRun(clips: clips, openAs: .stabilize, plugin: Set(clips.map(\.id)))
+        var run = stage == "waiting" ? SendRun(clips: clips, openAs: .dng, plugin: [])
+            : SendRun(clips: clips, openAs: .stabilize, plugin: Set(clips.map(\.id)))
         run.progress = ResolveProgress(stage: "checking RAW", done: max(1, clips.count / 2), total: clips.count)
-        if stage != "running" {
+        if stage == "waiting" { run.progress = ResolveProgress(stage: "waiting for macOS", item: LibraryMount.waitingNote) }
+        if stage != "running", stage != "waiting" {
             let failures: [[String: Any]] = stage != "trouble" ? [] : clips.dropFirst().prefix(1).map {
                 ["name": SendRun.name($0), "error": "MCRAW OFX did not find the RAW", "plugin": true]
             }
@@ -1344,6 +1433,29 @@ enum AppSnapshot {
         // LibraryView's onAppear starts a phone discovery; wait it out so the sidebar is not caught mid-way.
         pump(until: { !model.phoneDiscovering && !model.phoneLoading }, timeout: 90)
         pump(until: { false }, timeout: 0.3)
+    }
+
+    private static var copiesRun: CopiesRun?
+    private static func copiesDemo(_ model: LibraryModel, _ folder: String) -> CopiesRun {
+        let run = CopiesRun(CopiesRequest(scope: .folder(folder), place: (folder as NSString).lastPathComponent), model: model)
+        copiesRun = run
+        return run
+    }
+
+    private static var trimRun: TrimRun?
+    private static func trimDemo(_ model: LibraryModel, _ stage: String?, extra: Double) -> TrimRun {
+        let run = TrimRun(ids: model.selectedClips.map(\.id), model: model)
+        trimRun = run
+        run.extra = extra
+        run.trash = stage == "trash"
+        if stage == "odd", run.items.count > 1 { run.items[1].problem = "Laid out in a way MCVault can’t trim. Left as it is." }
+        if stage == "busy" { run.pretend(.working, index: 1, fraction: 0.58) }
+        if stage == "done" {
+            var out = TrimRun.Outcome(problems: ["VIDEO_26mm.mcraw was left as it is. The disk is full."])
+            for i in run.items { out.made.append((i.clip, URL(fileURLWithPath: i.clip.path))); out.was += i.clip.fileSize; out.now += run.size(i) }
+            run.pretend(.done(out))
+        }
+        return run
     }
 
     private static func pump(until done: () -> Bool, timeout: TimeInterval) {

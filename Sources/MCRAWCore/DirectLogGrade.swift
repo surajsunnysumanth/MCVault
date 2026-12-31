@@ -60,7 +60,7 @@ extension Clip {
     /// neither. Empty for a clip that cannot be graded.
     public var gradeKey: String {
         switch format {
-        case .mcraw: return fingerprint
+        case .mcraw, .mcrawMovie: return fingerprint
         case .directLog: return fileSize > 0 ? "directlog-\((path as NSString).lastPathComponent)-\(fileSize)" : ""
         case .blackmagic: return fileSize > 0 ? "blackmagic-\((path as NSString).lastPathComponent)-\(fileSize)" : ""
         default: return ""
@@ -133,16 +133,17 @@ public enum MovieDecode {
     }
 
     /// The clip's sound as a WAV, padded so its first sample is at the picture's first frame.
-    static func soundArguments(path: String, bits: Int, stereo: Bool, to output: String) -> [String] {
-        ["-nostdin", "-v", "error", "-y", "-i", path, "-map", "0:a:0", "-vn", "-af", "aresample=first_pts=0"]
+    /// `part`: only these seconds of it.
+    static func soundArguments(path: String, bits: Int, stereo: Bool, part: ClosedRange<Double>? = nil, to output: String) -> [String] {
+        ["-nostdin", "-v", "error", "-y", "-i", path, "-map", "0:a:0", "-vn", "-af", "aresample=first_pts=0" + (part.map { String(format: ",atrim=start=%.6f:end=%.6f,asetpts=PTS-STARTPTS", $0.lowerBound, $0.upperBound) } ?? "")]
             + (stereo ? ["-ac", "2"] : []) + ["-c:a", bits == 24 ? "pcm_s24le" : "pcm_s16le", "-f", "wav", output]
     }
 
     /// Writes the sound to `url`; false when the clip has none.
-    static func extractSound(path: String, bits: Int, stereo: Bool = false, to url: URL) -> Bool {
+    static func extractSound(path: String, bits: Int, stereo: Bool = false, part: ClosedRange<Double>? = nil, to url: URL) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
-        p.arguments = soundArguments(path: path, bits: bits, stereo: stereo, to: url.path)
+        p.arguments = soundArguments(path: path, bits: bits, stereo: stereo, part: part, to: url.path)
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return false }

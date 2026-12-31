@@ -150,8 +150,16 @@ case "resolve":
             exit(0)
         } catch { print("\(error.localizedDescription)"); exit(1) }
     }
+    if args.contains("--wake") {
+        do {
+            let r = try ResolveSend.wake()
+            print("\(r.project ?? "Resolve"): \(r.woken ?? 0) woken, \(r.awake ?? 0) already fine")
+            for f in r.failures ?? [] { print("\(f.name ?? "?"): \(f.error ?? "no picture")") }
+            exit(0)
+        } catch { print("\(error.localizedDescription)"); exit(1) }
+    }
     let ids = args.dropFirst().compactMap { Int64($0) }
-    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion]] | --check"); exit(2) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion [--develop]]] | --check | --wake"); exit(2) }
     let all = try catalog.find(limit: 100_000)
     let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
     guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
@@ -183,6 +191,15 @@ case "resolve":
         for clip in clips { rotations[clip.id] = (try? catalog.appliedRotation(for: clip.id)) ?? 0 }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let useCurrent = !args.contains("--new")
+        // In and out points always go along; --develop adds each clip's film, white balance and exposure.
+        let marks = try catalog.clipMarks()
+        var parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: ResolveSend.Develop] = [:]
+        for clip in clips {
+            parts[clip.id] = marks[clip.marksKey]?.range(of: clip.numFrames)
+            if args.contains("--develop"), ofx[clip.id] != nil, let grade = try catalog.grade(fingerprint: clip.gradeKey) {
+                develop[clip.id] = ResolveSend.Develop(grade, asShot: CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot)
+            }
+        }
         let manifest = try ResolveSend.manifest(
             for: clips,
             project: "MCVault \(stamp)",
@@ -191,7 +208,8 @@ case "resolve":
             useCurrentProject: useCurrent,
             rotations: rotations,
             ofx: ofx,
-            ofxPage: args.contains("--fusion") ? .fusion : .color)
+            ofxPage: args.contains("--fusion") ? .fusion : .color,
+            parts: parts, develop: develop)
         if args.contains("--plan") {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -206,6 +224,17 @@ case "resolve":
         }
     } catch { print("\(error.localizedDescription)"); exit(1) }
     exit(0)
+
+case "trim":
+    // Part of a .mcraw as a new .mcraw. The recording is only read, and an existing file is never replaced.
+    guard args.count == 4, let dash = args[3].split(separator: "-").compactMap({ Int($0) }) as [Int]?, dash.count == 2, dash[0] <= dash[1] else {
+        print("usage: mcindex trim <in.mcraw> <out.mcraw> A-B"); exit(2)
+    }
+    do {
+        let r = try MCRAWTrim.trim(URL(fileURLWithPath: args[1]), to: URL(fileURLWithPath: args[2]), frames: dash[0] ... dash[1])
+        print("\(r.frames) frames, \(r.originalBytes) -> \(r.bytes) bytes")
+        exit(0)
+    } catch { print("\(error.localizedDescription)"); exit(1) }
 
 case "posters":
     // posters [<clipId>...] [--limit N] [--width 960] — render posters, skipping the ones already there

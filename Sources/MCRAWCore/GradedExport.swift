@@ -82,12 +82,16 @@ public enum GradedExport {
         public var output: URL
         /// Stop after this many frames (tests); 0 is the whole clip, with its sound.
         public var frameLimit: Int
+        /// Only these frames, with their sound; nil is the whole clip.
+        public var range: ClosedRange<Int>?
         /// A DirectLog movie's log (`cube` and `local` built for it); nil is a raw container.
         public var input: DirectLogCST.Profile?
 
         public init(path: String, width: Int, height: Int, fps: Double, frameCount: Int, rotation: Int,
                     cube: CubeFile, local: LocalTone? = nil, preset: Preset, size: Size = .original, output: URL,
-                    frameLimit: Int = 0, input: DirectLogCST.Profile? = nil, film: FilmPass? = nil) {
+                    frameLimit: Int = 0, input: DirectLogCST.Profile? = nil, film: FilmPass? = nil,
+                    range: ClosedRange<Int>? = nil) {
+            self.range = range
             self.film = film
             self.input = input
             self.local = local
@@ -209,8 +213,12 @@ public enum GradedExport {
         // Decoder.
         let decoder = Process()
         decoder.executableURL = URL(fileURLWithPath: engine)
-        decoder.arguments = r.input == nil ? ["pipe", "--gpu", r.path]
-            : MovieDecode.frameArguments(path: r.path, width: r.width, height: r.height, fps: fps, count: r.frameLimit)
+        // The first frame wanted, and how many from there (0: to the end).
+        let first = r.range?.lowerBound ?? 0
+        let wanted = [r.frameLimit, r.range?.count ?? 0].filter { $0 > 0 }.min() ?? 0
+        let jumps = r.input != nil || first == 0 || LiveFrameSource.startsAnywhere
+        decoder.arguments = r.input == nil ? ["pipe", "--gpu"] + (jumps && first > 0 ? ["--start-frame", "\(first)"] : []) + [r.path]
+            : MovieDecode.frameArguments(path: r.path, width: r.width, height: r.height, fps: fps, startFrame: first, count: wanted)
         decoder.currentDirectoryURL = work   // its audio WAV lands here
         let link = Pipe()
         decoder.standardOutput = link
@@ -228,12 +236,17 @@ public enum GradedExport {
         let fd = link.fileHandleForReading.fileDescriptor
         var written = 0
         var failure: Failure?
-        while r.frameLimit <= 0 || written < r.frameLimit {
+        // A decoder that cannot begin there starts at the top: the frames before are read and dropped.
+        for _ in 0 ..< (jumps ? 0 : first) {
+            if isCancelled() { throw Failure.cancelled }
+            guard LiveFrameSource.readFully(fd, into: slots[0].bytes, count: renderer.frameBytes) else { break }
+        }
+        while wanted <= 0 || written < wanted {
             if isCancelled() { failure = .cancelled; break }
             let slot = slots[written % slots.count]
             guard LiveFrameSource.readFully(fd, into: slot.bytes, count: renderer.frameBytes) else { break }
             let pb: CVPixelBuffer
-            do { pb = try renderer.render(slot, frame: written).wait() }
+            do { pb = try renderer.render(slot, frame: first + written).wait() }
             catch let problem as FilmPlugin.Problem { failure = .film(problem, frame: written); break }
             catch { failure = .writer("GPU: \(error)"); break }
             while !input.isReadyForMoreMediaData {
@@ -271,8 +284,19 @@ public enum GradedExport {
         var wav: URL?
         if r.frameLimit <= 0, r.input != nil {
             let clean = work.appendingPathComponent("sound.wav")
-            if MovieDecode.extractSound(path: r.path, bits: 24, to: clean) {
+            if MovieDecode.extractSound(path: r.path, bits: 24, part: r.range.map { Double($0.lowerBound) / fps ... Double($0.upperBound + 1) / fps }, to: clean) {
                 wav = r.preset == .share ? ((try? aac(from: clean, in: work)) ?? clean) : clean
+            }
+        } else if r.frameLimit <= 0, let range = r.range {
+            decoder.terminate()
+            decoder.waitUntilExit()
+            decoderDone = true
+            if isCancelled() { throw Failure.cancelled }
+            if let pcm = PCMAudio.ofRaw(path: r.path, frames: r.frameCount)?.part(range, fps: fps), pcm.frameCount > 0 {
+                let clean = work.appendingPathComponent("sound.wav")
+                if (try? pcm.wavData().write(to: clean)) != nil {
+                    wav = r.preset == .share ? ((try? aac(from: clean, in: work)) ?? clean) : clean
+                }
             }
         } else if r.frameLimit <= 0 {
             let deadline = Date().addingTimeInterval(60)

@@ -63,4 +63,17 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(Engine.isNewer("0.10", than: "0.9.9"), "10 is after 9, not before it as strings would sort")
         XCTAssertEqual(Engine.compare("1.0", "1.0.0"), 0)
     }
+
+    func testOurDecoderSortsBetweenTheOfficialVersions() {
+        XCTAssertTrue(Engine.isNewer("0.9.8-mcvault.1", than: "0.9.8"))
+        XCTAssertTrue(Engine.isNewer("0.9.9", than: "0.9.8-mcvault.1"))
+    }
+
+    func testAnUpdateIsNeverOfferedOverTheDecoderInsideTheApp() {
+        XCTAssertFalse(Engine.offersUpdate(to: "0.9.9", over: "0.9.8-mcvault.1", from: .bundled))
+        XCTAssertTrue(Engine.offersUpdate(to: "0.9.9", over: "0.9.8", from: .managed))
+        XCTAssertFalse(Engine.offersUpdate(to: "0.9.8", over: "0.9.8", from: .managed))
+        XCTAssertTrue(Engine.offersUpdate(to: "0.9.8", over: nil, from: nil))
+        XCTAssertFalse(Engine.offersUpdate(to: nil, over: nil, from: nil))
+    }
 }

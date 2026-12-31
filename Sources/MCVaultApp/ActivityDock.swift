@@ -167,7 +167,7 @@ struct ActivityDock: View {
         }
         if let send = model.resolveProgress {
             list.append(DockJob(id: "resolve", glyph: "arrow.right.square", label: "Resolve", detail: send.detail,
-                                file: send.item, fraction: send.fraction, spinning: send.fraction == nil))
+                                file: send.isWaitingForMacOS ? nil : send.item, fraction: send.fraction, spinning: send.fraction == nil))
         } else if let run = model.sendRun, run.error != nil || !run.problems.isEmpty {
             // A send with something to put right stays until the next one, so its sheet is one click away.
             list.append(DockJob(id: "resolve", glyph: "exclamationmark.triangle", label: "Resolve",
@@ -176,8 +176,9 @@ struct ActivityDock: View {
         if model.mountingCount > 0 {
             if let p = model.mountProgress {
                 list.append(DockJob(id: "mount", glyph: "externaldrive.badge.plus", label: "Mount",
-                                    detail: "mounting \(p.done)/\(p.total)", file: p.file,
-                                    fraction: p.fraction, spinning: false))
+                                    detail: p.isWaitingForMacOS ? "choose Allow if macOS asks" : "mounting \(p.done)/\(p.total)",
+                                    file: p.isWaitingForMacOS ? nil : p.file,
+                                    fraction: p.isWaitingForMacOS ? nil : p.fraction, spinning: p.isWaitingForMacOS))
             } else {
                 list.append(DockJob(id: "mount", glyph: "externaldrive.badge.plus", label: "Mount",
                                     detail: "\(model.mountingCount) as DNG sequence\(model.mountingCount == 1 ? "" : "s")",

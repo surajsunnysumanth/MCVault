@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.9.0 — not released yet
+
+Film stocks, in and out points, trimming, live scrubbing, and a faster way to get RAW clips into Resolve.
+
+- **Film**: with the Spektrafilm plug-in installed, Develop can put a clip on a film stock and print. Each clip uses
+  Standard, Film or a LUT. What used to be called a look is now called a LUT.
+- **In and out points**: `I` and `O` mark the part you want. Playback, exports and Resolve timelines follow it.
+- **Trim RAW clips** to their in and out points, as a smaller `.mcraw` with every frame copied and checked.
+- **Remove duplicates and links**: keep either the MCRAW or the MCRAW MOV of a recording, compared in full first.
+- **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
+- **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
+- **Live scrubbing**: drag the timeline and the picture follows.
+- **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,
+  as shot or starting from your Develop settings.
+- **One drive for all mounted clips**, quicker for large batches, and mounting by Resolve project or timeline. MCVault says
+  so when macOS is waiting for your permission.
+- Sends to Resolve show each step, and long sends are no longer cut off.
+- Settings has three pages, and remembers how RAW clips usually open in Resolve.
+
 ## 0.8.0 — 22 December 2026
 
 - **Android phones over Wi-Fi**: pair with Wireless debugging (Android 11 or later) by scanning a QR code, typing a

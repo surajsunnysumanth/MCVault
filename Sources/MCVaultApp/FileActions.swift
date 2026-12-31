@@ -334,10 +334,10 @@ extension LibraryModel {
         let back = FileOps.restore(lastDelete)
         var restored = 0
         for result in back where result.ok {
-            guard let url = result.destination, let indexed = try? Scanner.indexOne(url: url),
-                  let catalog else { continue }
-            try? catalog.upsert(indexed)
-            restored += 1
+            guard let url = result.destination, let catalog else { continue }
+            do { try catalog.takeBack(url); restored += 1 } catch {
+                problems.append("\(url.lastPathComponent) is back, but could not be read into the library: \(error.localizedDescription)")
+            }
         }
         let failed = back.filter { !$0.ok }
         for result in failed {
@@ -346,7 +346,7 @@ extension LibraryModel {
         }
         lastDelete = []
         notice = restored == 0 ? "Nothing came back from the Trash."
-                               : "Put \(restored) clip\(restored == 1 ? "" : "s") back."
+                               : "Put \(restored) file\(restored == 1 ? "" : "s") back."
         if restored > 0 { generateMissingPosters() }
         reload()
     }

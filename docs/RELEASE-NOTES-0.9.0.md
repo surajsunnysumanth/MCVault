@@ -1,26 +1,59 @@
 <!--
-DRAFT, not released. The version number is a proposal; scripts/bundle-app.sh still says 0.8.0.
-"One drive for all your clips" and live scrubbing of RAW clips need the changed mcraw4vulkan (`dng library`, `pipe --start-frame`).
-The official 0.9.8 has neither. Before a release, either ship the changed decoder (GPLv3: publish its source and adjust
-"Installing" below) or take out the parts marked [decoder]. Remove this comment and the marks either way.
+Not released yet. Remove this comment when publishing.
+The release includes our changed decoder (scripts/build-decoder.sh). GPLv3: attach
+build/decoder/mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz to the same release page.
 -->
 # MCVault 0.9.0
 
-Film looks inside MCVault, scrubbing that follows your hand, and a faster way to get RAW clips into Resolve.
+Film stocks inside MCVault, in and out points, scrubbing that follows your hand, and a faster way to get RAW clips into
+Resolve.
 
-## Look and grade
+## Film and grade
 
-- **Film looks.** With the [Spektrafilm](https://spektrafilm.114c.de) plug-in installed, Develop can put a clip on a film
+- **Film.** With the [Spektrafilm](https://spektrafilm.114c.de) plug-in installed, Develop can put a clip on a film
   stock and print, with halation, grain and diffusion if you want them. The film shows in playback, on graded thumbnails
-  and in exported movies. It is not carried into Resolve sends, proxies or DNG stills.
-- **Standard, Look or Film for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
-  try another. Clips you have not touched still follow the library's look.
+  and in exported movies, and can go along to Resolve. It is not carried into proxies or DNG stills.
+- **Standard, Film or LUT for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
+  try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
+  follow the library's LUT.
 - **Log key in the expanded player.** Shows the flat recording without changing the clip.
 - **Raw / Standard is now Bright areas: Soft / Clipped**, under Highlights, which is what it always changed.
 
+## In and out points
+
+- **Mark the part you want.** `I` and `O` set a clip's in and out points, in the library and the expanded player. `⇧I` and
+  `⇧O` go to them, and `⌥X` clears them. You can also drag the brackets on the timeline.
+- Playback loops the marked part. The list and the grid show its length. Exports can use just that part, with its sound,
+  and a Resolve timeline gets just that part. All of the clip is still imported, so you can open the edit up again.
+- Marking never cuts your files, and proxies stay full length.
+
+## Trim RAW clips
+
+- **Save space.** Right-click clips with in and out points and choose **Trim to In and Out…**, or press **Trim…** in the
+  expanded player. MCVault writes a smaller `.mcraw` with just that part, and shows the sizes before it starts.
+- Frames are copied as they are, with their sound, and every copy is checked. Ratings, tags, notes and grades go along.
+- Keep ½ or 1 second extra at each end if you want room for transitions.
+- Recordings stay where they are, unless you choose **Move to Trash**. They go only after every copy is checked, and you
+  can put them back.
+- MotionCam links and MOVs made from the full recording don't fit the trimmed clip. Make new ones in MotionCam's app, or
+  send it to Resolve as DNG frames.
+
+## Remove duplicates and links
+
+- **Stop storing recordings twice.** Right-click a folder, a drive's top folder or a selection and choose **Remove
+  Duplicates and Links…**. MCVault finds every MCRAW that is also inside an MCRAW MOV, and you choose which one stays.
+- Each pair is compared in full before anything moves, and a pair that differs is kept. Files go to the Trash, and you can
+  put them back. You can stop and carry on later.
+- Links can be removed as well: all of them, or only those that no longer fit their MCRAW, after a trim for example.
+- **An MCRAW MOV is now a RAW clip.** You can play, develop, export, trim and mount it like an MCRAW, with the same picture,
+  so either one can be the copy you keep. It still opens in Resolve with MCRAW OFX. Ratings, tags and grades carry over.
+
 ## Playback
 
-- **Live scrubbing.** [decoder] Drag the timeline and the picture follows, in the expanded player and in the panel on the
+- **RAW clips play straight away.** The decoder now comes inside MCVault, so there is nothing to install. It is a modified
+  version of [mcraw4vulkan](https://github.com/nate808-gh/mcraw4vulkan) by nate808-gh, and it is what makes live scrubbing
+  and the single drive possible. A copy you installed before is left alone and no longer used.
+- **Live scrubbing.** Drag the timeline and the picture follows, in the expanded player and in the panel on the
   right. Let go and the exact frame is there in about a quarter of a second, even far into a clip. DirectLog clips follow
   more slowly.
 
@@ -29,8 +62,14 @@ Film looks inside MCVault, scrubbing that follows your hand, and a faster way to
 - **MCRAW OFX.** MCVault finds the links and self-contained MOVs you make in MotionCam's own app and sends them to Resolve
   with the plug-in already in place, so nothing has to be mounted. Choose **Grade** (Color page) or **Stabilize, then
   grade** (Fusion page). Portrait clips keep their rotation. Tiles are tagged OFX LINK or OFX MOV, and a filter finds them.
-- **One drive for all your clips.** [decoder] Mounting or sending DNG frames now uses a single drive instead of one for
+- **Start from your Develop settings.** For clips sent with MCRAW OFX, the Send window asks what they should start with:
+  **As shot**, or **From Develop**, which sets your film, white balance and exposure in Resolve's own plug-ins, where you
+  can still change them. Turn any of the three off, or send single clips as shot. Contrast, LUTs and other Develop changes
+  stay in MCVault. Colours come close to MCVault's, not identical.
+- **One drive for all your clips.** Mounting or sending DNG frames now uses a single drive instead of one for
   each clip, and is much quicker for large batches. Existing Resolve projects find their clips where they were.
+- The first time you mount, macOS may ask whether MCVault can access files on a network volume. That is how it treats this
+  drive. Choose **Allow**; MCVault waits for your answer, then carries on.
 - **Mount by project.** The Mounted window can mount or unmount everything a Resolve project or timeline needs, and clear
   what was left behind by a mount that died.
 - **Sends show their progress.** Each step appears as it happens, then what arrived. A long send is no longer cut off
@@ -47,7 +86,9 @@ Film looks inside MCVault, scrubbing that follows your hand, and a faster way to
 - Halation, grain and diffusion are heavy. MCVault switches the player to half size when one is on; exports are always
   full size, and slower.
 - The plug-ins are made by others and installed separately. Settings shows which are present and where to get them.
-- An export stops and says why if its look or film plug-in is missing, rather than leaving the look out.
+- An export stops and says why if its LUT or film plug-in is missing, rather than leaving the look out.
+- **Stabilize, then grade** clips turn black when you close a Resolve project and open it again. The settings are still there;
+  MCRAW OFX 0.61.00 does not look for its RAW again. **Grade** clips are not affected, so use that for longer projects.
 
 ## Installing
 
@@ -60,8 +101,11 @@ MCVault is signed locally but not notarised, so macOS warns you the first time y
 - **On macOS 15 or later**, go to System Settings → Privacy & Security, scroll down and choose **Open Anyway**.
 - **On macOS 14**, right-click the app and choose **Open**.
 
-After that it opens normally. RAW playback and grading RAW clips need the free `mcraw4vulkan` decoder, which Settings
-installs for you. DirectLog `.mov` files play without it. Send to Resolve needs DaVinci Resolve Studio. Phones need
-`adb` for Android (`brew install android-platform-tools`) or `libimobiledevice` for iPhone.
+After that it opens normally. Send to Resolve needs DaVinci Resolve Studio, and mounting DNG frames needs
+[macFUSE](https://macfuse.github.io/). Phones need `adb` for Android (`brew install android-platform-tools`) or
+`libimobiledevice` for iPhone.
 
 Requirements: Apple silicon, macOS 14 or later.
+
+The decoder inside MCVault is a separate program under the GPL-3.0 licence. Its complete source is attached to this
+release as **mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz**. Please report problems with it to MCVault, not to its author.

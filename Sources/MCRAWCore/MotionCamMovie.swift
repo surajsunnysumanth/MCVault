@@ -16,9 +16,13 @@ public struct MotionCamMovie: Sendable, Equatable {
     public let frameCount: Int
     /// Where the original `.mcraw` sits in a container. Nil for a link.
     public let payload: Range<Int64>?
+    /// The `.mcraw` it was made from, as it was then: where it lay and how large it was.
+    public let rawPath: String?
+    public let rawBytes: Int64?
 
-    public init(path: String, kind: Kind, frameCount: Int, payload: Range<Int64>?) {
+    public init(path: String, kind: Kind, frameCount: Int, payload: Range<Int64>?, rawPath: String? = nil, rawBytes: Int64? = nil) {
         self.path = path; self.kind = kind; self.frameCount = frameCount; self.payload = payload
+        self.rawPath = rawPath; self.rawBytes = rawBytes
     }
 
     /// Name endings, a container's first: with both beside a clip, the one that needs no other file is used.
@@ -43,7 +47,7 @@ public struct MotionCamMovie: Sendable, Equatable {
         defer { try? fh.close() }
         guard let end = try? fh.seekToEnd() else { return nil }
         var at: UInt64 = 0
-        var frames: Int?
+        var made: (frames: Int, rawPath: String?, rawBytes: Int64?)?
         var payload: Range<Int64>?
         while at + 8 <= end {
             guard (try? fh.seek(toOffset: at)) != nil, let head = try? fh.read(upToCount: 32), head.count >= 8
@@ -60,7 +64,7 @@ public struct MotionCamMovie: Sendable, Equatable {
                 else { return nil }
                 let type = body.prefix(16), rest = Data(body.dropFirst(16))
                 if type.elementsEqual("MCRAW-LINK-META1".utf8) {
-                    frames = frameCount(in: rest)
+                    made = facts(in: rest)
                 } else if type.elementsEqual("MCRAWRAWPAYLOAD1".utf8), rest.count >= 28,
                           rest.prefix(8).elementsEqual("MCRAWP01".utf8), big(rest, 8, 4) == 2 {
                     let start = big(rest, 12, 8), length = big(rest, 20, 8)
@@ -70,29 +74,30 @@ public struct MotionCamMovie: Sendable, Equatable {
             }
             at += size
         }
-        guard let frames else { return nil }
+        guard let made else { return nil }
         let named = url.lastPathComponent.lowercased().hasSuffix(containerSuffix.lowercased())
         // A file named as a container without its RAW is not finished (or not whole). It is not a link either.
         guard payload != nil || !named else { return nil }
         return MotionCamMovie(path: url.path, kind: payload == nil ? .link : .container,
-                              frameCount: frames, payload: payload)
+                              frameCount: made.frames, payload: payload, rawPath: made.rawPath, rawBytes: made.rawBytes)
     }
 
     /// `MCRAWL01`, version, length, JSON.
-    private static func frameCount(in box: Data) -> Int? {
+    private static func facts(in box: Data) -> (frames: Int, rawPath: String?, rawBytes: Int64?)? {
         guard box.count >= 20, box.prefix(8).elementsEqual("MCRAWL01".utf8), big(box, 8, 4) == 1 else { return nil }
         let length = big(box, 12, 8)
         guard length <= UInt64(box.count - 20),
               let json = try? JSONSerialization.jsonObject(with: box.subdata(in: 20 ..< 20 + Int(length))) as? [String: Any],
               json["format"] as? String == "MCRAW-LINK", let n = json["frameCount"] as? Int, n > 0 else { return nil }
-        return n
+        return (n, json["rawPath"] as? String, (json["rawFileSizeBytes"] as? NSNumber)?.int64Value)
     }
 
     private static func big(_ d: Data, _ at: Int, _ n: Int) -> UInt64 {
         d[(d.startIndex + at) ..< (d.startIndex + at + n)].reduce(0) { $0 << 8 | UInt64($1) }
     }
 
-    /// The MotionCam movie beside each of these `.mcraw` files, by the RAW's path. Lists each folder once and
+    /// The MotionCam movie beside each of these RAW files, by the RAW's path. A RAW that is itself inside a
+    /// container has that one. Lists each folder once and
     /// reads only the ends of files whose names match.
     public static func companions(ofRaw paths: [String]) -> [String: MotionCamMovie] {
         var found: [String: MotionCamMovie] = [:]
@@ -104,6 +109,10 @@ public struct MotionCamMovie: Sendable, Equatable {
             }
             guard !byStem.isEmpty else { continue }
             for raw in raws {
+                if rawStem(filename: (raw as NSString).lastPathComponent) != nil {
+                    found[raw] = read(url: URL(fileURLWithPath: raw)).flatMap { $0.kind == .container ? $0 : nil }
+                    continue
+                }
                 let stem = ((raw as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
                 let movies = (byStem[stem] ?? []).sorted().compactMap {
                     read(url: URL(fileURLWithPath: folder).appendingPathComponent($0))

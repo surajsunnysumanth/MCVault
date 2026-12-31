@@ -13,7 +13,7 @@ editor.
 show.
 [Grading a clip](docs/screenshots/develop.png) · [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
-[the phone gallery](docs/screenshots/phone.png) · [the Looks sheet](docs/screenshots/looks.png).*
+[the phone gallery](docs/screenshots/phone.png) · [the LUTs sheet](docs/screenshots/looks.png).*
 
 MotionCam is a phone app that records video straight from the camera sensor, before the phone applies its
 own sharpening, smoothing and compression. The pictures are remarkable, but the files are large, the names
@@ -30,7 +30,8 @@ MCVault understands three kinds of footage, and keeps them in one library.
 negative for each moment of a recording. It gives you the most freedom to change colour and brightness
 later — what editors call grading — at the cost of very large files and a picture that has to be
 "developed", the way a negative is, before it looks normal. Because the original data is kept, you can
-return to it and develop the image differently later.
+return to it and develop the image differently later. The self-contained MOVs MotionCam makes from these
+(`_MCRAW.mov`) hold the same recording, and MCVault treats them as RAW clips too.
 
 **DirectLog (`.mov`)** takes another route: MotionCam develops and encodes the picture while you record, so
 you get an ordinary movie file. It is saved as a flat-looking "log" image, which holds on to far more
@@ -58,10 +59,16 @@ file extension.
 - Every clip gets a cover picture made automatically, so a folder of numbered files becomes something you
   can actually recognise.
 - Play clips in the app with sound and a scrubber — the bar you drag to move through a recording. RAW clips
-  play through the free decoder described below; DirectLog files play directly.
-- **Audition a look without committing to it.** Import `.cube` LUTs built for Apple Log into MCVault's Look
-  Library and switch between the standard look and your own preview. Proxies and Resolve handoffs keep the
-  standard picture; a look is only written into a file when you export a graded movie with it on. Looks stay on
+  play through the decoder that comes with the app; DirectLog files play directly.
+- **Mark in and out points.** Press `I` and `O` on a clip, and playback, exports and Resolve timelines use just that
+  part. Marking never cuts the recording.
+- **Trim RAW clips to save space.** Make a smaller `.mcraw` of just the marked part. Every frame is copied as it is and
+  checked, and the full recording stays unless you choose to move it to the Trash.
+- **Remove duplicates.** When a folder holds both an `.mcraw` and MotionCam's MCRAW MOV of it, keep the one you want. The
+  two are compared in full first. Links can be cleared out too.
+- **Audition a LUT without committing to it.** Import `.cube` LUTs built for Apple Log into MCVault's LUT
+  library and switch between the standard picture and your own preview. Proxies and Resolve handoffs keep the
+  standard picture; a LUT is only written into a file when you export a graded movie with it on. LUTs stay on
   this Mac and are never bundled.
 - **Grade RAW, DirectLog and Blackmagic Camera log clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
   never changed. Copy a grade to other clips, export a finished movie (HEVC or ProRes) with sound, or save a DNG
@@ -133,8 +140,7 @@ signed locally but not notarised, which needs a paid Apple developer account. Cl
 macOS 15 or later, go to **System Settings → Privacy & Security** and choose **Open Anyway**; on macOS 14, right-click
 the app and choose **Open**. It will launch normally from then on.
 
-The decoder that RAW clips need is not something you have to find: **Settings** (`⌘,`) installs
-it for you with no administrator password. DirectLog files play without it.
+The decoder that RAW clips need comes inside the app, so there is nothing else to install before they play.
 
 <details>
 <summary>Building from source (for the curious)</summary>
@@ -146,6 +152,10 @@ git clone https://github.com/surajsunnysumanth/MCVault.git
 cd MCVault
 ./scripts/bundle-app.sh
 ```
+
+A copy built this way has no decoder inside, and **Settings** (`⌘,`) offers to install the official one. Live scrubbing and
+the single drive need the modified one: unpack its source from the [release](../../releases/latest) and see
+`scripts/build-decoder.sh`.
 
 </details>
 
@@ -159,8 +169,6 @@ cd MCVault
 - DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
   straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
-- Without the separate `mcraw4vulkan` engine, RAW clips are still catalogued and described, but they cannot
-  be played.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app.
 - Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
@@ -179,6 +187,6 @@ Licence: MIT. See [LICENSE](LICENSE).
 
 Credits: MCVault is an independent tool, not affiliated with MotionCam or with the decoder it uses.
 MotionCam is a separate app made by its own developers. RAW playback and proxies use
-[**mcraw4vulkan**](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh**, a separate program
-(GPL-3.0) that MCVault invokes. MLV support uses **mlvhelper**, a separate GPL-3.0 reader bundled with the
+[**mcraw4vulkan**](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh**, a separate GPL-3.0 program; the
+copy bundled with the app is modified, and its source is on the release page. MLV support uses **mlvhelper**, a separate GPL-3.0 reader bundled with the
 app — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full, specific attribution.

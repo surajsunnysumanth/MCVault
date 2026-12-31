@@ -216,6 +216,9 @@ public final class Catalog {
         try addColumnIfMissing(table: "clips", column: "origin", definition: "TEXT NOT NULL DEFAULT 'motioncam'")
         try addColumnIfMissing(table: "clips", column: "source_app", definition: "TEXT")
 
+        // A RAW inside a MOV was first listed as a movie, when only Resolve could read it.
+        try exec("UPDATE clips SET kind = 'mcraw', codec = NULL WHERE origin = 'mcrawmov' AND kind = 'movie'")
+
         // MLV rows indexed before the date fallback carry no shot_at, so they fall out of every date sort
         // and the calendar. The file date is the only date an MLV has; fill it once, idempotently.
         try exec("UPDATE clips SET shot_at = mtime WHERE kind = 'mlv' AND shot_at IS NULL AND mtime > 0")

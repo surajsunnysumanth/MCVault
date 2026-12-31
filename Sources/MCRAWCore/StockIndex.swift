@@ -27,15 +27,14 @@ extension Clip {
 
     public var format: MediaFormat {
         switch kind {
-        case .mcraw: return .mcraw
+        case .mcraw: return origin == .mcrawMovie ? .mcrawMovie : .mcraw
         case .mlv: return .mlv
         case .still: return .still
         case .movie:
             switch origin {
             case .stockCamera: return .stockMovie
             case .blackmagicCamera: return .blackmagic
-            case .motionCam: return .directLog
-            case .mcrawMovie: return .mcrawMovie
+            case .motionCam, .mcrawMovie: return .directLog
             }
         }
     }

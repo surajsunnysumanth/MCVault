@@ -61,6 +61,36 @@ public struct PCMAudio: Equatable {
         try parseWAV(try Data(contentsOf: url))
     }
 
+    /// The sound that belongs with `frames` of a clip shown at `fps`.
+    public func part(_ frames: ClosedRange<Int>, fps: Double) -> PCMAudio {
+        let a = min(frameCount, AVSync.sample(forFrame: frames.lowerBound, fps: fps, sampleRate: sampleRate))
+        let b = min(frameCount, AVSync.sample(forFrame: frames.upperBound + 1, fps: fps, sampleRate: sampleRate))
+        let at = samples.startIndex
+        return PCMAudio(container: container, sampleRate: sampleRate, channels: channels, bitsPerSample: bitsPerSample,
+                        samples: samples.subdata(in: at + a * bytesPerFrame ..< at + max(a, b) * bytesPerFrame))
+    }
+
+    /// A raw clip's whole sound without playing it through. The decoder writes all of it after its last frame, whatever
+    /// frame it began at, so it is asked for the last one only. Nil without sound, or with a decoder that cannot begin there.
+    public static func ofRaw(path: String, frames: Int) -> PCMAudio? {
+        guard frames > 0, LiveFrameSource.startsAnywhere else { return nil }
+        let fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("mcvault-sound-\(UUID().uuidString)")
+        guard (try? fm.createDirectory(at: work, withIntermediateDirectories: true)) != nil else { return nil }
+        defer { try? fm.removeItem(at: work) }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: LiveFrameSource.mcraw4vulkan)
+        p.arguments = ["pipe", "--gpu", "--start-frame", "\(frames - 1)", path]
+        p.currentDirectoryURL = work
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let deadline = Date().addingTimeInterval(60)
+        while p.isRunning, Date() < deadline { usleep(20_000) }
+        if p.isRunning { p.terminate(); return nil }
+        guard let wav = sidecar(in: work), let pcm = try? load(wav), pcm.frameCount > 0 else { return nil }
+        return pcm
+    }
+
     /// The decoder's audio sidecar in `directory`, if it has written one.
     public static func sidecar(in directory: URL) -> URL? {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []

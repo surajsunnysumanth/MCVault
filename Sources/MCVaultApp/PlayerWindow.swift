@@ -35,6 +35,7 @@ struct ExpandedPlayerSheet: View {
     @State private var halfSize = false
     @AppStorage("expandedViewerTab") private var tabChoice = Tab.review.rawValue
     @State private var showExport = false
+    @State private var trimming: TrimRequest?
     @State private var zoom: Double?          // nil: fit; else image pixels per screen pixel (1 = 100%)
     @State private var focus = CGPoint(x: 0.5, y: 0.5)
     /// Mirrors `DevelopState.picking`, so a slider drag does not redraw the whole sheet.
@@ -61,8 +62,8 @@ struct ExpandedPlayerSheet: View {
         switch clip.format {
         case .still: return .still
         case .directLog, .blackmagic: return clip.logProfile == nil ? .movie : .live
-        case .stockMovie, .mcrawMovie: return .movie
-        case .mcraw, .mlv: return .live
+        case .stockMovie: return .movie
+        case .mcraw, .mcrawMovie, .mlv: return .live
         }
     }
 
@@ -127,6 +128,7 @@ struct ExpandedPlayerSheet: View {
             case .previous: step(to: previous)
             case .next: step(to: next)
             case .zoom: zoom = zoom == nil ? 1 : nil
+            case .mark(let key): mark(key)
             }
         })
         .onAppear {
@@ -150,6 +152,10 @@ struct ExpandedPlayerSheet: View {
         .onChange(of: model.showLog) { _, _ in if media == .movie { openMovie(at: movie.position) } }
         .onReceive(model.develop.$picking) { picking = $0 }
         .onReceive(model.develop.$grade.combineLatest(FilmShelf.shared.$status).map { g, _ in g.activeFilm }) { filmChanged($0) }
+        .onChange(of: part) { _, new in
+            live.range = new
+            movie.part = MovieHero.seconds(new, fps)
+        }
         .onChange(of: tabChoice) { _, _ in model.develop.setPicking(false) }
         .onDisappear { close(); model.develop.showLog = false }
     }
@@ -193,7 +199,8 @@ struct ExpandedPlayerSheet: View {
                 .padding(.leading, 4)
                 .padding(.bottom, 2)
             ForEach([(["P"], "Pick, then the next clip"), (["X"], "Reject, then the next clip"),
-                     (["U"], "Clear the flag"), (["←", "→"], "Previous or next clip"), (["Z"], "Real pixels, or the whole picture")],
+                     (["U"], "Clear the flag"), (["←", "→"], "Previous or next clip"), (["Z"], "Real pixels, or the whole picture"),
+                     (["I", "O"], "Mark the in or out point"), (["⇧", "I"], "Go to the in point; ⇧O to the out")],
                     id: \.1) { keys, what in
                 HStack(spacing: 10) {
                     HStack(spacing: 3) {
@@ -236,13 +243,17 @@ struct ExpandedPlayerSheet: View {
     }
 
     private func open() {
+        if AppSnapshot.active { model.viewerMark = { mark($0) } }
+        live.range = part
+        movie.part = MovieHero.seconds(part, fps)
+        movie.onRound = { [weak sound] in sound?.play(path: clip.path, seconds: $0) }
         switch media {
         case .live:
             if develops { model.develop.attachSheet(live, clip: clip) }
             if AppSnapshot.active, AppSnapshot.armPicker { model.develop.setPicking(true) }
             if FileManager.default.fileExists(atPath: clip.path) { start() }
         case .movie:
-            openMovie(at: 0)
+            openMovie(at: movie.part?.lowerBound ?? 0)
         case .still:
             loadStill()
         }
@@ -400,8 +411,54 @@ struct ExpandedPlayerSheet: View {
                          scrub = new
                          if media == .live { live.previewScrub(new) }
                      },
-                     seek: media == .movie && movieDuration <= 0 ? nil : { seek(to: $0) })
+                     seek: media == .movie && movieDuration <= 0 ? nil : { seek(to: $0) },
+                     part: part, mark: { f, first in model.mark(clip, first ? .start(f) : .end(f)) })
         }
+    }
+
+    private var part: ClosedRange<Int>? { model.part(of: clip) }
+
+    private func mark(_ key: MarkKey) {
+        switch key {
+        case .markIn: model.mark(clip, .start(frame))
+        case .markOut: model.mark(clip, .end(frame))
+        case .goIn: seek(to: part?.lowerBound ?? 0)
+        case .goOut: seek(to: part?.upperBound ?? max(0, frameCount - 1))
+        case .clear: model.mark(clip, .clear)
+        }
+    }
+
+    /// In, Out and Clear, and how much of the clip they leave.
+    private var markKeys: some View {
+        HStack(spacing: 6) {
+            HWWordKey(title: "In", help: "Mark the in point at this frame (I)", height: 30) { mark(.markIn) }
+            HWWordKey(title: "Out", help: "Mark the out point at this frame (O)", height: 30) { mark(.markOut) }
+            if let part {
+                HWWordKey(title: "Clear", help: "Use the whole clip again (⌥X)", height: 30) { mark(.clear) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(String(format: "%.1f s", Double(part.count) / fps)).foregroundStyle(HW.lamp)
+                    Text(String(format: "of %.1f s", Double(frameCount) / fps)).foregroundStyle(HW.ink2)
+                }
+                .font(Theme.Typography.mono(10.5))
+                .fixedSize()
+                .hint("The marked part, \(part.count.formatted()) frames. Playback, export and Resolve use this part. The file is not cut")
+                if clip.kind == .mcraw {
+                    HWWordKey(title: "Trim…", help: "Make a smaller RAW of just this part", height: 30) {
+                        live.pause()
+                        trimming = TrimRequest(ids: [clip.id])
+                    }
+                    .disabled(model.isOffline(clip) || model.moveProgress != nil || model.offloadRunning)
+                    .sheet(item: $trimming) { request in
+                        TrimSheet(ids: request.ids, model: model) { gone in
+                            // The viewer has nothing to show once its recording is in the Trash.
+                            if gone.contains(clip.path) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { dismiss() } }
+                        }
+                        .apertureSheet()
+                    }
+                }
+            }
+        }
+        .padding(.leading, 6)
     }
 
     private func seek(to target: Int) {
@@ -424,17 +481,19 @@ struct ExpandedPlayerSheet: View {
                 playKey(playing: live.isPlaying, ended: false) { live.togglePlayback() }
                 HWKey(icon: .stop, name: "Stop", help: "Stop and return to the first frame", cap: .round, iconSize: 14, height: 36) {
                     live.pause()
-                    live.seek(to: 0)   // paused, so it rests on the frame it finds
+                    live.seek(to: part?.lowerBound ?? 0)   // paused, so it rests on the frame it finds
                 }
                 soundKey
                 logKey.padding(.leading, 8)
+                markKeys
             case .movie:
                 playKey(playing: movie.playing, ended: movie.finished) {
-                    if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: 0); return }
+                    if movie.finished { movie.replay(); sound.play(path: clip.path, seconds: movie.part?.lowerBound ?? 0); return }
                     movie.toggle()
                     if movie.playing { sound.play(path: clip.path, seconds: movie.position) } else { sound.pause() }
                 }
                 soundKey
+                if !clip.marksKey.isEmpty { markKeys }
             case .still:
                 EmptyView()
             }
@@ -456,10 +515,10 @@ struct ExpandedPlayerSheet: View {
                               help: "Share, Edit or Archive, saved where Settings says", tone: .tile, width: 48) { showExport = true }
                             .disabled(model.isOffline(clip))
                             .popover(isPresented: $showExport, arrowEdge: .top) {
-                                ExportOptionsView(count: 1, onExport: {
+                                ExportOptionsView(count: 1, marked: model.markedSummary([clip.id]), onExport: { markedOnly in
                                     showExport = false
                                     live.pause()   // one decoder at a time
-                                    model.exportGraded([clip.id])
+                                    model.exportGraded([clip.id], markedOnly: markedOnly)
                                 }, onCancel: { showExport = false })
                             }
                     }

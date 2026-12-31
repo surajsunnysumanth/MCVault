@@ -51,7 +51,7 @@ public enum MountRegistry {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("mcraw4vulkan")
     }
 
-    public enum Err: Error, CustomStringConvertible {
+    public enum Err: LocalizedError, CustomStringConvertible {
         case engineMissing(String)
         case mountTimedOut(String)
         case failed(String)
@@ -63,6 +63,7 @@ public enum MountRegistry {
             case .failed(let m): return m
             }
         }
+        public var errorDescription: String? { description }
     }
 
     // MARK: - discovery

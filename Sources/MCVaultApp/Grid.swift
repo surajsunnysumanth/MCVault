@@ -416,7 +416,7 @@ struct ClipFrame: View {
         SheetFrame(index: index, size: size, selected: selected, anchor: anchor, dim: dim,
                    format: ClipFormat.tile(clip), state: ReviewState.stars(clip), flag: clip.flag,
                    dots: ([clip.volume] + model.places.others(clip.id)).map { (model.lineColour($0), model.isOffline($0)) },
-                   label: ReviewBlock.labels.first { $0.name == clip.label }?.colour, duration: clip.durationS,
+                   label: ReviewBlock.labels.first { $0.name == clip.label }?.colour, duration: model.usedSeconds(clip),
                    title: (clip.path as NSString).lastPathComponent,
                    readout: offline ? "\(clip.volume) · not connected" : readout,
                    readoutInk: offline ? Theme.Status.badgeInk : Color.white.opacity(0.7), shaded: offline) {
@@ -441,12 +441,15 @@ struct ClipFrame: View {
         if let note = model.decodeNotes[clip.id] {
             FrameTag(text: narrow ? nil : "PARTIAL", led: .warn).help(note.summary + " — " + note.detail)
         }
-        if let movie = model.ofxMovies[clip.id], !narrow {
+        if clip.format == .mcraw, let movie = model.ofxMovies[clip.id], !narrow {
             FrameTag(text: movie.kind == .container ? "OFX MOV" : "OFX LINK", led: nil).help(movie.kind == .container
                 ? "Has a MotionCam MOV: can go to Resolve with MCRAW OFX, without a mount"
                 : "Has a MotionCam link: can go to Resolve with MCRAW OFX, without a mount")
         }
         if model.proxiedIDs.contains(clip.id), !narrow { FrameTag(text: "PROXY", led: nil) }
+        if model.part(of: clip) != nil, !narrow {
+            FrameTag(text: "IN/OUT", led: nil).help("Has in and out points: the length shown is the marked part's")
+        }
         if model.isGraded(clip), !narrow { FrameTag(text: "GRADED", led: nil).help("Has a Develop grade") }
     }
 

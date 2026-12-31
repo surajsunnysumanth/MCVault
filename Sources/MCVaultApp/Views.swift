@@ -104,10 +104,12 @@ struct LibraryView: View {
         .sheet(item: $model.missingRemoval) { MissingRemovalSheet(pending: $0, model: model).apertureSheet() }
         .sheet(item: $model.expandedPlayer) { ExpandedPlayerSheet(request: $0, model: model).apertureSheet() }
         .sheet(isPresented: $model.showLookLibrary) { LookLibrarySheet(model: model).apertureSheet() }
+        .sheet(item: $model.trimRequest) { TrimSheet(ids: $0.ids, model: model).apertureSheet() }
+        .sheet(item: $model.copiesRequest) { CopiesSheet(run: CopiesRun($0, model: model), model: model).apertureSheet() }
         .sheet(item: $model.exportRequest) { req in
-            ExportOptionsView(count: req.ids.count, onExport: {
+            ExportOptionsView(count: req.ids.count, marked: model.markedSummary(req.ids), onExport: { markedOnly in
                 model.exportRequest = nil
-                model.exportGraded(req.ids)
+                model.exportGraded(req.ids, markedOnly: markedOnly)
             }, onCancel: { model.exportRequest = nil })
             .apertureSheet()
         }
@@ -242,6 +244,17 @@ struct ClipContextMenu: View {
             Button(ids.count > 1 ? "Export \(ids.count) Graded Movies…" : "Export Graded Movie…") {
                 model.exportRequest = ExportRequest(ids: ids)
             }
+        }
+        let cut = model.trimmable(ids)
+        if !cut.isEmpty {
+            Button(ids.count > 1 ? "Trim \(cut.count) to In and Out…" : "Trim to In and Out…") {
+                model.trimRequest = TrimRequest(ids: cut.map(\.id))
+            }
+            .disabled(model.moveProgress != nil || model.offloadRunning)
+        }
+        if model.clips.contains(where: { $0.format == .mcraw && model.ofxMovies[$0.id] != nil && ids.contains($0.id) }) {
+            Button("Remove Duplicates and Links…") { model.requestCopies(ids) }
+                .disabled(model.moveProgress != nil || model.offloadRunning)
         }
         Divider()
         // Culling from the thumbnail: mark it here, and the delete follows without a trip to the inspector.

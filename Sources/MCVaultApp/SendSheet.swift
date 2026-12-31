@@ -52,6 +52,75 @@ extension LibraryModel {
     }
 }
 
+// MARK: - What the clips start with
+
+/// The Develop settings a send takes along. Resolve's plug-ins have a film, a white balance and an exposure of their own,
+/// so these can be set there and changed later; nothing else in Develop has a counterpart.
+struct SendStart: Sendable {
+    enum Part: String, CaseIterable, Identifiable {
+        case film, whiteBalance, exposure
+        var id: String { rawValue }
+        var title: String { switch self { case .film: "Film"; case .whiteBalance: "White balance"; case .exposure: "Exposure" } }
+    }
+
+    /// The clips with something to take along, by id.
+    var grades: [Int64: Grade] = [:]
+    /// Parts turned off for every clip, and clips that go as shot.
+    var off: Set<Part> = []
+    var asShot: Set<Int64> = []
+    /// Films Resolve could not draw: their plug-in is gone.
+    var filmInstalled = true
+
+    func has(_ part: Part, _ grade: Grade) -> Bool {
+        switch part {
+        case .film: grade.activeFilm != nil && filmInstalled
+        case .whiteBalance: ResolveSend.Develop.hasWhiteBalance(grade)
+        case .exposure: grade.exposure != 0
+        }
+    }
+    func uses(_ part: Part, _ clip: Clip) -> Bool {
+        guard !off.contains(part), !asShot.contains(clip.id), let g = grades[clip.id] else { return false }
+        return has(part, g)
+    }
+    /// Whether the clip has any of the three.
+    func offers(_ clip: Clip) -> Bool { grades[clip.id].map { g in Part.allCases.contains { has($0, g) } } ?? false }
+
+    /// "Vision3 250D · 4550 K · +0.30 EV", and what stays behind.
+    func line(_ clip: Clip) -> (going: String, staying: String?) {
+        guard let g = grades[clip.id] else { return ("As shot", nil) }
+        var bits: [String] = []
+        if uses(.film, clip), let f = g.activeFilm { bits.append(f.shortName) }
+        if uses(.whiteBalance, clip) {
+            bits.append(g.temperature.map { "\(Int($0.rounded())) K" } ?? String(format: "tint %+.0f", g.tint ?? 0))
+        }
+        if uses(.exposure, clip) { bits.append(String(format: "%+.2f EV", g.exposure)) }
+        let lost = asShot.contains(clip.id) ? nil : ResolveSend.Develop.stays(g, film: filmInstalled ? nil : g.activeFilm?.shortName)
+        return (bits.isEmpty ? "As shot" : bits.joined(separator: " · "), lost)
+    }
+
+    /// Off the main thread: a white balance needs the clip's own colour profile.
+    func settings(for clip: Clip) -> ResolveSend.Develop? {
+        guard let g = grades[clip.id], !asShot.contains(clip.id) else { return nil }
+        let white = uses(.whiteBalance, clip)
+        return ResolveSend.Develop(g, film: uses(.film, clip), whiteBalance: white, exposure: uses(.exposure, clip),
+                                   asShot: white ? CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot : nil)
+    }
+}
+
+extension LibraryModel {
+    static let sendFromDevelopKey = "sendFromDevelop"
+
+    /// What `clips` could start with in Resolve: only RAW clips that go with MCRAW OFX have settings to set.
+    func sendStart(for clips: [Clip]) -> SendStart {
+        develop.flushSave()
+        let raw = clips.filter { ofxMovies[$0.id] != nil && !$0.gradeKey.isEmpty }
+        let stored = ((try? catalog?.grades(fingerprints: raw.map(\.gradeKey))) ?? nil) ?? [:]
+        var start = SendStart(filmInstalled: FilmPlugin.status != .missing)
+        for clip in raw { if let g = stored[clip.gradeKey]?.clamped() { start.grades[clip.id] = g } }
+        return start
+    }
+}
+
 // MARK: - A send under way or done
 
 /// One send, from the key press to its result, kept until the next one so its sheet can be closed and opened again.
@@ -102,8 +171,8 @@ struct SendRun: Identifiable {
         let bad = Set(problems.compactMap { $0.clip?.id })
         return clips.filter { !bad.contains($0.id) }
     }
-    /// Clips on the timeline without their RAW whose `.mcraw` can be mounted in their place.
-    var replaceable: [Clip] { problems.filter(\.plugin).compactMap(\.clip).filter { $0.format == .mcraw } }
+    /// Clips on the timeline without their RAW whose own can be mounted in their place.
+    var replaceable: [Clip] { problems.filter(\.plugin).compactMap(\.clip).filter { $0.kind == .mcraw } }
 }
 
 // MARK: - The sheet
@@ -127,8 +196,34 @@ struct ResolveSendSheet: View {
     init(clips: [Clip], model: LibraryModel) {
         self.clips = clips
         self.model = model
-        _openAs = State(initialValue: model.usualOpenAs)
+        let start = model.sendStart(for: clips)
+        // As last time, when these clips have anything to start with.
+        let from = MotionCamMovie.pluginInstalled && UserDefaults.standard.bool(forKey: LibraryModel.sendFromDevelopKey)
+            && clips.contains(where: start.offers)
+        _start = State(initialValue: start)
+        _fromDevelop = State(initialValue: from)
+        _openAs = State(initialValue: from ? .stabilize : model.usualOpenAs)
     }
+
+    /// The Develop settings that can go along, and whether they do. They need a node each, which only the Fusion page
+    /// lets a send add, so the two answers move each other.
+    @State private var start: SendStart
+    @State private var fromDevelop: Bool
+    /// Why the other answer just changed.
+    @State private var changed: String?
+
+    private func choose(fromDevelop on: Bool) {
+        changed = on && openAs != .stabilize ? "Changed to Stabilize, then grade: Develop settings can only be set on the Fusion page." : nil
+        if on { openAs = .stabilize }
+        fromDevelop = on
+    }
+    private func choose(_ way: OpenAs) {
+        changed = fromDevelop && way != .stabilize ? "Changed to As shot: Develop settings can’t go along with \(way.title)." : nil
+        if way != .stabilize { fromDevelop = false }
+        openAs = way
+    }
+    /// Asked only when there is something to choose.
+    private var offersDevelop: Bool { MotionCamMovie.pluginInstalled && clips.contains(where: start.offers) }
 
     /// Clips with no link or MOV: sent as DNG frames, or left out.
     @State private var leaveOut = false
@@ -145,31 +240,36 @@ struct ResolveSendSheet: View {
         .foregroundStyle(HW.ink)
     }
 
-    /// Tall enough for what it lists, up to the most that fits a small screen; past that the list scrolls.
-    private var height: CGFloat {
-        let asks = clips.contains { model.ofxMovies[$0.id] != nil || $0.format == .mcrawMovie }
+    /// Tall enough for what it lists, up to what the screen has room for; past that the list scrolls.
+    private var height: CGFloat { min(tallest, around + listed) }
+    private var tallest: CGFloat { max(700, min(900, (NSScreen.main?.visibleFrame.height ?? 900) - 60)) }
+    /// The list with every clip in it, and the least of it worth showing.
+    private var listed: CGFloat { CGFloat(Set(clips.map(\.format)).count) * 32 + CGFloat(clips.count) * SendRow.height }
+    private var least: CGFloat { min(listed, 32 + 2.5 * SendRow.height) }
+    /// Everything but the list.
+    private var around: CGFloat {
+        let asks = clips.contains { model.ofxMovies[$0.id] != nil }
         let unpaired = asks && openAs != .dng
-            && clips.contains { $0.format == .mcraw && model.ofxMovies[$0.id] == nil }
+            && clips.contains { $0.kind == .mcraw && model.ofxMovies[$0.id] == nil }
         var h: CGFloat = asks ? 500 : 250
         if unpaired { h += 32 + 41 }
+        if asks, offersDevelop { h += fromDevelop ? 189 : 101 }
         if asks, openAs != .dng, !MotionCamMovie.pluginInstalled { h += 70 }
         if clips.contains(where: { ResolveSend.Review($0) != nil }) { h += 36 }
         if InspectorFormat.ratesDiffer(clips) { h += 70 }
-        return min(760, h + CGFloat(Set(clips.map(\.format)).count) * 32 + CGFloat(clips.count) * SendRow.height)
+        return h
     }
 
     private var compose: some View {
-        let raw = clips.filter { $0.format == .mcraw }
-        let paired = raw.filter { model.ofxMovies[$0.id] != nil }
-        let inside = clips.contains { $0.format == .mcrawMovie }
-        let asks = !paired.isEmpty || inside
+        let raw = clips.filter { $0.kind == .mcraw }
+        let asks = raw.contains { model.ofxMovies[$0.id] != nil }
         let unpaired = asks && openAs != .dng ? raw.filter { model.ofxMovies[$0.id] == nil } : []
         let skipped = leaveOut ? Set(unpaired.map(\.id)) : []
         let going = clips.filter { !skipped.contains($0.id) }
         let noun = ClipFormat.sendNoun(clips, count: clips.count)
         let goingNoun = ClipFormat.sendNoun(going, count: going.count)
-        let frames = clips.reduce(0) { $0 + $1.videoFrames }
-        let secs = clips.reduce(0.0) { $0 + ($1.durationS ?? 0) }
+        let frames = clips.reduce(0) { $0 + (model.part(of: $1)?.count ?? $1.videoFrames) }
+        let secs = clips.reduce(0.0) { $0 + (model.usedSeconds($1) ?? 0) }
         let formats = ClipFormat.order.compactMap { f -> String? in
             let n = clips.filter { $0.format == f }.count
             return n > 0 ? "\(n) \(ClipFormat.short(f))" : nil
@@ -178,17 +278,17 @@ struct ResolveSendSheet: View {
             SendHeader(title: "Send \(clips.count) \(noun) to DaVinci Resolve",
                        detail: (formats + ["\(frames.formatted()) fr", String(format: "%.1f s", secs)]).joined(separator: " · "))
 
+            Scrolling(when: around + least > tallest) {
+            if asks, offersDevelop { startChoice(going) }
             if asks {
                 VStack(alignment: .leading, spacing: 10) {
                     SendTitle("How should the clips open in Resolve?")
                     HStack(spacing: 9) {
                         ForEach(OpenAs.allCases) { way in
-                            // A RAW inside a MOV has no frames to mount, so with nothing else there is no choice of DNG.
-                            OpenAsKey(way: way, on: openAs == way) { openAs = way }
-                                .disabled(way == .dng && raw.isEmpty)
+                            OpenAsKey(way: way, on: openAs == way, asShotOnly: fromDevelop && way != .stabilize) { choose(way) }
                         }
                     }
-                    OpenAsLine(way: raw.isEmpty && openAs == .dng ? (model.ofxPage == .fusion ? .stabilize : .grade) : openAs)
+                    OpenAsLine(way: openAs, opens: opens(going), note: changed)
                 }
                 if !MotionCamMovie.pluginInstalled, openAs != .dng {
                     ApertureNotice(text: Text("The MCRAW OFX plug-in is not installed. ").fontWeight(.medium)
@@ -209,9 +309,10 @@ struct ResolveSendSheet: View {
                     }
                 }
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(minHeight: least, maxHeight: .infinity, alignment: .top)
 
             notes
+            }
 
             VStack(alignment: .leading, spacing: 9) {
                 SendTitle("Where it goes")
@@ -239,13 +340,61 @@ struct ResolveSendSheet: View {
                     .buttonStyle(SheetButtonStyle(kind: .plain))
                     .keyboardShortcut(.cancelAction)
                 Button("Send \(going.count) \(goingNoun)") {
-                    sent = model.sendToResolve(going, newProject: newProject, openAs: openAs)
+                    sent = model.sendToResolve(going, newProject: newProject, openAs: openAs, start: fromDevelop ? start : nil)
+                    if sent, offersDevelop { UserDefaults.standard.set(fromDevelop, forKey: LibraryModel.sendFromDevelopKey) }
                     if !sent { dismiss() }
                 }
                 .buttonStyle(SheetButtonStyle(kind: .send))
                 .keyboardShortcut(.defaultAction)
                 .disabled(going.isEmpty)
             }
+        }
+    }
+
+    /// What the RAW stop says once Develop settings go along; nil keeps the usual words.
+    private func opens(_ going: [Clip]) -> String? {
+        guard fromDevelop else { return nil }
+        if going.contains(where: { start.uses(.film, $0) }) { return "RAW and film" }
+        return going.contains { start.uses(.whiteBalance, $0) || start.uses(.exposure, $0) } ? "RAW, adjusted" : nil
+    }
+
+    private func startChoice(_ going: [Clip]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SendTitle("What should the clips start with?")
+            HStack(spacing: 9) {
+                SendPick(title: "As shot", detail: "Nothing from MCVault, plug-in defaults", on: !fromDevelop) { choose(fromDevelop: false) }
+                SendPick(title: "From Develop", detail: "Your film, white balance and exposure", on: fromDevelop) { choose(fromDevelop: true) }
+            }
+            if fromDevelop {
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack(spacing: 9) {
+                        ForEach(SendStart.Part.allCases) { part in
+                            let n = clips.filter { c in start.grades[c.id].map { start.has(part, $0) } ?? false }.count
+                            SendTick(title: part.title, count: n, on: !start.off.contains(part) && n > 0) {
+                                changed = nil
+                                if start.off.remove(part) == nil { start.off.insert(part) }
+                            }
+                            .disabled(n == 0)
+                        }
+                    }
+                    Text("You can still change these in Resolve. Contrast, LUTs and other Develop changes stay in MCVault.")
+                        .font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .screen()
+            }
+        }
+    }
+
+    /// The row's own switch between the two, for a clip that has something to take along.
+    private func ownChoice(_ clip: Clip) -> SendRow.Choice? {
+        guard fromDevelop, start.offers(clip) else { return nil }
+        let shot = start.asShot.contains(clip.id)
+        return .init(title: shot ? "Use Develop" : "Send as shot") {
+            changed = nil
+            if shot { start.asShot.remove(clip.id) } else { start.asShot.insert(clip.id) }
         }
     }
 
@@ -294,7 +443,8 @@ struct ResolveSendSheet: View {
                     // Keyed by group too: a lazy row that moves to another group would keep its old tag.
                     ForEach(group.clips.map { (key: "\(group.title)/\($0.id)", clip: $0) }, id: \.key) { _, clip in
                         SendRow(clip: clip, tag: waiting.contains(clip.id) ? (leaveOut ? "LEFT OUT" : "DNG") : tag(clip, ofx: ofx),
-                                version: model.posterVersion)
+                                version: model.posterVersion, part: model.part(of: clip),
+                                starts: fromDevelop && ofx.contains(clip.id) ? start.line(clip) : nil, choice: ownChoice(clip))
                             .opacity(leaveOut && waiting.contains(clip.id) ? 0.5 : 1)
                     }
                 }
@@ -319,15 +469,17 @@ struct ResolveSendSheet: View {
 
 // MARK: - Parts
 
-private struct SendHeader: View {
+struct SendHeader: View {
     let title: String
     let detail: String
+    /// The picture beside it: lines, their colour and weight.
+    var marks: [(String, Color, CGFloat)] = [("M14 6V2H2v16h12v-4", HW.lamp, 2), ("M8 10h16M19.5 5.5L24 10l-4.5 4.5", HW.accent, 2)]
     var body: some View {
         HStack(spacing: 14) {
             Canvas { context, _ in
-                let style = StrokeStyle(lineWidth: 2)
-                context.stroke(SVGPath.parse("M14 6V2H2v16h12v-4"), with: .color(HW.lamp), style: style)
-                context.stroke(SVGPath.parse("M8 10h16M19.5 5.5L24 10l-4.5 4.5"), with: .color(HW.accent), style: style)
+                for (path, colour, weight) in marks {
+                    context.stroke(SVGPath.parse(path), with: .color(colour), style: StrokeStyle(lineWidth: weight))
+                }
             }
             .frame(width: 26, height: 20)
             .frame(width: 44, height: 44)
@@ -341,7 +493,20 @@ private struct SendHeader: View {
     }
 }
 
-private struct SendTitle: View {
+/// The questions and the list, in one scrolling column when a small screen has no room for them.
+private struct Scrolling<Content: View>: View {
+    let when: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if when {
+            ScrollView(.vertical) { VStack(alignment: .leading, spacing: 18, content: content).padding(.horizontal, 2) }
+        } else {
+            VStack(alignment: .leading, spacing: 18, content: content)
+        }
+    }
+}
+
+struct SendTitle: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
@@ -350,7 +515,7 @@ private struct SendTitle: View {
 }
 
 /// A key that stays down when chosen: the chosen one is part of the screen, ringed in white.
-private struct SendPickStyle: ButtonStyle {
+struct SendPickStyle: ButtonStyle {
     let on: Bool
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
@@ -375,12 +540,27 @@ private struct SendPickStyle: ButtonStyle {
 private struct OpenAsKey: View {
     let way: OpenAs
     let on: Bool
+    var asShotOnly = false
     let pick: () -> Void
     var body: some View {
-        Button { LibraryModel.log("click: open as \(way.rawValue)"); pick() } label: {
+        SendPick(title: way.title, detail: way.detail + (asShotOnly ? ", as shot only" : ""), on: on) {
+            LibraryModel.log("click: open as \(way.rawValue)"); pick()
+        }
+        .frame(minWidth: way == .stabilize ? 200 : nil)
+    }
+}
+
+/// One answer to a question: what it is, and a line about it.
+struct SendPick: View {
+    let title: String
+    let detail: String
+    let on: Bool
+    let pick: () -> Void
+    var body: some View {
+        Button(action: pick) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(way.title).font(Theme.Typography.system(14.5, weight: Theme.Typography.weightSemibold)).lineLimit(1)
-                Text(way.detail).font(Theme.Typography.system(12)).foregroundStyle(HW.ink2)
+                Text(title).font(Theme.Typography.system(14.5, weight: Theme.Typography.weightSemibold)).lineLimit(1)
+                Text(detail).font(Theme.Typography.system(12)).foregroundStyle(HW.ink2).lineLimit(1)
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -388,7 +568,31 @@ private struct OpenAsKey: View {
         }
         .buttonStyle(SendPickStyle(on: on))
         .accessibilityAddTraits(on ? .isSelected : [])
-        .frame(minWidth: way == .stabilize ? 220 : nil)
+    }
+}
+
+/// A part that goes along or not, with how many clips have it.
+private struct SendTick: View {
+    let title: String
+    let count: Int
+    let on: Bool
+    let flip: () -> Void
+    var body: some View {
+        Button(action: flip) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(on ? HW.lamp : .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(on ? HW.lamp : HW.lampDim, lineWidth: 1.5))
+                    .overlay { if on { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(.black) } }
+                    .frame(width: 14, height: 14)
+                Text(title).font(Theme.Typography.system(12.5))
+                Text("\(count)").font(Theme.Typography.mono(11)).foregroundStyle(HW.ink2)
+            }
+            .padding(.horizontal, 11).frame(height: 32)
+        }
+        .buttonStyle(SendPickStyle(on: false))
+        .accessibilityLabel("\(title), \(count) clip\(count == 1 ? "" : "s")")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -409,6 +613,15 @@ private struct SendChoice: View {
 /// preview (a dashed, unlit line), after it everything works on the RAW (lit).
 private struct OpenAsLine: View {
     let way: OpenAs
+    /// In place of the RAW stop's usual words, and of the usual note.
+    var opens: String?
+    var note: String?
+    private var stops: [String] {
+        var s = way.stops
+        if let opens { s[way.opensAt] = opens }
+        return s
+    }
+    private var words: String { note ?? way.note + (opens == "RAW and film" ? " Film makes it slower again." : "") }
     private static let names = ["MEDIA", "FUSION", "EDIT", "COLOR"]
 
     var body: some View {
@@ -418,13 +631,13 @@ private struct OpenAsLine: View {
             }
             .padding(.top, 16).padding(.horizontal, 8)
             Rectangle().fill(HW.screenRow).frame(height: 1).padding(.horizontal, 14).padding(.top, 14)
-            Text(way.note).font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink)
+            Text(words).font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).padding(.vertical, 11)
         }
         .screen()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(zip(Self.names, way.stops).map { "\($0.capitalized): \($1)" }.joined(separator: ". ") + ". " + way.note)
+        .accessibilityLabel(zip(Self.names, stops).map { "\($0.capitalized): \($1)" }.joined(separator: ". ") + ". " + words)
     }
 
     private func stop(_ i: Int) -> some View {
@@ -446,7 +659,7 @@ private struct OpenAsLine: View {
                 track(i < 3, lit: lit)
             }
             .frame(height: 22)
-            Text(way.stops[i])
+            Text(stops[i])
                 .font(Theme.Typography.system(12, weight: here ? Theme.Typography.weightSemibold : Theme.Typography.weightRegular))
                 .foregroundStyle(warns ? HW.amber : lit ? HW.lamp : HW.lampDim)
                 .lineLimit(1)
@@ -473,6 +686,12 @@ private struct SendRow: View {
     let clip: Clip
     let tag: String
     let version: Int
+    /// The part between its in and out points.
+    var part: ClosedRange<Int>?
+    /// What it starts with in Resolve, and what of its Develop settings stays behind.
+    var starts: (going: String, staying: String?)?
+    struct Choice { let title: String; let flip: () -> Void }
+    var choice: Choice?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -480,11 +699,20 @@ private struct SendRow: View {
                 .frame(width: min(46, max(16, PosterAspects.shared.aspect(for: clip) * 34)), height: 34)
                 .clipShape(RoundedRectangle(cornerRadius: 3))
                 .frame(width: 46)
-            Text((clip.path as NSString).lastPathComponent)
-                .font(Theme.Typography.mono(11.5)).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text((clip.path as NSString).lastPathComponent)
+                    .font(Theme.Typography.mono(11.5)).truncationMode(.middle)
+                if let starts {
+                    (Text(starts.going).foregroundStyle(HW.ink2)
+                        + Text(starts.staying.map { " · without \($0)" } ?? "").foregroundStyle(HW.amber))
+                        .font(Theme.Typography.system(11.5)).truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let choice { HWWordKey(title: choice.title, height: 26, action: choice.flip) }
             // A still has no frames of its own; a dash, not a fake "1 FR".
-            Text(clip.kind == .still ? "—" : "\(clip.numFrames) FR").font(Theme.Typography.mono(11)).foregroundStyle(HW.ink2)
+            Text(clip.kind == .still ? "—" : "\(part?.count ?? clip.numFrames) FR").font(Theme.Typography.mono(11)).foregroundStyle(HW.ink2)
+                .hint(part == nil ? "Frames on the timeline" : "The part between its in and out points, of \(clip.numFrames) frames. All of it is imported, so the edit can be opened up again")
             Text(tag).font(Theme.Typography.mono(10.5)).tracking(0.6).foregroundStyle(HW.lamp)
                 .frame(minWidth: 66, alignment: .trailing)
         }
@@ -532,7 +760,8 @@ struct SendRunView: View {
             }
             .padding(16)
             .screen()
-            Text("You can hide this and keep working. The bar under your clips shows how far it is.")
+            Text(run.progress.isWaitingForMacOS ? LibraryMount.waitingNote + " The send carries on by itself."
+                 : "You can hide this and keep working. The bar under your clips shows how far it is.")
                 .font(Theme.Typography.system(12.5)).foregroundStyle(HW.ink2)
             Spacer(minLength: 0)
             HStack {
@@ -564,7 +793,7 @@ struct SendRunView: View {
             }
             .frame(width: 13, height: 13)
             Text(name).font(Theme.Typography.system(13.5)).foregroundStyle(done || current ? HW.lamp : HW.lampDim)
-            if current, let item = run.progress.item {
+            if current, !run.progress.isWaitingForMacOS, let item = run.progress.item {
                 Text(item).font(Theme.Typography.mono(10.5)).foregroundStyle(HW.ink2).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 8)

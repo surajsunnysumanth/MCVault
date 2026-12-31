@@ -672,8 +672,8 @@ private struct ClipPanel: View {
             }
             DataRow(key: "Shot", value: InspectorFormat.shot(clip))
             if clip.kind == .mcraw, let look = model.activeUserLookName {
-                DataRow(key: "Look", value: look, aside: "PLAYBACK ONLY")
-                    .hint("Previews play through this look. Posters, DNG stills, proxies and Resolve keep the standard look.")
+                DataRow(key: "LUT", value: look, aside: "PLAYBACK ONLY")
+                    .hint("Previews play through this LUT. Posters, DNG stills, proxies and Resolve keep the standard picture.")
             }
             DataRow(key: clip.kind == .movie ? "Resolution" : "Sensor", value: model.res(clip))
             if clip.kind == .mlv {
@@ -936,7 +936,7 @@ private struct IdleInstrument: View {
     @AppStorage(LivePlayerController.mutedKey) private var muted = false
 
     private var ruler: some View {
-        DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: 0)
+        DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: 0, part: model.part(of: clip))
             .padding(.horizontal, InspectorMetrics.side)
             .padding(.top, 10)
     }
@@ -949,7 +949,7 @@ private struct IdleInstrument: View {
             .overlay(alignment: .top) {
                 // The poster stays Standard; the tag says the chosen look is armed and arrives with Play.
                 if !offline, clip.kind == .mcraw, let look = model.activeUserLookName {
-                    Text("LOOK \(look.uppercased()) · PLAYBACK")
+                    Text("LUT \(look.uppercased()) · PLAYBACK")
                         .font(Theme.Typography.mono(9.5))
                         .tracking(Theme.Typography.tracking(0.08, size: 9.5))
                         .foregroundStyle(Color.white.opacity(0.88))
@@ -960,7 +960,7 @@ private struct IdleInstrument: View {
                         .smoke(solid: true, radius: 5)
                         .padding(.top, 40)
                         .padding(.horizontal, 60)
-                        .hint("Posters show the standard look; press Play to see this look")
+                        .hint("Posters show the standard picture; press Play to see this LUT")
                 }
             }
             .overlay {
@@ -1075,7 +1075,8 @@ private struct LiveInstrument: View {
                 }
             }
             DotRuler(frames: clip.numFrames, fps: clip.fps ?? 24, position: live.currentFrame,
-                     scrub: { live.previewScrub($0) }, seek: { live.seek(to: $0) })
+                     scrub: { live.previewScrub($0) }, seek: { live.seek(to: $0) },
+                     part: model.part(of: clip), mark: { f, first in model.mark(clip, first ? .start(f) : .end(f)) })
                 .padding(.horizontal, InspectorMetrics.side)
                 .padding(.top, 10)
             Transport(playing: live.isPlaying, loaded: true, enabled: true, clip: clip, model: model,
@@ -1103,10 +1104,9 @@ private struct ToolKeys: View {
     /// Why the raw-only tools are not available for this clip, in its own terms.
     private var noRawReason: String? {
         switch clip.format {
-        case .mcraw, .mlv: return nil
+        case .mcraw, .mcrawMovie, .mlv: return nil
         case .directLog: return "DirectLog has no raw frame to export — the development is baked in"
         case .blackmagic: return "A Blackmagic Camera clip has no raw frames — it is an ordinary movie"
-        case .mcrawMovie: return "The RAW is inside a MOV, which the engine cannot open — MCRAW OFX reads it in Resolve"
         case .stockMovie: return "A stock camera movie has no raw frames — it is an ordinary movie"
         case .still: return "A stock camera still is one photograph — there are no raw frames"
         }

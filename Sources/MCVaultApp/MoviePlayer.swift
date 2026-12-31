@@ -131,7 +131,8 @@ struct MovieHero: View {
                          sound.seek(to: target)
                          if player.playing { sound.resume() }
                          scrubbing = nil
-                     })
+                     },
+                     part: model.part(of: clip), mark: { f, first in model.mark(clip, first ? .start(f) : .end(f)) })
                 .padding(.horizontal, InspectorMetrics.side)
                 .padding(.top, 10)
             Transport(playing: player.playing, ended: player.finished, loaded: true, enabled: true, clip: clip, model: model,
@@ -139,7 +140,12 @@ struct MovieHero: View {
                       muted: sound.isMuted, onMute: { sound.isMuted.toggle() }) { togglePlayback() }
         }
         .onChange(of: frame, initial: true) { _, new in clock.frame = new }
+        .onChange(of: model.part(of: clip)) { _, new in player.part = Self.seconds(new, fps) }
         .onAppear {
+            player.part = Self.seconds(model.part(of: clip), fps)
+            player.onRound = { [weak sound] in sound?.play(path: clip.path, seconds: $0) }
+            model.movieFrame = { [weak player] in Int(((player?.position ?? 0) * fps).rounded()) }
+            model.movieSeek = { [weak player, weak sound] in player?.seek(to: Double($0) / fps); sound?.seek(to: Double($0) / fps) }
             let url = URL(fileURLWithPath: clip.path)
             // The display matrix, from the file: a stock movie is read by AVFoundation, a DirectLog one by
             // its own indexer (a stock movie copied out of `Stock/<day>/` has no marker for the scanner).
@@ -147,7 +153,7 @@ struct MovieHero: View {
                                     : ((try? Scanner.indexOne(url: url))?.rotation ?? 0)
             player.open(path: clip.path, width: clip.width, height: clip.height, rotation: rotation,
                         fps: fps, duration: duration, look: look)
-            sound.play(path: clip.path, seconds: 0)
+            sound.play(path: clip.path, seconds: player.part?.lowerBound ?? 0)
         }
         .onChange(of: model.showLog) { _, _ in
             player.open(path: clip.path, width: clip.width, height: clip.height, rotation: rotation,
@@ -158,8 +164,15 @@ struct MovieHero: View {
         .onDisappear {
             player.stop()
             sound.stop()
+            model.movieFrame = nil
+            model.movieSeek = nil
             clock.frame = 0
         }
+    }
+
+    /// A part in seconds, to the end of its last frame.
+    static func seconds(_ part: ClosedRange<Int>?, _ fps: Double) -> ClosedRange<Double>? {
+        part.map { Double($0.lowerBound) / fps ... Double($0.upperBound + 1) / fps }
     }
 
     private func togglePlayback() {

@@ -2,6 +2,26 @@ import AppKit
 import SwiftUI
 import MCRAWCore
 
+/// The keys for in and out points, as editors know them.
+enum MarkKey {
+    case markIn, markOut, goIn, goOut, clear
+
+    /// `I` and `O` mark, with ⇧ they go there, and `⌥X` clears.
+    init?(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        switch (event.keyCode, flags) {
+        case (7, .option): self = .clear
+        case (_, []), (_, .shift):
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "i": self = flags.isEmpty ? .markIn : .goIn
+            case "o": self = flags.isEmpty ? .markOut : .goOut
+            default: return nil
+            }
+        default: return nil
+        }
+    }
+}
+
 /// Bare-letter culling keys for the library: `X` reject, `P` pick, `U` clear — and `⇧X` as a second way to
 /// pick, because that is the pair people's hands already know.
 ///
@@ -29,8 +49,9 @@ struct CullingKeyMonitor: ViewModifier {
 
     /// True when the keystroke was consumed by the culling pass.
     private func handle(_ event: NSEvent) -> Bool {
-        // A ⌘, ⌃ or ⌥ chord belongs to the menus, whatever letter it carries.
-        guard !PopupMenu.isOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        // A ⌘, ⌃ or ⌥ chord belongs to the menus, whatever letter it carries; ⌥X is the one that does not.
+        let markKey = MarkKey(event)
+        guard !PopupMenu.isOpen, markKey == .clear || event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         if model.selectedPhone != nil { return handlePhone(event) }
         // Nothing may be up that expects its own keyboard: sheets, a batch in flight.
         guard model.pendingDelete == nil, model.renameTarget == nil, model.moveSummary == nil,
@@ -47,6 +68,7 @@ struct CullingKeyMonitor: ViewModifier {
            responder is NSText || responder is NSTextView {
             return false
         }
+        if let markKey { return model.markKey(markKey) }
         // The arrows move the cursor: through the contact sheet's justified rows (up and down land on the
         // nearest centre in the next row), or a row at a time in the list. ⇧ extends the selection.
         if let direction = Self.direction(event.keyCode) {
@@ -128,7 +150,7 @@ extension View {
 /// editor sees the keystroke, so a `z` or an arrow typed into the note would zoom or step instead. Typing in a
 /// field (a note, a new tag) is typing.
 struct ViewerKeys: ViewModifier {
-    enum Key { case cull(Culling.Action), previous, next, zoom }
+    enum Key { case cull(Culling.Action), previous, next, zoom, mark(MarkKey) }
     let onKey: (Key) -> Void
     @State private var monitors: [Any] = []
     @State private var window: NSWindow?
@@ -177,7 +199,8 @@ struct ViewerKeys: ViewModifier {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard !PopupMenu.isOpen, event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        let markKey = MarkKey(event)
+        guard !PopupMenu.isOpen, markKey == .clear || event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Only the viewer's own sheet, and only while nothing is attached to it (an alert, the New tag prompt).
         guard let key = NSApp.keyWindow, key === window, key.attachedSheet == nil else { return false }
         touched = true
@@ -189,6 +212,7 @@ struct ViewerKeys: ViewModifier {
             }
             return false
         }
+        if let markKey { onKey(.mark(markKey)); return true }
         switch event.keyCode {
         case 123: onKey(.previous); return true
         case 124: onKey(.next); return true

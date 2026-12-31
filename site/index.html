@@ -48,7 +48,7 @@
       <li><a href="https://github.com/surajsunnysumanth/MCVault">GitHub</a></li>
     </ul>
   </nav>
-  <a class="button" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.8.0.dmg">Download</a>
+  <a class="button" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.9.0.dmg">Download</a>
 </div></header>
 
 <main id="main" tabindex="-1">
@@ -60,7 +60,7 @@
       <div>
         <p class="hero-pitch">The library for RAW footage.</p>
         <div class="hero-actions">
-      <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.8.0.dmg">Download for Mac</a>
+      <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.9.0.dmg">Download for Mac</a>
       <a class="text" href="https://github.com/surajsunnysumanth/MCVault">See the source on GitHub</a>
       <a class="text" href="#film">Watch the 1-minute film</a>
     </div>
@@ -103,9 +103,9 @@
       <h3>MotionCam RAW</h3>
       <p>Every frame as the sensor saw it. It gives you the most room to grade, in large files that ordinary players cannot open.</p>
       <ul>
-        <li>Plays in MCVault, using the free mcraw4vulkan decoder</li>
+        <li>Plays in MCVault, with nothing else to install</li>
         <li>Can be graded here and exported as HEVC or ProRes</li>
-        <li>Goes to Resolve as a DNG sequence</li>
+        <li>Goes to Resolve as a DNG sequence, or with the MCRAW OFX plug-in</li>
         <li>Can have a small proxy made for quicker editing</li>
       </ul>
     </article>
@@ -347,9 +347,8 @@
     <ul>
       <li><strong>macOS will warn you the first time.</strong> MCVault is not notarised by Apple. The steps below get you
           past it, once.</li>
-      <li><strong>RAW playback needs a free decoder.</strong> Install it from Settings, with no administrator password. Until
-          then, RAW clips are listed but do not play.</li>
-      <li><strong>Sending RAW or MLV to Resolve needs macFUSE or MotionCam Tools,</strong> installed separately. Movies do not.</li>
+      <li><strong>Sending RAW or MLV to Resolve as DNG frames needs macFUSE,</strong> installed separately. Movies, and RAW
+          clips sent with the MCRAW OFX plug-in, do not.</li>
       <li><strong>iPhones need a free tool.</strong> Install it once with <code>brew install libimobiledevice</code>. The camera
           roll also needs a cable and an unlocked phone.</li>
       <li><strong>Not every log format can be graded.</strong> Samsung Log, Apple Log, ARRI LogC, V-Log and S-Log3 can. Others
@@ -370,7 +369,7 @@
       <p class="lead">It is free. To update, replace the old copy: your library, ratings and views stay where they
         are.</p>
       <div class="actions">
-        <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.8.0.dmg">Download for Mac</a>
+        <a class="button button--large" href="https://github.com/surajsunnysumanth/MCVault/releases/latest/download/MCVault-0.9.0.dmg">Download for Mac</a>
         <a class="text" href="https://github.com/surajsunnysumanth/MCVault/releases/latest">Release notes</a>
       </div>
       <ol class="steps">
@@ -431,8 +430,9 @@ cd MCVault
     </div>
   </div>
   <p class="legal">MCVault is free software under the MIT licence. It is independent and not affiliated with MotionCam,
-    Blackmagic Design or Apple. RAW playback uses <a href="https://github.com/nate808-gh/mcraw4vulkan">mcraw4vulkan</a>
-    by nate808-gh (GPL-3.0), a separate program. The demos use real footage in a made-up library.</p>
+    Blackmagic Design or Apple. RAW playback uses a modified version of
+    <a href="https://github.com/nate808-gh/mcraw4vulkan">mcraw4vulkan</a> by nate808-gh (GPL-3.0), a separate program that comes with
+    the app. The demos use real footage in a made-up library.</p>
 </div></footer>
 
 </body>

@@ -228,10 +228,10 @@ struct ColourGroup<Row: View>: View {
                 }
             }
             .padding(.horizontal, 4)
-            ApertureSegmented(options: [(Grade.Finish.standard, "Standard"), (.look, "Look"), (.film, "Film")],
+            ApertureSegmented(options: [(Grade.Finish.standard, "Standard"), (.film, "Film"), (.look, "LUT")],
                               selection: Binding(get: { finish }, set: { develop.choose($0) }), height: 32, segmentWidth: (280 - 8) / 3)
             switch finish {
-            case .standard: note("The normal picture, with no look and no film. For this clip only.")
+            case .standard: note("The normal picture, with no film and no LUT. For this clip only.")
             case .look: look
             case .film:
                 if let trouble { card(trouble) } else if let film { controls(film) } else { note("Asking Spektrafilm for its film stocks…") }
@@ -263,8 +263,8 @@ struct ColourGroup<Row: View>: View {
         let id = develop.lookID, entry = id.flatMap { id in model.userLooks.first { $0.id == id } }
         let usable = entry.map { $0.isSelectable && model.lookLibrary.isPresent($0) } ?? false
         VStack(spacing: 6) {
-            choice("Look") {
-                ChoiceKey(title: entry?.shortName ?? (id == nil ? "Choose a look" : "Missing look"), name: "Look",
+            choice("LUT") {
+                ChoiceKey(title: entry?.shortName ?? (id == nil ? "Choose a LUT" : "Missing LUT"), name: "LUT",
                           picture: entry.map { AnyView(LookSwatchView(look: $0, model: model, width: 30)) }) { choosing = true }
                     .popover(isPresented: $choosing, arrowEdge: .trailing) {
                         ClipLooks(model: model, develop: develop, manage: { choosing = false; DispatchQueue.main.async { managing = true } }) { choosing = false }
@@ -278,7 +278,7 @@ struct ColourGroup<Row: View>: View {
         .padding(.horizontal, 11).padding(.vertical, 10)
         .screen()
         if id != nil, !usable {
-            note("This look is no longer in Looks, so the clip plays in Standard. Add it again, or choose another.", HW.amber)
+            note("This LUT is no longer in the library, so the clip plays in Standard. Add it again, or choose another.", HW.amber)
         } else {
             note("For this clip only.")
         }
