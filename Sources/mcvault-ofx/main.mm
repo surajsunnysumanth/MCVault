@@ -82,7 +82,7 @@ template <class T> static OfxStatus put(OfxPropertySetHandle h, const char *k, i
     d[i] = Value(x); return kOfxStatOK;
 }
 static const Value *find(OfxPropertySetHandle h, const char *k, int i, OfxStatus &st) {
-    if (!h) { st = kOfxStatErrBadHandle; return nullptr; }
+    if (!h || !k) { st = kOfxStatErrBadHandle; return nullptr; }
     auto it = P(h)->v.find(k);
     if (it == P(h)->v.end()) { missing.insert(k); st = kOfxStatErrUnknown; return nullptr; }
     if (i < 0 || i >= (int)it->second.size()) { st = kOfxStatErrBadIndex; return nullptr; }
@@ -127,8 +127,9 @@ static OfxPropertySuiteV1 propSuite = {
     [](OfxPropertySetHandle h, const char *k, int n, char **x) -> OfxStatus { return eachOut(getStr, h, k, n, x); },
     [](OfxPropertySetHandle h, const char *k, int n, double *x) -> OfxStatus { return eachOut(getDbl, h, k, n, x); },
     [](OfxPropertySetHandle h, const char *k, int n, int *x) -> OfxStatus { return eachOut(getInt, h, k, n, x); },
-    [](OfxPropertySetHandle h, const char *k) -> OfxStatus { P(h)->v.erase(k); return kOfxStatOK; },
+    [](OfxPropertySetHandle h, const char *k) -> OfxStatus { if (!h) return kOfxStatErrBadHandle; P(h)->v.erase(k); return kOfxStatOK; },
     [](OfxPropertySetHandle h, const char *k, int *n) -> OfxStatus {
+        if (!h || !n) return kOfxStatErrBadHandle;
         auto it = P(h)->v.find(k); if (it == P(h)->v.end()) { *n = 0; missing.insert(k); return kOfxStatErrUnknown; }
         *n = (int)it->second.size(); return kOfxStatOK;
     },
@@ -159,9 +160,9 @@ static void reset(Param *p) {
 static OfxStatus readParam(Param *p, va_list a) {
     if (!p) return kOfxStatErrBadHandle;
     for (auto &x : p->value) {
-        if (auto i = std::get_if<int>(&x)) *va_arg(a, int *) = *i;
-        else if (auto d = std::get_if<double>(&x)) *va_arg(a, double *) = *d;
-        else if (auto s = std::get_if<std::string>(&x)) *va_arg(a, char **) = (char *)s->c_str();
+        if (auto i = std::get_if<int>(&x)) { if (auto to = va_arg(a, int *)) *to = *i; }
+        else if (auto d = std::get_if<double>(&x)) { if (auto to = va_arg(a, double *)) *to = *d; }
+        else if (auto s = std::get_if<std::string>(&x)) { if (auto to = va_arg(a, char **)) *to = (char *)s->c_str(); }
     }
     return kOfxStatOK;
 }
@@ -170,7 +171,7 @@ static OfxStatus writeParam(Param *p, va_list a) {
     for (auto &x : p->value) {
         if (std::get_if<int>(&x)) x = va_arg(a, int);
         else if (std::get_if<double>(&x)) x = va_arg(a, double);
-        else if (std::get_if<std::string>(&x)) x = std::string(va_arg(a, char *));
+        else if (std::get_if<std::string>(&x)) { auto from = va_arg(a, char *); x = std::string(from ? from : ""); }
     }
     return kOfxStatOK;
 }
@@ -193,10 +194,10 @@ static OfxParameterSuiteV1 paramSuite = {
     },
     [](OfxParamSetHandle s, const char *name, OfxParamHandle *h, OfxPropertySetHandle *out) -> OfxStatus {
         auto p = ((Effect *)s)->param(name); if (!p) { missing.insert(std::string("param ") + name); return kOfxStatErrUnknown; }
-        *h = (OfxParamHandle)p; if (out) *out = H(p->props); return kOfxStatOK;
+        if (h) *h = (OfxParamHandle)p; if (out) *out = H(p->props); return kOfxStatOK;
     },
-    [](OfxParamSetHandle s, OfxPropertySetHandle *out) -> OfxStatus { *out = H(((Effect *)s)->paramProps); return kOfxStatOK; },
-    [](OfxParamHandle h, OfxPropertySetHandle *out) -> OfxStatus { if (!h) return kOfxStatErrBadHandle; *out = H(((Param *)h)->props); return kOfxStatOK; },
+    [](OfxParamSetHandle s, OfxPropertySetHandle *out) -> OfxStatus { if (!s || !out) return kOfxStatErrBadHandle; *out = H(((Effect *)s)->paramProps); return kOfxStatOK; },
+    [](OfxParamHandle h, OfxPropertySetHandle *out) -> OfxStatus { if (!h || !out) return kOfxStatErrBadHandle; *out = H(((Param *)h)->props); return kOfxStatOK; },
     getValue, getValueAt, noCalculus, noIntegral, setValue, setValueAt,
     [](OfxParamHandle, unsigned int *n) -> OfxStatus { *n = 0; return kOfxStatOK; },
     [](OfxParamHandle, unsigned int, OfxTime *) -> OfxStatus { return kOfxStatErrBadIndex; },
@@ -210,9 +211,11 @@ static OfxParameterSuiteV1 paramSuite = {
 
 // MARK: clips and images
 
+// A plug-in may leave out an answer it does not need: Spektrafilm 0.6.0 asks for a setting's properties without its handle.
+
 static OfxImageEffectSuiteV1 effectSuite = {
-    [](OfxImageEffectHandle e, OfxPropertySetHandle *out) -> OfxStatus { *out = H(((Effect *)e)->props); return kOfxStatOK; },
-    [](OfxImageEffectHandle e, OfxParamSetHandle *out) -> OfxStatus { *out = (OfxParamSetHandle)e; return kOfxStatOK; },
+    [](OfxImageEffectHandle e, OfxPropertySetHandle *out) -> OfxStatus { if (!e || !out) return kOfxStatErrBadHandle; *out = H(((Effect *)e)->props); return kOfxStatOK; },
+    [](OfxImageEffectHandle e, OfxParamSetHandle *out) -> OfxStatus { if (!e || !out) return kOfxStatErrBadHandle; *out = (OfxParamSetHandle)e; return kOfxStatOK; },
     [](OfxImageEffectHandle e, const char *name, OfxPropertySetHandle *out) -> OfxStatus {
         auto c = new Clip{name}; c->props.s(kOfxPropType, {kOfxTypeClip}).s(kOfxPropName, {name}).s(kOfxPropLabel, {name})
             .i(kOfxImageClipPropOptional, {0}).i(kOfxImageClipPropIsMask, {0}).i(kOfxImageEffectPropTemporalClipAccess, {0}).i(kOfxImageEffectPropSupportsTiles, {1});
@@ -221,11 +224,11 @@ static OfxImageEffectSuiteV1 effectSuite = {
     },
     [](OfxImageEffectHandle e, const char *name, OfxImageClipHandle *h, OfxPropertySetHandle *out) -> OfxStatus {
         auto c = ((Effect *)e)->clip(name); if (!c) return kOfxStatErrUnknown;
-        *h = (OfxImageClipHandle)c; if (out) *out = H(c->props); return kOfxStatOK;
+        if (h) *h = (OfxImageClipHandle)c; if (out) *out = H(c->props); return kOfxStatOK;
     },
-    [](OfxImageClipHandle c, OfxPropertySetHandle *out) -> OfxStatus { *out = H(((Clip *)c)->props); return kOfxStatOK; },
+    [](OfxImageClipHandle c, OfxPropertySetHandle *out) -> OfxStatus { if (!c || !out) return kOfxStatErrBadHandle; *out = H(((Clip *)c)->props); return kOfxStatOK; },
     [](OfxImageClipHandle h, OfxTime, const OfxRectD *, OfxPropertySetHandle *out) -> OfxStatus {
-        auto c = (Clip *)h; if (!c->buffer) return kOfxStatFailed; *out = H(c->image); return kOfxStatOK;
+        auto c = (Clip *)h; if (!c || !out) return kOfxStatErrBadHandle; if (!c->buffer) return kOfxStatFailed; *out = H(c->image); return kOfxStatOK;
     },
     [](OfxPropertySetHandle) -> OfxStatus { return kOfxStatOK; },
     [](OfxImageClipHandle h, OfxTime, OfxRectD *r) -> OfxStatus {

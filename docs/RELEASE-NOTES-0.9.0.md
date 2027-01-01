@@ -13,6 +13,7 @@ Resolve.
 - **Film.** With the [Spektrafilm](https://spektrafilm.114c.de) plug-in installed, Develop can put a clip on a film
   stock and print, with halation, grain and diffusion if you want them. The film shows in playback, on graded thumbnails
   and in exported movies, and can go along to Resolve. It is not carried into proxies or DNG stills.
+  It works with Spektrafilm 0.5 and 0.6. Version 0.6 prints cinema films darker, so those clips change when you update it.
 - **Standard, Film or LUT for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
   try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
   follow the library's LUT.

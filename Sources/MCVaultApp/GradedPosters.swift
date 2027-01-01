@@ -31,7 +31,9 @@ enum GradedPosters {
     /// file and a stale one is never shown.
     static func file(for clip: Clip, grade: Grade, rotation: Int) -> URL {
         let grade = grade.active
-        let key = ((try? grade.payload()) ?? "") + "|\(rotation)|v1" + (grade.film == nil || DevelopState.canDraw(FilmPlugin.status) ? "" : "|no film")
+        var key = ((try? grade.payload()) ?? "") + "|\(rotation)|v1"
+        // A film is drawn by the plug-in, and a new version of that may draw it differently.
+        if grade.film != nil { key += DevelopState.canDraw(FilmPlugin.status) ? "|film \(FilmPlugin.installedVersion ?? "")" : "|no film" }
         var h: UInt64 = 0xcbf29ce484222325
         for b in key.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return directory.appendingPathComponent("\(clip.id)-\(String(h, radix: 16)).jpg")
