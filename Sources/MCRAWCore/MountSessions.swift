@@ -75,12 +75,13 @@ public enum MountSessions {
     public static func load(root: URL = recordsRoot) -> [Session] {
         let dirs = (try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        let mountRoot = MountRegistry.root()
         return merged(dirs.compactMap { dir -> Session? in
             guard let manifest = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")) else {
                 return nil
             }
             let result = try? Data(contentsOf: dir.appendingPathComponent("result.json"))
-            return session(stamp: dir.lastPathComponent, manifest: manifest, result: result)
+            return session(stamp: dir.lastPathComponent, manifest: manifest, result: result, mountRoot: mountRoot)
         }
         .sorted { $0.id > $1.id })
     }
@@ -115,11 +116,23 @@ public enum MountSessions {
         guard item.route == .dngSequence, let pattern = item.pattern else { return nil }
         let folder = (pattern as NSString).deletingLastPathComponent
         let parent = (folder as NSString).deletingLastPathComponent
-        if parent == mountRoot.path {
+        // Earlier sends read their frames from the engine's own folder.
+        if parent == mountRoot.path || parent == MountRegistry.defaultRoot().path || parent == MountRegistry.engineRoot.path {
             return Member(name: item.name, kind: .mcraw, source: item.source,
                           mountFolder: (folder as NSString).lastPathComponent)
         }
         return Member(name: item.name, kind: .mlv, source: item.source, mountFolder: nil)
+    }
+
+    /// The clip folders that sends so far have read from `place`.
+    static func folders(sentFrom place: URL, records: URL = recordsRoot) -> Set<String> {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: records, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+        return Set(dirs.flatMap { dir -> [String] in
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent("manifest.json")),
+                  let m = try? JSONDecoder().decode(ResolveSend.Manifest.self, from: data) else { return [] }
+            return m.items.compactMap(\.pattern).map { URL(fileURLWithPath: $0).deletingLastPathComponent() }
+                .filter { $0.deletingLastPathComponent().path == place.path }.map(\.lastPathComponent)
+        })
     }
 
     /// Group sessions by project, the most recently used project first, unknown projects last.

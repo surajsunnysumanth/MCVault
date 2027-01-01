@@ -22,7 +22,7 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,
   as shot or starting from your Develop settings, as a finished picture or in DaVinci Intermediate.
 - **One Send window for everything**: it shows how each clip travels and asks only what applies to it.
-- **One drive for all mounted clips**, quicker for large batches, and mounting by Resolve project or timeline. MCVault says
+- **One drive for all mounted clips**, in a `MCVault` folder in your home folder. Quicker for large batches, and mounting by Resolve project or timeline. MCVault says
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.
 - Settings has three pages, and remembers how RAW clips usually open in Resolve.

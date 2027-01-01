@@ -111,6 +111,12 @@ final class MountSessionsTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("empty"), withIntermediateDirectories: true)
         XCTAssertEqual(MountSessions.load(root: dir).map(\.id), ["2026-12-02T10-00-00Z", "2026-12-01T10-00-00Z"])
+        XCTAssertEqual(MountSessions.folders(sentFrom: MountRegistry.root(), records: dir), ["A__1"])
+        XCTAssertEqual(MountSessions.folders(sentFrom: URL(fileURLWithPath: "/elsewhere"), records: dir), [])
+        // A send from before the drive moved is still a RAW one.
+        let before = manifest(useCurrent: false, items: [item("A", pattern: MountRegistry.engineRoot.path + "/A__1/A_%06d.dng")])
+        let session = MountSessions.session(stamp: "s", manifest: before, result: nil, mountRoot: URL(fileURLWithPath: "/new"))
+        XCTAssertEqual(session?.members.map(\.mountFolder), ["A__1"])
     }
 
     func testManifestCarriesSource() throws {

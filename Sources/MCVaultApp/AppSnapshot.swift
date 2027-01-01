@@ -1218,7 +1218,7 @@ enum AppSnapshot {
     /// a finished three-clip move onto VAULT). Only the published state the dock reads is set.
     /// Two plausible mounts for `--mount-demo`; snapshot-only, never used by the running app.
     private static func applyMountDemo(_ model: LibraryModel) {
-        let rawPoint = URL(fileURLWithPath: "/Users/me/mcraw4vulkan/M04-0029")
+        let rawPoint = URL(fileURLWithPath: "/Users/me/MCVault/M04-0029")
         model.mounts = [
             MountedClip(mountPoint: rawPoint, clipID: 1,
                         clipPath: "/Volumes/VAULT/Raw Footage/20261204/M04-0029.MLV",

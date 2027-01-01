@@ -44,12 +44,24 @@ public enum MountRegistry {
         if let raw = getenv("MCVAULT_MOUNT_ROOT"), let path = String(validatingUTF8: raw), !path.isEmpty {
             return URL(fileURLWithPath: path)
         }
-        return defaultRoot()
+        return root(default: defaultRoot(), table: mountTable)
     }
 
-    static func defaultRoot() -> URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("mcraw4vulkan")
+    /// What is still mounted in the place used before 0.9 stays usable there until it is unmounted.
+    static func root(default usual: URL, before: URL = engineRoot, table: () -> String) -> URL {
+        guard usual.path != before.path else { return usual }
+        let table = table()
+        if LibraryMount.isMounted(in: table, root: usual) { return usual }
+        return LibraryMount.isMounted(in: table, root: before) || !parseMountPoints(from: table, root: before).isEmpty ? before : usual
     }
+
+    /// `~/MCVault`, for the single drive. An engine without it always uses its own folder.
+    static func defaultRoot() -> URL {
+        LibraryMount.isSupported ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("MCVault") : engineRoot
+    }
+
+    /// The engine's own folder, where MCVault mounted everything before 0.9. Exports still go there.
+    static let engineRoot = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("mcraw4vulkan")
 
     public enum Err: LocalizedError, CustomStringConvertible {
         case engineMissing(String)

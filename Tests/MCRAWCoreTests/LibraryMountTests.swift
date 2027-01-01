@@ -54,6 +54,32 @@ final class LibraryMountTests: XCTestCase {
         XCTAssertEqual(Set([usual, one, two]).count, 3)
     }
 
+    func testMountsGoToTheNewPlaceUnlessTheOldOneIsStillInUse() {
+        let new = URL(fileURLWithPath: "/Users/x/MCVault")
+        func place(_ table: String) -> String { MountRegistry.root(default: new, before: root, table: { table }).path }
+        XCTAssertEqual(place("/dev/disk1 on / (apfs)"), new.path)
+        XCTAssertEqual(place("macfuse://A on /Users/x/mcraw4vulkan (macfuse)"), root.path)
+        XCTAssertEqual(place("macfuse://A on /Users/x/mcraw4vulkan/260101_VIDEO__abc123 (macfuse)"), root.path)
+        XCTAssertEqual(place("macfuse://A on /Users/x/mcraw4vulkan/260101_VIDEO__abc123 (macfuse)\nmacfuse://B on /Users/x/MCVault (macfuse)"), new.path)
+    }
+
+    func testOldPathsLeadToTheNewPlaceAndNothingElseIsTouched() throws {
+        let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent("mcvault-links-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: dir) }
+        let old = dir.appendingPathComponent("old"), new = dir.appendingPathComponent("new")
+        for name in ["new/A__1", "new/B__2", "old/B__2", "old/exported_proxies"] {
+            try fm.createDirectory(at: dir.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
+        try Data("frame".utf8).write(to: new.appendingPathComponent("A__1/A_000000.dng"))
+        let served = ["A__1", "B__2"].map(new.appendingPathComponent)
+        for _ in 0..<2 { LibraryMount.link(served, in: old, to: new) }
+        XCTAssertEqual(try String(contentsOf: old.appendingPathComponent("A__1/A_000000.dng"), encoding: .utf8), "frame")
+        XCTAssertNil(try? fm.destinationOfSymbolicLink(atPath: old.appendingPathComponent("B__2").path), "a real folder stays")
+        LibraryMount.link([], in: old, to: new)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: old.path).sorted(), ["B__2", "exported_proxies"])
+        XCTAssertTrue(fm.fileExists(atPath: new.appendingPathComponent("A__1/A_000000.dng").path), "only the link went")
+    }
+
     func testTheMountTableIsReadWithoutTheMountTool() {
         let table = MountRegistry.mountTable()
         XCTAssertTrue(LibraryMount.isMounted(in: table, root: URL(fileURLWithPath: "/")), table)

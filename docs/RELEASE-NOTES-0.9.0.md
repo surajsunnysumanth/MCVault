@@ -86,6 +86,8 @@ Resolve.
   each clip, and is much quicker for large batches. Existing Resolve projects find their clips where they were.
 - The first time you mount, macOS may ask whether MCVault can access files on a network volume. That is how it treats this
   drive. Choose **Allow**; MCVault waits for your answer, then carries on.
+- **A folder of its own.** The drive is `MCVault` in your home folder. It used to be `mcraw4vulkan`; projects that read their
+  frames from there still find them once the clips are mounted again.
 - **Mount by project.** The Mounted window can mount or unmount everything a Resolve project or timeline needs, and clear
   what was left behind by a mount that died.
 - **Sends show their progress.** Each step appears as it happens, then what arrived. A long send is no longer cut off

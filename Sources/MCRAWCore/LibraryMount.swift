@@ -5,7 +5,7 @@ import Foundation
 /// The per-clip way starts a server and a drive for each clip, and each server keeps its decoder until the
 /// clip is unmounted: 236 of them ran a 64 GB Mac out of memory. Here one server follows a list file and
 /// keeps only a few clips open. The drive sits at `MountRegistry.root()` with the same folder names as the
-/// per-clip mounts, so Resolve projects made either way find their frames.
+/// per-clip mounts, which were elsewhere: see `keepOldPaths` for the projects that remember those.
 public enum LibraryMount {
     /// Whether the resolved engine has the `dng library` command. Marked in the engine's bundle, because
     /// asking the program would mean starting it before every mount.
@@ -123,6 +123,7 @@ public enum LibraryMount {
             if found.count > before { deadline = Date().addingTimeInterval(10) }
             usleep(100_000)
         }
+        keepOldPaths()
         return clips.map { clip in
             if let point = found[stem(clip.path)] { return (clip.id, true, point) }
             let there = FileManager.default.isReadableFile(atPath: clip.path)
@@ -274,7 +275,7 @@ public enum LibraryMount {
             if left.isEmpty { break }
             usleep(100_000)
         }
-        if paths().isEmpty { _ = stop() }
+        if paths().isEmpty { _ = stop() } else { keepOldPaths() }
         return clips.map { clip in
             let gone = !left.contains(stem(clip))
             return .init(unmounted: gone, message: gone ? "" : "The DNG drive still lists this clip.", holders: [])
@@ -293,6 +294,32 @@ public enum LibraryMount {
         try? write([])
         // The server notices within a second and removes the folder; a new one must not start before that.
         while isServed(), Date() < deadline { usleep(100_000) }
+        keepOldPaths()
         return ""
+    }
+
+    // MARK: - projects from before
+
+    /// Resolve remembers full paths, and those of earlier sends are in the engine's folder. Each such clip that is on the
+    /// drive now gets a link there, so the project finds its frames as before.
+    private static func keepOldPaths() {
+        let root = MountRegistry.root(), old = MountRegistry.engineRoot
+        guard root.path == MountRegistry.defaultRoot().path, root.path != old.path else { return }
+        let sent = MountSessions.folders(sentFrom: old)
+        guard !sent.isEmpty else { return }
+        link(isMounted() ? folders().filter { sent.contains($0.lastPathComponent) } : [], in: old, to: root)
+    }
+
+    /// Makes the links in `old` into `root` exactly these. Anything else of that name there is left alone.
+    static func link(_ folders: [URL], in old: URL, to root: URL) {
+        let fm = FileManager.default, wanted = Set(folders.map(\.path))
+        for name in (try? fm.contentsOfDirectory(atPath: old.path)) ?? [] {
+            let at = old.appendingPathComponent(name).path
+            guard let to = try? fm.destinationOfSymbolicLink(atPath: at), to.hasPrefix(root.path + "/"), !wanted.contains(to) else { continue }
+            unlink(at)
+        }
+        guard !folders.isEmpty else { return }
+        try? fm.createDirectory(at: old, withIntermediateDirectories: true)
+        for folder in folders { symlink(folder.path, old.appendingPathComponent(folder.lastPathComponent).path) }
     }
 }
