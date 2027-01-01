@@ -15,6 +15,9 @@ public struct ClipPlaces: Sendable {
 
     private var otherVolumes: [Int64: [String]] = [:]
     private var usages: [String: Usage] = [:]
+    /// Only for recordings on more than one drive: which recording a row is, and the rows of each.
+    private var recording: [Int64: Int] = [:]
+    private var rows: [[(id: Int64, volume: String)]] = []
 
     public init() {}
 
@@ -25,6 +28,10 @@ public struct ClipPlaces: Sendable {
         var partnerCounts: [String: [String: Int]] = [:]
         for group in groups.values {
             let volumes = Set(group.map(\.volume))
+            if volumes.count > 1 {
+                for c in group { recording[c.id] = rows.count }
+                rows.append(group.map { ($0.id, $0.volume) })
+            }
             for c in group {
                 let others = volumes.subtracting([c.volume]).sorted()
                 var u = usages[c.volume] ?? Usage()
@@ -49,6 +56,29 @@ public struct ClipPlaces: Sendable {
 
     /// The other drives that hold this clip; empty when this is the only copy.
     public func others(_ clip: Int64) -> [String] { otherVolumes[clip] ?? [] }
+
+    /// The rows of the same recording on other drives. A second copy on the same drive is not one of them.
+    public func copies(_ clip: Int64) -> [Int64] {
+        guard let index = recording[clip], let own = rows[index].first(where: { $0.id == clip })?.volume else { return [] }
+        return rows[index].filter { $0.volume != own }.map(\.id)
+    }
+
+    /// `clips` with each recording from one drive only: a connected one if there is one, then one whose row is
+    /// marked, then the one catalogued first. The order is kept.
+    public func oncePerRecording(_ clips: [Clip], offline: Set<String>) -> [Clip] {
+        guard !recording.isEmpty else { return clips }
+        func rank(_ c: Clip) -> (Int, Int, Int64) {
+            let marked = c.rating > 0 || c.flag != 0 || [c.label, c.tags, c.notes].contains { !($0 ?? "").isEmpty }
+            return (offline.contains(c.volume) ? 1 : 0, marked ? 0 : 1, c.id)
+        }
+        var best: [Int: Clip] = [:]
+        for c in clips {
+            guard let index = recording[c.id] else { continue }
+            if let held = best[index], rank(held) < rank(c) { continue }
+            best[index] = c
+        }
+        return clips.filter { c in recording[c.id].map { best[$0]?.volume == c.volume } ?? true }
+    }
 
     public func usage(_ volume: String) -> Usage { usages[volume] ?? Usage() }
 }

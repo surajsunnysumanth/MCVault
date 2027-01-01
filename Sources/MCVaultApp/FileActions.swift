@@ -439,6 +439,11 @@ struct DeleteConfirmSheet: View {
                             .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
                             .foregroundStyle(Theme.Text.secondary)
                     }
+                    if pending.mode != .purge, pending.ids.contains(where: { !model.places.copies($0).isEmpty }) {
+                        Text("Copies on other drives are kept.")
+                            .font(Theme.Typography.system(Theme.Typography.caption, weight: Theme.Typography.weightMedium))
+                            .foregroundStyle(Theme.Text.secondary)
+                    }
                     Text(pending.permanent
                          ? "These files will be removed from disk, not kept in the Trash. This cannot be undone."
                          : "The files go to the Trash. “Put Back Last Deletion” restores this batch during this session.")

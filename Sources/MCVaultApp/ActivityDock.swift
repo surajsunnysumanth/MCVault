@@ -120,7 +120,7 @@ struct ActivityDock: View {
         if model.mode == .calendar {
             return strong(shown.count.formatted()) + Text(" CLIPS · \(bytes) · \(frames.formatted()) FR")
         }
-        return strong(shown.count.formatted()) + Text(" OF \(model.allClips.count.formatted()) · \(bytes) · \(frames.formatted()) FR")
+        return strong(shown.count.formatted()) + Text(" OF \(model.libraryCount.formatted()) · \(bytes) · \(frames.formatted()) FR")
     }
 
     /// "1 SELECTED", "7 SELECTED · 1,361 FR · 56.7 s", "NONE SELECTED"; in Calendar, the picked day.

@@ -336,6 +336,8 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var places = ClipPlaces()
     /// The drives with clips in the current view: their lines are lit.
     @Published private(set) var drivesInView: Set<String> = []
+    /// Every recording in the library, counted once however many drives hold it.
+    @Published private(set) var libraryCount = 0
     /// How full each attached drive is, and the colour each drive was given.
     @Published var driveSpace: [String: DriveSpace] = [:]
     @Published var lineColours = LibraryModel.savedLineColours()
@@ -1220,9 +1222,9 @@ final class LibraryModel: ObservableObject {
     /// Snapshot only (`--offline <volume>`): draws a mounted volume as if it were unplugged, so the
     /// offline tile and the calendar's offline badge can be checked without pulling a disk. Nothing in
     /// the app calls it, and the next volume refresh undoes it.
-    func simulateOffline(_ names: Set<String>) { offlineVolumes.formUnion(names) }
+    func simulateOffline(_ names: Set<String>) { offlineVolumes.formUnion(names); applyFilters() }
     /// Snapshot only (`--online <volume>=<total GB>:<free GB>`): draws a made-up drive as attached.
-    func simulateOnline(_ name: String, _ space: DriveSpace) { offlineVolumes.remove(name); driveSpace[name] = space }
+    func simulateOnline(_ name: String, _ space: DriveSpace) { offlineVolumes.remove(name); driveSpace[name] = space; applyFilters() }
 
     func isOffline(_ clip: Clip) -> Bool { offlineVolumes.contains(clip.volume) }
 
@@ -1250,7 +1252,10 @@ final class LibraryModel: ObservableObject {
     /// disk is usually plugged back in.
     func refreshVolumeState() {
         let known = Set(allClips.map(\.volume))
+        let before = offlineVolumes
         offlineVolumes = VolumeCatalog.offline(in: known, mounted: VolumeCatalog.mountedNames())
+        // The tile of a recording on two drives stands for the one that is connected.
+        if offlineVolumes != before { applyFilters() }
         refreshDriveSpace()
     }
 
@@ -2048,7 +2053,7 @@ final class LibraryModel: ObservableObject {
     }
 
     /// Clips the browser will list: everything that still exists on an attached disk.
-    var presentClipCount: Int { allClips.reduce(0) { $0 + ($1.present ? 1 : 0) } }
+    var presentClipCount: Int { places.oncePerRecording(allClips.filter(\.present), offline: offlineVolumes).count }
 
     /// Clips marked missing in the scope on screen, for the browser's banner.
     var missingHere: Int {
@@ -2238,7 +2243,7 @@ final class LibraryModel: ObservableObject {
     /// only in this state.
     var showingLibrary: Bool { selectedPhone == nil && selectedVolume == nil && selectedFolder == nil }
 
-    var picksCount: Int { allClips.reduce(0) { $0 + ($1.flag == 1 ? 1 : 0) } }
+    var picksCount: Int { places.oncePerRecording(allClips.filter { $0.present && $0.flag == 1 }, offline: offlineVolumes).count }
 
     /// The sidebar's All clips and Picks. Picks is the Flag filter set to picks over the whole library,
     /// so the sidebar and the filter bar cannot disagree about what is showing; All clips clears that
@@ -2317,6 +2322,11 @@ final class LibraryModel: ObservableObject {
             }
         }
 
+        // One tile per recording: its dots say which other drives hold it, and choosing a drive shows that
+        // drive's own copies.
+        if !inOneDrive { rows = places.oncePerRecording(rows, offline: offlineVolumes) }
+        libraryCount = places.oncePerRecording(allClips, offline: offlineVolumes).count
+
         // Day last: the filters are an intersection, so the order does not change the result, and the
         // rows before it are what the calendar draws.
         dayScope = rows
@@ -2330,10 +2340,23 @@ final class LibraryModel: ObservableObject {
 
         clips = sorted(rows)
         drivesInView = Set(clips.lazy.map(\.volume))
+        if !inOneDrive {
+            for clip in clips { drivesInView.formUnion(places.others(clip.id)) }
+            let shown = Set(clips.map(\.id))
+            selectionState.follow { id in shown.contains(id) ? id : places.copies(id).first(where: shown.contains) ?? id }
+        }
         selectionState.reconcile(with: clips.map(\.id))
         if selectedPhone != nil {
             phoneSelection.reconcile(with: phoneVisibleClips.map { phoneId($0.path) }, autoSelectFirst: false)
         }
+    }
+
+    private var inOneDrive: Bool { selectedVolume != nil || selectedFolder != nil }
+
+    /// What a mark is written to: a tile that stands for every copy marks every copy, so the mark is still
+    /// there when another drive's copy is shown. Inside one drive it marks that drive's copy alone.
+    private func markTargets(_ ids: [Int64]) -> [Int64] {
+        inOneDrive ? ids : Array(Set(ids + ids.flatMap(places.copies)))
     }
 
     private func sorted(_ rows: [Clip]) -> [Clip] {
@@ -2371,7 +2394,7 @@ final class LibraryModel: ObservableObject {
 
     /// The .mcraw is never rewritten; ratings, labels, tags and notes live in the catalogue.
     func setRating(_ rating: Int) {
-        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        let ids = markTargets(selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds))
         guard let catalog, !ids.isEmpty else { return }
         for id in ids {
             try? catalog.updateMeta(clipId: id, rating: rating)
@@ -2381,7 +2404,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func setLabel(_ label: String?) {
-        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        let ids = markTargets(selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds))
         guard let catalog, !ids.isEmpty else { return }
         for id in ids {
             try? catalog.updateMeta(clipId: id, label: .some(label))
@@ -2397,9 +2420,9 @@ final class LibraryModel: ObservableObject {
 
     /// The same flag, aimed at explicit ids — what a context menu needs, where the clip right-clicked may not
     /// be in the selection at all.
-    func setFlag(_ flag: Int, on ids: [Int64]) {
+    func setFlag(_ flag: Int, on ids: [Int64], copies: Bool = true) {
         guard let catalog, !ids.isEmpty else { return }
-        for id in ids {
+        for id in copies ? markTargets(ids) : ids {
             try? catalog.updateMeta(clipId: id, flag: flag)
             patchClip(id) { $0.flag = flag }
         }
@@ -2415,18 +2438,21 @@ final class LibraryModel: ObservableObject {
         guard !wanted.isEmpty else { return }
         for id in ids {
             guard let clip = allClips.first(where: { $0.id == id }) else { continue }
-            let value = TagList.contains(clip.tags, tag: wanted)
-                ? TagList.removing(wanted, from: clip.tags)
-                : TagList.adding(wanted, to: clip.tags)
-            try? catalog.updateMeta(clipId: id, tags: .some(value))
-            patchClip(id) { $0.tags = value }
+            // The clip on screen decides, so copies that had drifted apart end up alike.
+            let removing = TagList.contains(clip.tags, tag: wanted)
+            for target in markTargets([id]) {
+                let tags = allClips.first { $0.id == target }?.tags
+                let value = removing ? TagList.removing(wanted, from: tags) : TagList.adding(wanted, to: tags)
+                try? catalog.updateMeta(clipId: target, tags: .some(value))
+                patchClip(target) { $0.tags = value }
+            }
         }
         refreshTags()
         objectWillChange.send()
     }
 
     func addTag(_ tag: String) {
-        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        let ids = markTargets(selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds))
         guard let catalog, !ids.isEmpty else { return }
         for id in ids {
             guard let clip = allClips.first(where: { $0.id == id }) else { continue }
@@ -2440,7 +2466,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func removeTag(_ tag: String) {
-        let ids = selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds)
+        let ids = markTargets(selectedIds.isEmpty ? (selection.map { [$0] } ?? []) : Array(selectedIds))
         guard let catalog, !ids.isEmpty else { return }
         for id in ids {
             guard let clip = allClips.first(where: { $0.id == id }) else { continue }
@@ -2534,9 +2560,11 @@ final class LibraryModel: ObservableObject {
     }
 
     func setNotes(_ notes: String) {
-        guard let id = selection, let catalog else { return }
-        try? catalog.updateMeta(clipId: id, notes: .some(notes.isEmpty ? nil : notes))
-        patchClip(id) { $0.notes = notes.isEmpty ? nil : notes }
+        guard let selection, let catalog else { return }
+        for id in markTargets([selection]) {
+            try? catalog.updateMeta(clipId: id, notes: .some(notes.isEmpty ? nil : notes))
+            patchClip(id) { $0.notes = notes.isEmpty ? nil : notes }
+        }
         objectWillChange.send()
     }
 

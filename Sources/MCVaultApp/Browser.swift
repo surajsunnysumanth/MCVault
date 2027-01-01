@@ -233,7 +233,7 @@ struct HeaderBar: View {
             return Title(name: model.selectedDevice.map(LibraryModel.phoneName) ?? "Phone",
                          colour: model.phoneLineColour(serial), count: "\(model.phoneVisibleClips.count)")
         }
-        let shown = "\(model.mode == .calendar ? model.dayScope.count : model.clips.count)", all = "/\(model.allClips.count)"
+        let shown = "\(model.mode == .calendar ? model.dayScope.count : model.clips.count)", all = "/\(model.libraryCount)"
         if let folder = model.selectedFolder {
             let volume = model.volumeName(forFolder: folder) ?? Sidebar.bootVolume ?? "", name = (folder as NSString).lastPathComponent
             let drive = model.displayVolume(volume)

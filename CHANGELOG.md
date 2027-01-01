@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A recording that is on more than one drive is shown once, from a drive that is connected. Its dots say where the other
+  copies are, and choosing a drive shows that drive's own. Ratings, flags, labels, tags and notes go to every copy.
+
 ## 0.9.0 — 2 January 2027
 
 Film stocks, in and out points, trimming, live scrubbing, and a faster way to get RAW clips into Resolve.

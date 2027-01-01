@@ -43,7 +43,7 @@ extension LibraryModel {
         let unflagged = Set(allClips.filter { $0.flag == 0 }.map(\.id))
         for flag in [1, -1] {
             let ids = carried.filter { $0.flag == flag && unflagged.contains($0.id) }.map(\.id)
-            if !ids.isEmpty { setFlag(flag, on: ids) }
+            if !ids.isEmpty { setFlag(flag, on: ids, copies: false) }
         }
         savePhoneMarks()
     }

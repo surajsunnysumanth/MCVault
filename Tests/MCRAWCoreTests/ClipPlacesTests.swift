@@ -24,6 +24,32 @@ final class ClipPlacesTests: XCTestCase {
         XCTAssertEqual(p.usage("A"), .init(ownCount: 1, sharedCount: 1, ownBytes: 40, sharedBytes: 100, partners: ["B"]))
     }
 
+    func testEachRecordingIsShownFromOneDrive() {
+        var all = [clip(1, "A", "x.mcraw", fp: "aa"), clip(2, "B", "x.mcraw", fp: "aa"), clip(3, "B", "x 2.mcraw", fp: "aa"),
+                   clip(4, "A", "y.mcraw", fp: "bb"), clip(5, "A", "y 2.mcraw", fp: "bb"),
+                   clip(6, "C", "x.mcraw", fp: "aa", present: false)]
+        let p = ClipPlaces(clips: all)
+        func shown(_ rows: [Clip], _ offline: Set<String> = []) -> [Int64] { p.oncePerRecording(rows, offline: offline).map(\.id) }
+        XCTAssertEqual(shown(all), [1, 4, 5, 6], "two copies on one drive both stay, and so does a missing row")
+        XCTAssertEqual(shown(all, ["A"]), [2, 3, 4, 5, 6], "the connected drive wins")
+        XCTAssertEqual(shown(all, ["A", "B"]), [1, 4, 5, 6])
+        XCTAssertEqual(shown([all[1]]), [2], "a copy the filters left alone is shown")
+        all[1].rating = 4
+        XCTAssertEqual(shown(all), [2, 3, 4, 5, 6], "a marked copy wins over an unmarked one")
+        XCTAssertEqual(p.copies(1), [2, 3])
+        XCTAssertEqual(p.copies(3), [1])
+        XCTAssertEqual(p.copies(4), [])
+    }
+
+    func testTheSelectionFollowsToTheOtherCopy() {
+        var s = SelectionState()
+        s.click(1, order: [1, 4])
+        s.follow { $0 == 1 ? 2 : $0 }
+        s.reconcile(with: [2, 4])
+        XCTAssertEqual(s.ids, [2])
+        XCTAssertEqual(s.primary, 2)
+    }
+
     func testMoviesMatchOnNameAndSizeTogether() {
         let p = ClipPlaces(clips: [clip(1, "A", "m.mov"), clip(2, "B", "m.mov"), clip(3, "C", "m.mov", size: 101)])
         XCTAssertEqual(p.others(1), ["B"])

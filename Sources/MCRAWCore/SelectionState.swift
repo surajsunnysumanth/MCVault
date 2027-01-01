@@ -61,6 +61,13 @@ public struct SelectionState: Sendable, Equatable {
         anchor = nil
     }
 
+    /// Follow rows that another row now stands for, such as the copy on a drive that is still connected.
+    public mutating func follow(_ replacement: (Int64) -> Int64) {
+        ids = Set(ids.map(replacement))
+        primary = primary.map(replacement)
+        anchor = anchor.map(replacement)
+    }
+
     /// Keep the selection honest after a filter change: drop ids that are no longer displayed and
     /// never leave a dangling primary.
     public mutating func reconcile(with order: [Int64], autoSelectFirst: Bool = true) {
