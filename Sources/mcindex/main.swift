@@ -801,6 +801,9 @@ case "doctor":
     func mark(_ ok: Bool) -> String { ok ? "✓" : "✗" }
 
     print("MCVault doctor\n")
+    if LibraryMount.needsNothingInstalled {
+        print("  ✓ DNG drive        mounts with macOS alone. The macFUSE lines are for the official engine only\n")
+    }
 
     // 1 — engine binaries
     let v4v = MCRAW4Vulkan()
@@ -1239,6 +1242,11 @@ case "views":
     }
     exit(0)
 
+case "still":
+    // One frame saved as the app's Still key saves it.
+    do { try StillCommand.run(Array(args.dropFirst()), catalog: catalog) } catch { print("still failed: \(error)"); exit(1) }
+    exit(0)
+
 case "dng":
     // Export one frame as a DNG, byte-identical to what `mcraw4vulkan dng` publishes.
     guard args.count > 1, let id = Int64(args[1]) else {
@@ -1663,6 +1671,11 @@ case "mount":
         else { failures += 1; print("FAILED \(r.id): \(r.note)") }
     }
     exit(failures == 0 ? 0 : 1)
+
+// What the setup window does to make macOS ask about the DNG drive.
+case "drivepermission":
+    do { try LibraryMount.askPermission(); print("the DNG drive can be read · external drives: \(DrivePermission.ask())") }
+    catch { print("✗ \(error)"); exit(1) }
 
 case "unmount":
     if args.contains("--all") {

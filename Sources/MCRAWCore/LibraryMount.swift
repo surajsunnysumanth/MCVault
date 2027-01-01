@@ -9,14 +9,25 @@ import Foundation
 public enum LibraryMount {
     /// Whether the resolved engine has the `dng library` command. Marked in the engine's bundle, because
     /// asking the program would mean starting it before every mount.
-    public static var isSupported: Bool {
+    public static var isSupported: Bool { engineHas(marker) }
+
+    /// Whether the engine mounts with macOS's own NFS client. Otherwise it needs macFUSE.
+    public static var needsNothingInstalled: Bool { isSupported && engineHas(nfsMarker) }
+
+    public static let marker = "mcvault-library-mount"
+    static let nfsMarker = "mcvault-nfs-mount"
+
+    private static func engineHas(_ marker: String) -> Bool {
         guard let engine = Engine.resolve()?.executable, let app = Engine.appBundle(containing: engine)
         else { return false }
         return FileManager.default.fileExists(
             atPath: app.appendingPathComponent("Contents/Resources/\(marker)").path)
     }
 
-    public static let marker = "mcvault-library-mount"
+    /// The server's command. `isServed` finds it by how it begins.
+    static func command(engine: String, root: URL, nfs: Bool) -> [String] {
+        [engine, "dng", "library", "--list", listFile.path, "--mountpoint", root.path] + (nfs ? ["--nfs"] : [])
+    }
 
     static var folder: URL { VaultPaths.dataRoot.appendingPathComponent("library-mount", isDirectory: true) }
     static var listFile: URL { folder.appendingPathComponent("clips.txt") }
@@ -132,6 +143,17 @@ public enum LibraryMount {
         }
     }
 
+    /// Mounts the drive for a moment, so that macOS asks whether MCVault may read it before the first send needs the answer.
+    /// It may be empty. One that is already there stays; the list of clips is left as it is.
+    public static func askPermission() throws {
+        clearIfDead()
+        let was = isMounted()
+        if !was, !FileManager.default.fileExists(atPath: listFile.path) { try write([]) }
+        defer { if !was { _ = Tool.run("/sbin/umount", [MountRegistry.root().path], timeout: 30) } }
+        try start()
+        try waitUntilReady {}
+    }
+
     /// Start the server unless the drive is already there.
     static func start(timeout: TimeInterval = 30) throws {
         let root = MountRegistry.root()
@@ -152,7 +174,7 @@ public enum LibraryMount {
 
         FileManager.default.createFile(atPath: logFile.path, contents: nil)
         let host = Bundle.main.bundlePath.hasSuffix(".app") ? Bundle.main.executablePath.map { [$0, serveFlag] } : nil
-        try launch((host ?? []) + [MountRegistry.engine, "dng", "library", "--list", listFile.path, "--mountpoint", root.path])
+        try launch((host ?? []) + command(engine: MountRegistry.engine, root: root, nfs: needsNothingInstalled))
 
         var check = Date().addingTimeInterval(2)
         let deadline = Date().addingTimeInterval(timeout)
@@ -173,7 +195,7 @@ public enum LibraryMount {
 
     /// Passed to `progress` in place of a file name while macOS waits for the person.
     public static let waitingNote = "If macOS asks about files on a network volume, choose Allow."
-    static let refusedMessage = "macOS does not let MCVault read its DNG drive. In System Settings, open Privacy & "
+    public static let refusedMessage = "macOS does not let MCVault read its DNG drive. In System Settings, open Privacy & "
         + "Security, then Files & Folders, turn on Network Volumes for MCVault, and mount again."
     static let unansweredMessage = "macOS is still waiting for an answer about files on a network volume. "
         + "Choose Allow, then mount again."
@@ -184,8 +206,8 @@ public enum LibraryMount {
     static func isReady(_ log: String?) -> Bool { log?.contains("DNG library mounted:") ?? true }
 
     /// macOS counts the drive as a network volume and asks once whether MCVault may read those. Until the
-    /// person answers, every read of the drive hangs, the server's first one included. The server gives up after
-    /// 20 s and ends once the answer comes, so a late answer needs a new server.
+    /// person answers, every read of the drive hangs, the server's first one included. Over macFUSE the server gives up
+    /// after 20 s and ends once the answer comes, so a late answer needs a new server.
     static func waitUntilReady(noticeAfter: TimeInterval = 2, limit: TimeInterval = 300, step: TimeInterval = 0.1,
                                log: () -> String? = log, isServed: () -> Bool = isServed,
                                list: () -> String = { Tool.run("/bin/ls", [MountRegistry.root().path], timeout: 2) },
@@ -203,6 +225,8 @@ public enum LibraryMount {
             if now.timeIntervalSince(checked) > min(1, noticeAfter) {
                 checked = now
                 if !isServed() {
+                    // The server that needs no macFUSE ends by itself when it is refused.
+                    if log()?.contains("does not allow reading the DNG mount") == true { throw MountRegistry.Err.failed(refusedMessage) }
                     guard restarts < 2 else {
                         throw MountRegistry.Err.failed("The DNG drive did not start: \(MountRegistry.lastLine(of: text ?? ""))")
                     }

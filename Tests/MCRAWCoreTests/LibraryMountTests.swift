@@ -106,6 +106,23 @@ final class LibraryMountTests: XCTestCase {
         XCTAssertNil(wait(log: { nil }).error)
     }
 
+    /// The server that needs no macFUSE ends when macOS refuses it. Starting it again would only ask for the same.
+    func testARefusedServerThatEndedSaysWhatToDo() {
+        var restarts = 0
+        let end = wait(log: { "starting\nError: macOS does not allow reading the DNG mount" }, served: { false }, restart: { restarts += 1 })
+        XCTAssertEqual(end.error, LibraryMount.refusedMessage)
+        XCTAssertEqual(restarts, 0)
+    }
+
+    /// `isServed`, and versions before this one, find the server by how its command begins.
+    func testTheNewMountKeepsTheCommandOthersLookFor() {
+        let root = URL(fileURLWithPath: "/Users/x/MCVault")
+        let old = LibraryMount.command(engine: "/e", root: root, nfs: false), new = LibraryMount.command(engine: "/e", root: root, nfs: true)
+        XCTAssertEqual(new, old + ["--nfs"])
+        XCTAssertTrue(old.joined(separator: " ").contains("dng library --list \(LibraryMount.listFile.path)"))
+        XCTAssertTrue(LibraryMount.isMounted(in: "</tmp/x/dng>:/mcraw4vulkan on /Users/x/MCVault (nfs)", root: root))
+    }
+
     func testAnAnswerInTimeCarriesOn() {
         let began = Date()
         let end = wait(log: { Date().timeIntervalSince(began) > 0.3 ? self.ready : self.asking })

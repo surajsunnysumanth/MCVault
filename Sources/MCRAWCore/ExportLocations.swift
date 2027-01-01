@@ -1,41 +1,48 @@
 import Foundation
 
-/// Where DNG stills and graded movies are written: next to the original clip (the default), or a folder the
-/// owner chose in Settings.
+/// Where stills and graded movies are written: stills in a `Stills` folder beside the clip, movies next to it, unless
+/// the owner chose a folder in Settings.
 ///
 /// Shared through a file in the vault rather than UserDefaults, as the proxy placement is, because the window
 /// and `mcindex` are separate binaries that must write to the same place.
 public enum ExportLocations {
     public enum Kind: String, CaseIterable, Sendable {
-        case dng, movie
+        /// "dng" in the file, from when a still was only a DNG.
+        case still = "dng", movie
     }
 
     public static var settingsURL: URL { VaultPaths.dataRoot.appendingPathComponent("exports.json") }
 
-    /// The chosen folder, or nil for "next to the original".
-    public static func folder(for kind: Kind) -> URL? {
-        guard let data = try? Data(contentsOf: settingsURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let path = json[kind.rawValue] as? String, !path.isEmpty else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
+    static var settings: [String: Any] {
+        (try? Data(contentsOf: settingsURL)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
     }
 
-    /// Choose a folder, or nil to go back to next to the original.
-    public static func setFolder(_ url: URL?, for kind: Kind) {
+    static func change(_ edit: (inout [String: Any]) -> Void) {
         try? FileManager.default.createDirectory(at: VaultPaths.dataRoot, withIntermediateDirectories: true)
-        var json = (try? Data(contentsOf: settingsURL))
-            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
-        json[kind.rawValue] = url?.standardizedFileURL.path ?? ""
+        var json = settings
+        edit(&json)
         if let data = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: settingsURL)
         }
     }
 
+    /// The chosen folder, or nil for beside the original.
+    public static func folder(for kind: Kind) -> URL? {
+        guard let path = settings[kind.rawValue] as? String, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
+    /// Choose a folder, or nil for beside the original.
+    public static func setFolder(_ url: URL?, for kind: Kind) {
+        change { $0[kind.rawValue] = url?.standardizedFileURL.path ?? "" }
+    }
+
     /// Where an export of the clip at `clipPath` goes. The chosen folder when it can be written to (it is
-    /// created if missing, so a folder on a connected drive comes back after it is emptied); otherwise next
-    /// to the clip, with `fellBack` set so the caller can say why the file is not where it was asked to be.
+    /// created if missing, so a folder on a connected drive comes back after it is emptied); otherwise beside
+    /// the clip, with `fellBack` set so the caller can say why the file is not where it was asked to be.
     public static func directory(for kind: Kind, clipPath: String) -> (url: URL, fellBack: Bool) {
-        let beside = URL(fileURLWithPath: clipPath).deletingLastPathComponent()
+        var beside = URL(fileURLWithPath: clipPath).deletingLastPathComponent()
+        if kind == .still { beside.appendPathComponent("Stills", isDirectory: true) }
         guard let chosen = folder(for: kind) else { return (beside, false) }
         if isUsable(chosen) { return (chosen, false) }
         return (beside, true)

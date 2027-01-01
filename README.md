@@ -140,7 +140,8 @@ signed locally but not notarised, which needs a paid Apple developer account. Cl
 macOS 15 or later, go to **System Settings → Privacy & Security** and choose **Open Anyway**; on macOS 14, right-click
 the app and choose **Open**. It will launch normally from then on.
 
-The decoder that RAW clips need comes inside the app, so there is nothing else to install before they play.
+The first time it opens, a short setup window asks where your footage is and offers the few extras. Everything needed to play, export and mount
+RAW, log and ordinary movies comes inside the app.
 
 <details>
 <summary>Building from source (for the curious)</summary>
@@ -153,9 +154,9 @@ cd MCVault
 ./scripts/bundle-app.sh
 ```
 
-A copy built this way has no decoder inside, and **Settings** (`⌘,`) offers to install the official one. Live scrubbing and
-the single drive need the modified one: unpack its source from the [release](../../releases/latest) and see
-`scripts/build-decoder.sh`.
+A copy built this way has no decoder or ffmpeg inside, and **Settings** (`⌘,`) offers to install them. Live scrubbing and
+mounting without macFUSE need the modified decoder: unpack its source from the [release](../../releases/latest) and see
+`scripts/build-decoder.sh` and `scripts/build-ffmpeg.sh`.
 
 </details>
 
@@ -170,7 +171,7 @@ the single drive need the modified one: unpack its source from the [release](../
   Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
   straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app. They need
-  [FUSE-T](https://www.fuse-t.org/), installed separately. Mounting RAW clips needs [macFUSE](https://macfuse.github.io/).
+  [FUSE-T](https://www.fuse-t.org/), installed separately.
 - Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.

@@ -112,6 +112,7 @@ public enum MLVMounts {
     /// records what it did. Returns one entry per folder.
     public static func mount(clips: [(path: String, volume: String)]) throws -> [Mount] {
         guard let helper = MLV.helperURL() else { throw Err.helperMissing }
+        defer { LocalSound.settle(restore: true) }
 
         var groups: [String: [String]] = [:]
         var volumes: [String: String] = [:]
@@ -144,7 +145,7 @@ public enum MLVMounts {
                     }
                     // The mount is ours but was created for a smaller selection. Remount at the same path
                     // with the union, so a shoot never grows a second, differently-named mount.
-                    let report = unmount(existing)
+                    let report = take(existing)
                     guard report.unmounted else { throw Err.mountFailed(report.message) }
                     stemsToServe = union
                 } else {
@@ -265,6 +266,11 @@ public enum MLVMounts {
     /// The helper runs `/bin/umount`, which blocks indefinitely on a wedged FUSE mount. `Tool.run` bounds it
     /// and kills the child, so an unmount that cannot complete becomes a report instead of a hung window.
     public static func unmount(_ mount: Mount) -> Report {
+        defer { LocalSound.settle(restore: false) }
+        return take(mount)
+    }
+
+    private static func take(_ mount: Mount) -> Report {
         if mount.external {
             return Report(unmounted: false, holders: [],
                           message: "\(mount.displayName) is mounted by another app. Unmount it there.")

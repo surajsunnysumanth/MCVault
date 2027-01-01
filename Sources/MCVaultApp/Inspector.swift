@@ -7,7 +7,7 @@ import SwiftUI
 // Aperture (`design/overhaul/aperture/01-grid.html`, `04-bulk.html`). One clip: a viewfinder preview (crop
 // marks, centre cross, dashed safe area, OSD corners for format, fps, timecode and ISO), a lens-barrel ruler
 // generated from the clip's real frame count and fps with an orange playhead, the transport, then the clip
-// tools (rotate, expanded player, DNG still, proxy), the title, four recessed readouts, Review and Organise,
+// tools (rotate, expanded player, still, proxy), the title, four recessed readouts, Review and Organise,
 // and only then the mono data list. Pinned below the scroll: orange Send to Resolve labelled with *how* it
 // will send, Mount and Reveal; while more of the panel is below the fold, its foot fades and names the next
 // block. Several clips: the viewfinder becomes a small true-aspect contact sheet of the selection with the
@@ -669,7 +669,7 @@ private struct ClipPanel: View {
             DataRow(key: "Shot", value: InspectorFormat.shot(clip))
             if clip.kind == .mcraw, let look = model.activeUserLookName {
                 DataRow(key: "LUT", value: look, aside: "PLAYBACK ONLY")
-                    .hint("Previews play through this LUT. Posters, DNG stills, proxies and Resolve keep the standard picture.")
+                    .hint("Previews play through this LUT, and saved pictures show it. Posters, DNGs, proxies and Resolve keep the standard picture.")
             }
             DataRow(key: clip.kind == .movie ? "Resolution" : "Sensor", value: model.res(clip))
             if clip.kind == .mlv {
@@ -1127,9 +1127,9 @@ private struct ToolKeys: View {
                 model.rotateSelection(turns: 1)
             }
             HStack(alignment: .top, spacing: 0) {
-            HWKey(icon: .still, name: "Save a DNG still", short: "Still",
-                  help: many ? "Choose one clip to save a still from it" : noRawReason ?? "Capture this frame as a full-frame DNG",
-                  tone: .tileStill) { model.exportDNG(clip) }
+            HWKey(icon: .still, name: "Save a still", short: "Still",
+                  help: many ? "Choose one clip to save a still from it" : noRawReason ?? StillExport.Choice.stored().help,
+                  tone: .tileStill) { model.saveStill(clip) }
                 .disabled(many || offline || noRawReason != nil)
             HWKey(icon: .proxy, name: "Make proxies", short: "Proxy", keys: "⇧⌘P",
                   help: noProxyReason ?? "Make a proxy of \(what): ready to post, or matching the raw", tone: .tileProxy) {
@@ -1595,7 +1595,7 @@ private struct SelectionSheet: View {
 
 // MARK: - Actions
 
-/// The confirmation a DNG still leaves — in the inspector's pinned dock, in view however far the panel is
+/// The confirmation a still leaves — in the inspector's pinned dock, in view however far the panel is
 /// scrolled, and in the expanded player: what was written, where it went, and a way to reveal it.
 struct DNGNoticeBar: View {
     let notice: DNGNotice
@@ -1637,7 +1637,7 @@ struct DNGNoticeBar: View {
     }
 }
 
-/// Pinned at the foot of the panel: the main key, and what the last DNG still left.
+/// Pinned at the foot of the panel: the main key, and what the last still left.
 private struct ActionsDock: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel

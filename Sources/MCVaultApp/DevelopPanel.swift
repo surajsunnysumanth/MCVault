@@ -459,9 +459,9 @@ struct DevelopPanel: View {
                              : "Copy this grade, then paste it on another clip here, or on a selection in the library.")
                     }
 
-                    Text(develop.input.map { "Graded from the \($0.transferName) file as recorded. There is no raw data left for a DNG still." }
-                         ?? "A DNG still carries this grade: white balance and exposure as raw tags every developer reads, "
-                         + "the other sliders as Lightroom / Camera Raw settings. The raw data is untouched.")
+                    Text(develop.input.map { "Graded from the \($0.transferName) file as recorded. There is no raw data left for a DNG." }
+                         ?? "A still saves the picture you see. Its DNG keeps the raw data and carries white balance and exposure for every "
+                         + "developer, and the other sliders for Lightroom and Camera Raw. A DNG cannot hold a film or a LUT.")
                         .font(Theme.Typography.system(11.5))
                         .foregroundStyle(HW.ink2)
                         .fixedSize(horizontal: false, vertical: true)

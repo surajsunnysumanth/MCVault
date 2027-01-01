@@ -298,27 +298,6 @@ public enum ResolveSend {
         return nil
     }
 
-    /// A fresh WAV for an MLV, independent of whatever a live mount is serving. A mount made by an older
-    /// helper keeps its old, short WAV until it is restarted; the send must not reuse that. The cache key
-    /// carries the clip's mtime and the helper's build time, so an update or a re-recorded clip refreshes.
-    static func cachedAudio(for clip: Clip) -> String? {
-        guard let helper = MLV.helperURL() else { return nil }
-        let fm = FileManager.default
-        let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".mcvault/audio")
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let helperStamp = ((try? fm.attributesOfItem(atPath: helper.path))?[.modificationDate] as? Date)
-            .map { Int($0.timeIntervalSince1970) } ?? 0
-        let out = dir.appendingPathComponent("\(clip.id)-\(Int(clip.mtime))-\(helperStamp).wav")
-        if let size = (try? fm.attributesOfItem(atPath: out.path))?[.size] as? NSNumber, size.intValue > 44 {
-            return out.path
-        }
-        _ = Tool.run(helper.path, ["wav", clip.path, "--out", out.path], timeout: 120)
-        if let size = (try? fm.attributesOfItem(atPath: out.path))?[.size] as? NSNumber, size.intValue > 44 {
-            return out.path
-        }
-        return nil
-    }
-
     /// How long a still holds on the timeline: one second at the send's rate, never a zero-frame clip.
     public static func stillFrames(fps: Double) -> Int { max(1, Int(fps.rounded())) }
 
@@ -427,7 +406,7 @@ public enum ResolveSend {
                 height = max(height, Int((Double(clip.height) * zoomY).rounded()))
                 items.append(Item(name: stem, route: .dngSequence, pattern: sequence.pattern, path: nil,
                                   start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
-                                  audio: cachedAudio(for: clip) ?? sequence.audio,
+                                  audio: LocalSound.magicLantern(clip) ?? sequence.audio,
                                   zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
                 items[items.count - 1].source = clip.path
@@ -443,7 +422,8 @@ public enum ResolveSend {
                 height = max(height, Int((Double(clip.height) * zoomY).rounded()))
                 items.append(Item(name: stem, route: .dngSequence, pattern: sequence.pattern, path: nil,
                                   start: sequence.firstIndex, end: sequence.firstIndex + clip.numFrames - 1,
-                                  audio: sequence.audio, zoomX: zoomX, zoomY: zoomY,
+                                  audio: sequence.audio.map { LocalSound.copy($0, mount: point.lastPathComponent, mtime: clip.mtime) },
+                                  zoomX: zoomX, zoomY: zoomY,
                                   fps: fps, rotation: rotation))
                 items[items.count - 1].source = clip.path
 

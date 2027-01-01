@@ -1,9 +1,9 @@
 import CryptoKit
 import Foundation
 
-/// Free command-line tools MCVault calls but does not carry, and installing them into its own folder.
+/// Free command-line tools MCVault calls, and installing them into its own folder.
 ///
-/// A Mac without Homebrew has neither. Each is fetched from the people who build it, at one fixed version whose SHA-256 is
+/// A released MCVault has ffmpeg inside (`Tool.find`); one built without it, and adb always, can be installed here. Each is fetched from the people who build it, at one fixed version whose SHA-256 is
 /// written here, so what gets installed is the file MCVault was tested with and nothing else. No password, and nothing
 /// outside `~/.mcvault/Tools`. A copy that is already on the Mac is used first.
 public enum Toolkit: String, CaseIterable, Sendable {

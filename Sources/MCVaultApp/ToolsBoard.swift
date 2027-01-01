@@ -39,17 +39,19 @@ struct ToolsBoard: View {
     @State private var copied = false
     @State private var iPhone = IPhone.isAvailable
     @State private var macFUSE = bare ? nil : MCRAW4Vulkan.installedMacFuseVersion()
-    @State private var fuseT = !bare && FileManager.default.fileExists(atPath: "/usr/local/lib/libfuse-t.dylib")
+    @State private var fuseT = hasFuseT
 
     /// See `Tool.find`.
     private static let bare = getenv("MCVAULT_BARE_MAC") != nil
     private static let macFUSEPage = URL(string: "https://github.com/macfuse/macfuse/releases/tag/macfuse-\(MCRAW4Vulkan.requiredMacFuse)")!
-    private static let fuseTPage = URL(string: "https://www.fuse-t.org")!
-    private static let adbTerms = URL(string: "https://developer.android.com/studio/terms")!
-    private static let brew = "brew install libimobiledevice"
+    static var hasFuseT: Bool { !bare && FileManager.default.fileExists(atPath: "/usr/local/lib/libfuse-t.dylib") }
+    static let fuseTPage = URL(string: "https://www.fuse-t.org")!
+    static let adbTerms = URL(string: "https://developer.android.com/studio/terms")!
+    static let brew = "brew install libimobiledevice"
 
     private func shown(_ tool: Toolkit) -> Bool { !tool.isInstalled || shelf.fresh.contains(tool) }
-    private var mounts: Bool { macFUSE == MCRAW4Vulkan.requiredMacFuse }
+    private let mountsAlone = LibraryMount.needsNothingInstalled
+    private var mounts: Bool { mountsAlone || macFUSE == MCRAW4Vulkan.requiredMacFuse }
 
     var body: some View {
         let own = Toolkit.allCases.filter(shown)

@@ -502,12 +502,9 @@ struct ExpandedPlayerSheet: View {
             zoomPicker
             if develops || clip.kind == .mcraw {
                 HStack(spacing: 0) {
-                    if clip.kind == .mcraw {
-                        HWKey(icon: .still, name: "Save a DNG still",
-                              help: model.develop.grade.isDefault || model.develop.clipId != clip.id
-                                  ? "The frame on screen as a full-frame DNG, saved where Settings says"
-                                  : "The frame on screen as a full-frame DNG carrying this grade, saved where Settings says",
-                              tone: .tileStill, width: 48) { model.exportDNG(clip, frame: live.currentFrame) }
+                    if clip.kind == .mcraw || media == .live {
+                        HWKey(icon: .still, name: "Save a still", help: StillExport.Choice.stored().help,
+                              tone: .tileStill, width: 48) { model.saveStill(clip, frame: live.currentFrame) }
                             .disabled(model.isOffline(clip))
                     }
                     if develops {

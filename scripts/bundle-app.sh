@@ -71,6 +71,15 @@ if [ -d "$ENGINE" ]; then
 else
     echo "• note: no decoder at $ENGINE — this copy will offer to install the official one. Not for a release."
 fi
+# ffmpeg and ffprobe, separate programs under the LGPL, built by scripts/build-ffmpeg.sh. Their source archive has to be on
+# the same release page.
+if [ -x "$ROOT/build/ffmpeg/ffmpeg" ] && [ -x "$ROOT/build/ffmpeg/ffprobe" ]; then
+    cp "$ROOT/build/ffmpeg/ffmpeg" "$ROOT/build/ffmpeg/ffprobe" "$DEST/Contents/Helpers/"
+    cp "$ROOT/build/ffmpeg/LICENSE.txt" "$DEST/Contents/Resources/ffmpeg-LICENSE.txt"
+    cp "$ROOT/build/ffmpeg/BUILD.txt" "$DEST/Contents/Resources/ffmpeg-BUILD.txt"
+else
+    echo "• note: no ffmpeg in build/ffmpeg — this copy will offer to install it. Not for a release."
+fi
 cp "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/Contents/Resources/THIRD-PARTY-NOTICES.md"
 # Every program inside has to run where the app does. A helper built with no target takes this Mac's own version; for
 # mlvhelper, build with MACOSX_DEPLOYMENT_TARGET=14.0 make.
@@ -118,10 +127,9 @@ PLIST
 # each rebuild when it asks about disk access.
 echo "• signing (ad-hoc)"
 # A helper executable is nested code: sign it first, then the bundle that seals it.
-codesign --force --sign - --timestamp=none "$DEST/Contents/Helpers/mcvault-ofx" 2>&1 | sed 's/^/    /'
-if [ -f "$DEST/Contents/Helpers/mlvhelper" ]; then
-    codesign --force --sign - --timestamp=none "$DEST/Contents/Helpers/mlvhelper" 2>&1 | sed 's/^/    /'
-fi
+for f in "$DEST"/Contents/Helpers/*; do
+    codesign --force --sign - --timestamp=none "$f" 2>&1 | sed 's/^/    /'
+done
 codesign --force --sign - --timestamp=none "$DEST" 2>&1 | sed 's/^/    /'
 codesign --verify --deep --strict "$DEST" && echo "    signature ok"
 

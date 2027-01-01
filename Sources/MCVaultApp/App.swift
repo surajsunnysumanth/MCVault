@@ -71,6 +71,9 @@ struct MCVaultApp: App {
         .defaultSize(width: AppRoot.defaultSize.width, height: AppRoot.defaultSize.height)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing: .help) {
+                Button("Set Up MCVault…") { model.showSetup = true }
+            }
             CommandGroup(after: .newItem) {
                 Button("Catalogue a Drive or Folder…") { model.catalogueFolder() }
                     .keyboardShortcut("o")
@@ -198,6 +201,8 @@ struct AppRoot: View {
         LibraryView(model: model)
             .frame(minWidth: Self.minimumSize.width, minHeight: Self.minimumSize.height)
             .sheet(isPresented: $model.showSettings) { SettingsSheet(model: model).apertureSheet() }
+            .sheet(isPresented: $model.showSetup) { SetupSheet(model: model).apertureSheet() }
+            .onAppear { if !AppSnapshot.active, SetupSheet.isDue(library: model.allClips.count) { model.showSetup = true } }
             .sheet(isPresented: $model.showProxy) { ProxySheet(model: model).apertureSheet() }
     }
 }
@@ -838,6 +843,7 @@ final class LibraryModel: ObservableObject {
     /// that honours it, so it cannot re-scroll on an unrelated redraw.
     @Published var scrollRequest: Int64?
     @Published var showSettings = false
+    @Published var showSetup = false
     @Published var showProxy = false
     @Published var expandedPlayer: ExpandedPlayerRequest?
     @Published var dngNotice: DNGNotice?
@@ -1548,9 +1554,13 @@ final class LibraryModel: ObservableObject {
         let refs = allClips.compactMap {
             MountRegistry.ClipRef(clipPath: $0.path, id: $0.id, frames: $0.numFrames)
         }
+        let lantern = Dictionary(allClips.filter { $0.kind == .mlv }.map { ($0.id, $0.path) }, uniquingKeysWith: { a, _ in a })
         Task { @MainActor in
-            let (died, points) = await Task.detached(priority: .userInitiated) {
-                (LibraryMount.clearIfDead(), MountRegistry.points())
+            let (died, points) = await Task.detached(priority: .userInitiated) { () -> (Bool, (live: Set<String>, all: [URL])) in
+                let died = LibraryMount.clearIfDead()
+                // Also after a restart of the Mac, or a drive ejected in Finder.
+                LocalSound.settle(restore: false, clips: lantern)
+                return (died, MountRegistry.points())
             }.value
             if died {
                 self.notice = LibraryMount.diedMessage
@@ -2596,49 +2606,6 @@ final class LibraryModel: ObservableObject {
     /// Last transient message, shown in the status bar. Separate from `problems`, which reads as errors.
     @Published var notice: String? {
         didSet { if notice != oldValue { noticeIsProblem = false } }
-    }
-
-    /// Export a still as a full-frame DNG. The frame is 1-based on the mount; pass the player's 0-based
-    /// current frame when exporting from the expanded viewer, otherwise the inspector preview supplies it.
-    func exportDNG(_ clip: Clip, frame: Int? = nil) {
-        if clip.kind == .mlv {
-            let message = "MLV stills come from Resolve once the clip is mounted as a DNG sequence."
-            notice = message
-            noticeIsProblem = true
-            dngNotice = DNGNotice(clipID: clip.id, message: "DNG still not created",
-                                  detail: message, url: nil, isError: true)
-            return
-        }
-        guard playable(clip), needsRawFrames(clip, for: "export a DNG from") else { return }
-        let shown = frame ?? (previewClipId == clip.id ? (livePreview?.currentFrame ?? 0) : 0)
-        let frameNumber = max(1, shown + 1)
-        let catalog = self.catalog
-        // The clip's grade travels with the still (white balance and exposure as raw tags, the rest as
-        // Lightroom settings). Develop's pending edit is saved first so the file matches the screen.
-        if develop.clipId == clip.id { develop.flushSave() }
-        let grade = ((try? catalog?.grade(fingerprint: clip.fingerprint)) ?? nil) ?? Grade()
-        Task { @MainActor in
-            do {
-                let (url, baked) = try await Task.detached(priority: .userInitiated) {
-                    let url = try DNGExport.export(clipID: clip.id, path: clip.path, frame: frameNumber, catalog: catalog)
-                    let baked = grade.isDefault ? nil : try DNGGrade.apply(grade, to: url)
-                    return (url, baked)
-                }.value
-                let graded = baked.map { " · graded: \($0.line)" } ?? ""
-                    + (ExportLocations.directory(for: .dng, clipPath: clip.path).fellBack
-                       ? " · export folder not available, saved next to the clip" : "")
-                notice = "DNG saved → \(url.lastPathComponent)\(graded)"
-                noticeIsProblem = false
-                dngNotice = DNGNotice(clipID: clip.id, message: baked == nil ? "DNG still saved" : "Graded DNG still saved",
-                                      detail: url.path + graded, url: url, isError: false)
-            } catch {
-                let message = "DNG export failed: \(error)"
-                notice = message
-                noticeIsProblem = true
-                dngNotice = DNGNotice(clipID: clip.id, message: "DNG export failed",
-                                      detail: "\(error)", url: nil, isError: true)
-            }
-        }
     }
 
     func reveal(_ clip: Clip) {

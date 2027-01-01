@@ -10,12 +10,17 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - Thumbnails of clips without a grade show the Rec.709 picture that plays, not a flat or muted one. Existing ones are made
   again in the background.
 - **Move and copy MotionCam's files too**: choose whether links and MCRAW MOVs go along with their clips.
+- **Stills as pictures**: the Still key saves a JPG or PNG of what you see, film and LUT included, and the raw DNG with it.
+  They go to a `Stills` folder beside the clip. You can choose another place in Settings.
 - **In and out points**: `I` and `O` mark the part you want. Playback, exports and Resolve timelines follow it.
 - **Trim RAW clips** to their in and out points, as a smaller `.mcraw` with every frame copied and checked.
 - **Remove duplicates and links**: keep either the MCRAW or the MCRAW MOV of a recording, compared in full first.
 - **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
-- **Install what is missing from Settings**: a new Mac can add ffmpeg (log clips, movies, proxies) and adb (Android phones)
-  with one click each, and is shown where to get the rest.
+- **Setup window**: on a new Mac, MCVault opens with four short pages for your footage, the permissions macOS asks for, phones
+  and Resolve. Every page can be skipped. It is also in the Help menu.
+- **Far less to install**: ffmpeg comes with the app, and mounting DNG frames no longer needs macFUSE or a restart. adb for
+  Android phones installs with one click. iPhones and Magic Lantern clips still need a free tool each, and MCVault shows where to
+  get it.
 - **Fixed:** RAW clips no longer need ffmpeg to play, and proxies use the decoder inside the app.
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
@@ -25,6 +30,8 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **One drive for all mounted clips**, in a `MCVault` folder in your home folder. Quicker for large batches, and mounting by Resolve project or timeline. MCVault says
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.
+- **Fixed:** the sound of mounted clips no longer goes silent in Resolve after the clips were unmounted and mounted again. It plays from a
+  copy on the Mac, which is deleted when you unmount and put back when you mount.
 - Settings has three pages, and remembers how RAW clips usually open in Resolve.
 - **Fixed:** portrait movies no longer arrive in Resolve lying on their side.
 - **Fixed:** the Magic Lantern reader is built for macOS 14 and later, like the rest of the app.

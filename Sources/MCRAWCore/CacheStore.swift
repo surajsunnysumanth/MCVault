@@ -23,6 +23,9 @@ public enum VaultPaths {
     public static var luts: URL { dataRoot.appendingPathComponent("luts") }
     public static var moves: URL { dataRoot.appendingPathComponent("moves.json") }
     public static var offloads: URL { dataRoot.appendingPathComponent("offloads") }
+    /// Sound that Resolve projects play from while their clips are mounted (see `LocalSound`).
+    public static var sound: URL { dataRoot.appendingPathComponent("sound") }
+    public static var magicLanternSound: URL { dataRoot.appendingPathComponent("audio") }
 
     struct Config: Codable { var cacheRoot: String? }
 

@@ -1,22 +1,34 @@
 <!--
 Not released yet. Remove this comment when publishing.
-The release includes our changed decoder (scripts/build-decoder.sh). GPLv3: attach
-build/decoder/mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz to the same release page.
+The release includes our changed decoder (scripts/build-decoder.sh, GPLv3) and ffmpeg (scripts/build-ffmpeg.sh, LGPL).
+Attach both sources to the same release page: build/decoder/mcraw4vulkan-0.9.8-mcvault.2-source.tar.gz and
+build/ffmpeg/ffmpeg-9.1.tar.xz.
 -->
 # MCVault 0.9.0
 
-Film stocks inside MCVault, in and out points, scrubbing that follows your hand, and a faster way to get RAW clips into
-Resolve.
+Film stocks inside MCVault, in and out points, scrubbing that follows your hand, a faster way to get RAW clips into
+Resolve, and much less to install.
+
+## Setting up
+
+- **A setup window for a new Mac.** Four short pages: where your footage is, the permissions macOS asks for, phones, and
+  Resolve. You can skip any of them. It opens by itself once, and is in the Help menu after that.
+- **No macFUSE.** Mounting RAW clips as DNG frames now uses the file sharing built into macOS. There is nothing to install, no
+  system extension to approve and no restart. If you have macFUSE, MCVault no longer uses it.
+- **ffmpeg comes with the app**, so log clips, movies and proxies work at once. It does not read AV1 movies, which
+  cameras and phones rarely record.
 
 ## Film and grade
 
 - **Film.** With the [Spektrafilm](https://spektrafilm.114c.de) plug-in installed, Develop can put a clip on a film
   stock and print, with halation, grain and diffusion if you want them. The film shows in playback, on graded thumbnails
-  and in exported movies, and can go along to Resolve. It is not carried into proxies or DNG stills.
+  and in exported movies, and can go along to Resolve. Stills show it in their JPG or PNG. It is not carried into proxies or DNGs.
   It needs Spektrafilm 0.6 or later.
 - **Standard, Film or LUT for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
   try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
   follow the library's LUT.
+- **Stills as pictures.** The Still key saves a JPG or PNG of what you see, film and LUT included, and the raw DNG with it. They go
+  to a `Stills` folder beside the clip, or a place you choose in Settings.
 - **Reset Grade** is in the right-click menu, for one clip or a whole selection. **Undo Grade Change** puts the grades back.
 - **Thumbnails in Rec.709.** Clips without a grade used to have a muted thumbnail, and log movies a flat one. They now show
   the Rec.709 picture. MCVault makes your existing thumbnails again in the background, starting with the clips on screen;
@@ -105,6 +117,8 @@ Resolve.
   built for a newer macOS.
 - Halation, grain and diffusion are heavy. MCVault switches the player to half size when one is on; exports are always
   full size, and slower.
+- **Fixed:** the sound of mounted clips no longer goes silent in Resolve after they were unmounted and mounted again. It plays
+  from a copy on your Mac, which is deleted when you unmount and put back when you mount.
 - **Fixed:** portrait movies no longer arrive in Resolve lying on their side.
 - The plug-ins are made by others and installed separately. Settings shows which are present and where to get them.
 - An export stops and says why if its LUT or film plug-in is missing, rather than leaving the look out.
@@ -123,13 +137,10 @@ MCVault is signed locally but not notarised, so macOS warns you the first time y
 - **On macOS 15 or later**, go to System Settings → Privacy & Security, scroll down and choose **Open Anyway**.
 - **On macOS 14**, right-click the app and choose **Open**.
 
-After that it opens normally, and RAW clips play. Everything else a new Mac may lack is listed in **Settings → App and
-plug-ins → Tools to add**:
+After that it opens normally, and RAW, log and ordinary movies play, export and mount. Only these need something more, and
+both the setup window and **Settings → App and plug-ins → Tools to add** show what is missing:
 
-- **ffmpeg**, for log clips, other movies and proxies, and **adb**, for Android phones, install there with one click. They go in
-  MCVault's own folder and need no password.
-- **macFUSE 5.4.0**, for mounting DNG frames. Get [this version](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.4.0);
-  the newer 5.5.0 does not work yet. Then turn on its File System Extension in System Settings.
+- **adb**, for Android phones, installs with one click. It goes in MCVault's own folder and needs no password.
 - [FUSE-T](https://www.fuse-t.org/), for Magic Lantern clips.
 - **libimobiledevice**, for iPhones: `brew install libimobiledevice`, with [Homebrew](https://brew.sh).
 
@@ -138,4 +149,5 @@ Send to Resolve needs DaVinci Resolve Studio.
 Requirements: Apple silicon, macOS 14 or later.
 
 The decoder inside MCVault is a separate program under the GPL-3.0 licence. Its complete source is attached to this
-release as **mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz**. Please report problems with it to MCVault, not to its author.
+release as **mcraw4vulkan-0.9.8-mcvault.2-source.tar.gz**. Please report problems with it to MCVault, not to its author.
+FFmpeg 9.1 is included too, unchanged, as separate programs under the LGPL 2.1. Its source is attached as **ffmpeg-9.1.tar.xz**.

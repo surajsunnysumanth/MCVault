@@ -8,18 +8,20 @@
 #
 #   MCRAW4VULKAN_SOURCE  our changed source, a clean git checkout (default ../mcraw4vulkan)
 #   MCRAW4VULKAN_BASE    the official 0.9.8 app, unchanged: its libraries, licences and other programs are used as they are
+#   MCRAW4VULKAN_TEST    a folder to build a test copy into instead. Takes uncommitted changes, makes no source
+#                        archive, and is never for a release
 set -eu
 
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
-VERSION="0.9.8-mcvault.1"
+VERSION="0.9.8-mcvault.2"
 SOURCE=$(cd "${MCRAW4VULKAN_SOURCE:-$ROOT/../mcraw4vulkan}" && pwd)
 BASE="${MCRAW4VULKAN_BASE:-$ROOT/build/decoder-base/mcraw4vulkan-0.9.8.app}"
-OUT="$ROOT/build/decoder"
+OUT="${MCRAW4VULKAN_TEST:-$ROOT/build/decoder}"
 APP="$OUT/mcraw4vulkan.app"
 
 # The program and the published source have to be the same thing.
-[ -z "$(git -C "$SOURCE" status --porcelain)" ] || { echo "✗ $SOURCE has uncommitted changes"; exit 1; }
+[ -n "${MCRAW4VULKAN_TEST:-}" ] || [ -z "$(git -C "$SOURCE" status --porcelain)" ] || { echo "✗ $SOURCE has uncommitted changes"; exit 1; }
 grep -q "$VERSION" "$SOURCE/MODIFICATIONS.md" || { echo "✗ MODIFICATIONS.md does not name $VERSION"; exit 1; }
 codesign --verify --deep --strict "$BASE" || { echo "✗ $BASE is not the official app as published"; exit 1; }
 COMMIT=$(git -C "$SOURCE" rev-parse HEAD)
@@ -44,6 +46,7 @@ fi
 RESOURCES="$APP/Contents/Resources"
 cp "$SOURCE/MODIFICATIONS.md" "$RESOURCES/legal/MODIFICATIONS.md"
 echo "Serves many clips from one mount: mcraw4vulkan dng library" > "$RESOURCES/mcvault-library-mount"
+echo "Mounts without macFUSE: mcraw4vulkan dng library --nfs" > "$RESOURCES/mcvault-nfs-mount"
 {
     echo "Modified version $VERSION, made for MCVault. Not an official release: see legal/MODIFICATIONS.md."
     echo "Contents/Helpers/mcraw4vulkan-macos is changed and is arm64 only. Everything else is as in the official 0.9.8."
@@ -63,6 +66,8 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Inf
 codesign --force --sign - --timestamp=none "$APP/Contents/Helpers/mcraw4vulkan-macos" 2>&1 | sed 's/^/    /'
 codesign --force --sign - --timestamp=none "$APP" 2>&1 | sed 's/^/    /'
 codesign --verify --deep --strict "$APP" && echo "    signature ok"
+
+[ -z "${MCRAW4VULKAN_TEST:-}" ] || { echo "• test copy, without a source archive: $OUT"; exit 0; }
 
 echo "• source archive"
 rm -f "$OUT"/mcraw4vulkan-*-source.tar.gz

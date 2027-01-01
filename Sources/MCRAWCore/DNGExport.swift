@@ -69,30 +69,18 @@ public enum DNGExport {
         guard frame >= 1, frame <= all.count else { throw Failure.noSuchFrame(frame, all.count) }
 
         let source = all[frame - 1]
-        let stem = mounted.mountPoint.lastPathComponent.components(separatedBy: "__").first
-            ?? source.deletingPathExtension().lastPathComponent
-        let target = destination ?? defaultDestination(clipPath: path, name: "\(stem)_\(String(format: "%04d", frame))")
+        let target = destination ?? StillExport.outputs(clipPath: path, frame: frame, choice: .init(picture: nil))["dng"]!
 
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         if FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.removeItem(at: target) }
         do {
             try FileManager.default.copyItem(at: source, to: target)
+            // The frames on the drive are read-only. The copy is the person's own.
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
         } catch {
             throw Failure.writeFailed("\(target.path): \(error.localizedDescription)")
         }
         return target
-    }
-
-    /// The folder chosen in Settings, else next to the clip, because that is where a photographer looks for
-    /// it. Falls back to ~/Pictures/MCVault DNG when the volume is read-only (dataless cloud folders refuse
-    /// writes).
-    static func defaultDestination(clipPath: String, name: String) -> URL {
-        let folder = ExportLocations.directory(for: .dng, clipPath: clipPath).url
-        if FileManager.default.isWritableFile(atPath: folder.path) {
-            return folder.appendingPathComponent(name + ".dng")
-        }
-        let fallback = URL(fileURLWithPath: NSString(string: "~/Pictures/MCVault DNG").expandingTildeInPath)
-        return fallback.appendingPathComponent(name + ".dng")
     }
 }

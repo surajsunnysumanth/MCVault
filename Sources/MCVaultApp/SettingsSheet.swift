@@ -21,7 +21,8 @@ struct SettingsSheet: View {
     @State private var report: CacheReport?
     @State private var busy = false
     @State private var message = ""
-    @State private var dngFolder = ExportLocations.folder(for: .dng)
+    @State private var stillFolder = ExportLocations.folder(for: .still)
+    @State private var still = StillExport.Choice.stored()
     @State private var movieFolder = ExportLocations.folder(for: .movie)
     @State private var proxyStorage = ProxyBuilder.storage()
     @State private var dumpFrames = UserDefaults.standard.bool(forKey: "dumpFrames")
@@ -72,8 +73,15 @@ struct SettingsSheet: View {
 
     private var exports: some View {
         Board(title: "Exports") {
-            location(title: "DNG stills", kind: .dng, folder: $dngFolder, first: true,
-                     besideNote: "In the clip's folder, as <clip>_<frame>.dng")
+            location(title: "Stills", kind: .still, folder: $stillFolder, first: true,
+                     besideNote: "A Stills folder beside each clip")
+            BoardRow(title: "Picture", detail: "What you see, with its grade and film") {
+                ApertureSegmented(options: [(StillExport.Picture.jpg, "JPG"), (.png, "PNG"), (nil, "None")] as [(StillExport.Picture?, String)],
+                                  selection: $still.picture, height: 28, segmentWidth: 62)
+            }
+            BoardRow(title: "DNG", detail: "The raw frame. Cannot hold a film or a LUT") {
+                ApertureSegmented(options: [(true, "Save"), (false, "None")], selection: $still.dng, height: 28, segmentWidth: 94)
+            }
             location(title: "Graded movies", kind: .movie, folder: $movieFolder,
                      besideNote: "In the clip's folder, as <clip>_graded.mov")
             BoardRow(title: "Proxies", detail: proxyStorage == .beside ? "A Proxies folder beside each clip" : ProxyBuilder.store.path) {
@@ -82,8 +90,13 @@ struct SettingsSheet: View {
                                                      set: { proxyStorage = $0; ProxyBuilder.setStorage($0) }),
                                   height: 28, segmentWidth: 94)
             }
+            .onChange(of: still) { old, new in
+                // A still is always something: switching the last one off switches the other on.
+                if new.picture == nil, !new.dng { still = old.dng ? .init(picture: .jpg, dng: false) : .init(picture: nil, dng: true) }
+                else { new.store() }
+            }
         } note: {
-            Text("If a chosen folder’s drive is unplugged, the file is saved next to the clip and the status bar says so.")
+            Text("If a chosen folder’s drive is unplugged, the file is saved beside the clip and the status bar says so.")
         }
     }
 
@@ -133,7 +146,7 @@ struct SettingsSheet: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Use this folder"
-        panel.message = kind == .dng ? "Where DNG stills are saved" : "Where graded movies are saved"
+        panel.message = kind == .still ? "Where stills are saved" : "Where graded movies are saved"
         panel.directoryURL = folder.wrappedValue ?? URL(fileURLWithPath: NSHomeDirectory())
         guard panel.runModal() == .OK, let url = panel.url else { return }
         folder.wrappedValue = url

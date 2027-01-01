@@ -244,6 +244,7 @@ public enum MountRegistry {
     /// produces timeouts that look like failures.
     public static func mountAll(clipIDs: [(id: Int64, path: String)],
                                 progress: ((Int, Int, String) -> Void)? = nil) -> [(id: Int64, ok: Bool, note: String)] {
+        defer { LocalSound.settle(restore: true) }
         if LibraryMount.isSupported { return LibraryMount.mount(clipIDs, progress: progress) }
         var results: [(id: Int64, ok: Bool, note: String)] = []
         for (index, clip) in clipIDs.enumerated() {
@@ -308,6 +309,7 @@ public enum MountRegistry {
     }
 
     public static func unmountReports(clipPaths: [String]) -> [UnmountReport] {
+        defer { LocalSound.settle(restore: false) }
         if !clipPaths.isEmpty, LibraryMount.isMounted() { return LibraryMount.unmount(clipPaths) }
         return clipPaths.map(unmountSingle(clipPath:))
     }
@@ -415,6 +417,7 @@ public enum MountRegistry {
 
     @discardableResult
     public static func unmountAll() -> String {
+        defer { LocalSound.settle(restore: false) }
         if LibraryMount.isMounted() { return LibraryMount.stop() }
         let out = shell(engine, ["dng", "unmount", "all"], timeout: 60)
         waitUntilSettled()

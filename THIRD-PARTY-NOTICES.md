@@ -11,10 +11,10 @@ own copyright and licence. Nothing here is a claim of authorship over them.
 - **Licence:** GNU General Public License v3.0 — Copyright (C) 2026 nate808-gh
 - **How MCVault uses it:** as a **separate program**, invoked as a process and included at
   `MCVault.app/Contents/Resources/Engine/mcraw4vulkan.app`. No mcraw4vulkan source code is linked into MCVault.
-- **Modified:** the included copy is version 0.9.8-mcvault.1, a modified version of 0.9.8 Beta made for MCVault in
+- **Modified:** the included copy is version 0.9.8-mcvault.2, a modified version of 0.9.8 Beta made for MCVault in
   December 2026. It is not an official release, and problems with it should be reported to MCVault. What changed is
   listed in its `Contents/Resources/legal/MODIFICATIONS.md`, beside the licence and its own third-party notices.
-- **Source of the modified version:** published with the release as `mcraw4vulkan-0.9.8-mcvault.1-source.tar.gz`.
+- **Source of the modified version:** published with the release as `mcraw4vulkan-0.9.8-mcvault.2-source.tar.gz`.
 
 Because the two are separate programs communicating through a command line and pipes, MCVault's own code
 stays MIT-licensed. If you redistribute the included decoder, its GPL-3.0 terms apply to it.
@@ -38,21 +38,29 @@ stays MIT-licensed. If you redistribute the included decoder, its GPL-3.0 terms 
 
 ## macFUSE
 
-- **Project:** macFUSE, the user-space filesystem layer mcraw4vulkan uses to present a clip as a DNG sequence
+- **Project:** macFUSE, the user-space filesystem layer the original mcraw4vulkan uses to present a clip as a DNG sequence
 - **Source:** https://macfuse.github.io/
-- **Relationship:** installed separately by the user, only needed for mounting clips as DNG sequences.
-  MCVault does not install or modify it. The included decoder carries macFUSE's client library, unmodified, as
+- **Relationship:** not needed by MCVault, which mounts clips with macOS's own file sharing. MCVault does not install or
+  modify it. The included decoder carries macFUSE's client library, unmodified, as
   its official release does; its licence is in the decoder's `Contents/Resources/mount-runtimes/macFUSE`. That
   licence does not allow bundling with commercial software without permission.
 
-## ffmpeg and adb
+## FFmpeg
 
-- **ffmpeg and ffprobe 9.1**, by the FFmpeg developers, under the GNU GPL version 3: a build by Martin Riedl,
-  https://ffmpeg.martin-riedl.de. Source: https://ffmpeg.org/download.html
+- **Project:** FFmpeg 9.1, by the FFmpeg developers, https://ffmpeg.org
+- **License:** GNU Lesser General Public License, version 2.1 or later. Built without any GPL part. The licence text and the
+  exact build settings are in the app, as `ffmpeg-LICENSE.txt` and `ffmpeg-BUILD.txt`.
+- **Relationship:** the `ffmpeg` and `ffprobe` programs are included, unchanged, and run as **separate processes**. No FFmpeg
+  code is linked into MCVault. A copy of MCVault built without them can install a build by Martin Riedl
+  (https://ffmpeg.martin-riedl.de) from Settings, under the GNU GPL version 3.
+- **Source:** published with the release as `ffmpeg-9.1.tar.xz`, and at https://ffmpeg.org/releases/
+
+## adb
+
 - **adb 37.0.3**, by Google, from the Android SDK Platform-Tools, under Google's
   [SDK terms](https://developer.android.com/studio/terms).
-- **How MCVault uses them:** as **separate programs**, invoked as processes. Neither is included. When the user chooses Install in
-  Settings, MCVault downloads them from those publishers, unmodified, into its own folder.
+- **Relationship:** a **separate program**, not included. When the user chooses Install, MCVault downloads it from Google,
+  unmodified, into its own folder.
 
 ## Colour work
 

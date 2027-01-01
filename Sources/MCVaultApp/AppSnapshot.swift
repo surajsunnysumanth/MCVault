@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless, trim, copies, along
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless, trim, copies, along, setup
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -220,8 +220,8 @@ enum AppSnapshot {
         // `--dng-demo`: draw the post-export confirmation without running a mount or writing a file.
         if argv.contains("--dng-demo"), let clip = model.selectedClip ?? model.clips.first {
             model.dngNotice = DNGNotice(
-                clipID: clip.id, message: "DNG still saved",
-                detail: "/Volumes/VAULT/Raw Footage/20251213/0001.dng",
+                clipID: clip.id, message: "Still saved as JPG and DNG",
+                detail: "260101_170038_HighTea_117mm_0042.jpg · the film is in the JPG only",
                 url: URL(fileURLWithPath: "/Volumes/VAULT/Raw Footage/20251213"), isError: false)
         }
         // `--preview 1` presses Play on the primary selection: the hero then renders the real player, or
@@ -313,11 +313,20 @@ enum AppSnapshot {
         // Without the flag every snapshot still gets the empty scratch library, so a licensed look's name in
         // the owner's own library can never end up in a screenshot.
         // `--looks own`: the library of the scratch `MCVAULT_HOME` as it is.
+        func setupStep(_ done: String, _ problem: String) -> SetupSheet.Step {
+            switch value("--state") { case "done": .done(done); case "problem": .problem(problem); default: .idle }
+        }
         if value("--looks") != "own" { applyLooksDemo(model, mode: value("--looks") ?? "empty") }
         var root: AnyView = switch target {
         case .sidebar: AnyView(Sidebar(model: model).frame(width: sidebarWidth, height: size.height))
         case .proxy: AnyView(ProxySheet(model: model).apertureSheet())
         case .settings: AnyView(SettingsSheet(model: model, page: value("--page").flatMap(SettingsSheet.Page.init) ?? .general).apertureSheet())
+        case .setup:
+            // `--page 1…4`, and `--state done|problem` for the steps that have one.
+            AnyView(SetupSheet(model: model, page: SetupSheet.Page(rawValue: (value("--page").flatMap(Int.init) ?? 1) - 1) ?? .footage,
+                               drives: setupStep("MCVault can read your external drive", "macOS does not let MCVault read Studio. Turn on Removable Volumes for it"),
+                               mount: setupStep("MCVault can read its own drive", LibraryMount.refusedMessage),
+                               sending: setupStep("Resolve 21.1 answered", "Resolve did not answer. Set External scripting to Local, restart Resolve, then check again")).apertureSheet())
         case .send where value("--send-stage") != nil:
             AnyView(SendRunSheet(model: sendDemo(model, value("--send-stage")!)).apertureSheet()
                 .frame(width: 648, height: 760, alignment: .top))
@@ -412,6 +421,7 @@ enum AppSnapshot {
         case .sidebar: CGSize(width: sidebarWidth, height: size.height)
         case .proxy: CGSize(width: 520, height: 640)
         case .settings: CGSize(width: 620, height: 760)
+        case .setup: CGSize(width: 640, height: 600)
         case .send: CGSize(width: 648, height: value("--send-stage") == nil ? 900 : 760)
         case .mounted: CGSize(width: 620, height: 560)
         case .expanded: CGSize(width: 1298, height: 800)
@@ -790,7 +800,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless, .trim, .copies, .along: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless, .trim, .copies, .along, .setup: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:
