@@ -17,6 +17,7 @@ Resolve.
 - **Standard, Film or LUT for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
   try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
   follow the library's LUT.
+- **Reset Grade** is in the right-click menu, for one clip or a whole selection. **Undo Grade Change** puts the grades back.
 - **Log key in the expanded player.** Shows the flat recording without changing the clip.
 - **Raw / Standard is now Bright areas: Soft / Clipped**, under Highlights, which is what it always changed.
 

@@ -237,6 +237,10 @@ struct ClipContextMenu: View {
             }
             .disabled(!model.canAutoGrade(ids))
         }
+        if clip.canDevelop {
+            Button(ids.count > 1 ? "Reset Grade on \(ids.count) Clips" : "Reset Grade") { model.resetGrades(ids) }
+                .disabled(!model.canResetGrades(ids))
+        }
         if model.canUndoPasteGrade {
             Button("Undo Grade Change") { model.undoPasteGrade() }
         }

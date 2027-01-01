@@ -760,6 +760,16 @@ enum AppSnapshot {
             print("auto notice: \(model.notice ?? "none")")
             if how != "keep" { model.undoPasteGrade(); show("undone") }
         }
+        // `SNAPSHOT_RESET=1`: Reset Grade on every clip in view, what is stored then, and after Undo.
+        if ProcessInfo.processInfo.environment["SNAPSHOT_RESET"] == "1" {
+            guard getenv("MCVAULT_HOME") != nil else { fail("SNAPSHOT_RESET needs a scratch MCVAULT_HOME") }
+            let ids = model.allClips.map(\.id)
+            func show(_ when: String) {
+                for c in model.allClips { print("reset \(when) \(c.id): \((try? model.storedGrade(c).payload()) ?? "?")") }
+                print("reset \(when): can reset \(model.canResetGrades(ids)), can undo \(model.canUndoPasteGrade), notice \(model.notice ?? "none")")
+            }
+            show("before"); model.resetGrades(ids); show("after"); model.undoPasteGrade(); show("undone")
+        }
         // `SNAPSHOT_CULLKEYS=1`: run the culling pass the letters drive, and print where the cursor lands.
         if ProcessInfo.processInfo.environment["SNAPSHOT_CULLKEYS"] == "1" {
             selfCheckCullingKeys(model)

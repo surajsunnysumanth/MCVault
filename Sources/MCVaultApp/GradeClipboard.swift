@@ -56,6 +56,40 @@ extension LibraryModel {
         Self.log("pasteGrade: \(raw.count) clips, skipped \(skipped), wb \(develop.pasteWhiteBalance)")
     }
 
+    /// Whether any of `ids` has a grade to reset.
+    func canResetGrades(_ ids: [Int64]) -> Bool {
+        guard autoRun == nil else { return false }
+        let wanted = Set(ids)
+        // The open clip's edit may not be stored yet.
+        if let id = develop.clipId, wanted.contains(id), !develop.grade.isDefault { return true }
+        return allClips.contains { wanted.contains($0.id) && isGraded($0) }
+    }
+
+    /// Puts `ids` back to as shot, as Develop's Reset does. One Undo brings every grade back.
+    func resetGrades(_ ids: [Int64]) {
+        guard let catalog, autoRun == nil else { return }
+        develop.flushSave()
+        let wanted = Set(ids)
+        let keys = Set(allClips.filter { wanted.contains($0.id) && $0.canDevelop && !$0.gradeKey.isEmpty }.map(\.gradeKey))
+        let graded = ((try? catalog.grades(fingerprints: Array(keys))) ?? [:]).filter { !$0.value.isDefault }
+        guard !graded.isEmpty else { return }
+        // Standard, also while the library plays a look.
+        var fresh = Grade()
+        if activeLook.userID != nil { fresh.finish = .standard }
+        var before: [(String, Grade?)] = []
+        for (key, old) in graded where (try? catalog.setGrade(fresh, fingerprint: key)) != nil { before.append((key, old)) }
+        let failed = graded.count - before.count
+        if !before.isEmpty { gradeUndo = before }
+        let done = Set(before.map(\.0))
+        develop.reloadIfShowing(fingerprints: done)
+        refreshGraded()
+        refreshGradedPosters(only: done)
+        notice = "Reset the grade\(before.count == 1 ? "" : "s") of \(before.count) clip\(before.count == 1 ? "" : "s"). Undo Grade Change puts \(before.count == 1 ? "it" : "them") back"
+            + (failed > 0 ? " · \(failed) could not be saved" : "")
+        noticeIsProblem = failed > 0
+        Self.log("resetGrades: \(before.count) of \(ids.count) clips, failed \(failed)")
+    }
+
     var canUndoPasteGrade: Bool { !gradeUndo.isEmpty && autoRun == nil }
 
     func undoPasteGrade() {
