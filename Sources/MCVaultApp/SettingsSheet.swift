@@ -186,7 +186,7 @@ struct SettingsSheet: View {
 
     private var plugins: some View {
         let film: (text: String, amber: Bool) = switch shelf.status {
-        case .missing: ("Not installed", true)
+        case .missing: (FilmPlugin.outdated.map { "\($0) is too old. Needs \(FilmPlugin.minimumVersion) or later" } ?? "Not installed", true)
         case .stopped: ("\(filmVersion.map { $0 + " · " } ?? "")turned off after it stopped working", true)
         case .installed, .ready: ("\(filmVersion.map { $0 + " · " } ?? "")film stocks in Develop and exports", false)
         }

@@ -13,7 +13,7 @@ Resolve.
 - **Film.** With the [Spektrafilm](https://spektrafilm.114c.de) plug-in installed, Develop can put a clip on a film
   stock and print, with halation, grain and diffusion if you want them. The film shows in playback, on graded thumbnails
   and in exported movies, and can go along to Resolve. It is not carried into proxies or DNG stills.
-  It works with Spektrafilm 0.5 and 0.6. Version 0.6 prints cinema films darker, so those clips change when you update it.
+  It needs Spektrafilm 0.6 or later.
 - **Standard, Film or LUT for each clip.** The choice sits at the top of Develop, and each keeps its settings while you
   try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
   follow the library's LUT.
@@ -90,8 +90,9 @@ Resolve.
   full size, and slower.
 - The plug-ins are made by others and installed separately. Settings shows which are present and where to get them.
 - An export stops and says why if its LUT or film plug-in is missing, rather than leaving the look out.
-- **Stabilize, then grade** clips turn black when you close a Resolve project and open it again. The settings are still there;
-  MCRAW OFX 0.61.00 does not look for its RAW again. **Grade** clips are not affected, so use that for longer projects.
+- **Stabilize, then grade** clips play and render more slowly than **Grade** clips. MCVault turns off **Use GPU** on their
+  MCRAW OFX node, because Resolve can crash when it reopens a project with it on (MCRAW OFX 0.61.00). Leave it off when
+  you save.
 
 ## Installing
 

@@ -287,7 +287,11 @@ struct ColourGroup<Row: View>: View {
     // MARK: a film
 
     private func card(_ trouble: FilmTrouble) -> some View {
+        let old = trouble == .missing ? FilmPlugin.outdated : nil
         let (title, text): (String, String) = switch trouble {
+        case .missing where old != nil:
+            ("Spektrafilm \(old ?? "") is too old",
+             "Film stocks need version \(FilmPlugin.minimumVersion) or later. This clip plays in Standard until it is updated, and its film settings are kept.")
         case .missing: ("Spektrafilm is not installed",
                         "Film stocks need this plug-in. This clip plays in Standard until it is installed, and its film settings are kept.")
         case .stopped: ("Spektrafilm stopped working",

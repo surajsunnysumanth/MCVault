@@ -254,6 +254,12 @@ def apply_develop(comp, node, develop):
     return problem
 
 
+def keep_off_gpu(node):
+    """Opening a saved project crashes Resolve when MCRAW OFX 0.61.00 reads the code in the picture from graphics memory.
+    With "Use GPU" off on the node it reopens, and with its picture. Frames are the same, but take about twice as long."""
+    node.SetInput("UseGPU", 0)
+
+
 def add_mcraw_ofx_in_fusion(item):
     """MediaIn > MCRAW OFX > MediaOut on the clip. Returns its composition and node, and why it could not (None when
     it did)."""
@@ -272,6 +278,7 @@ def add_mcraw_ofx_in_fusion(item):
         # timeline from the clip's first frame: a trimmed clip showed the frames before its in point, and a 30 fps one
         # on a 24 fps timeline ran fast. Count frames, from the clip's start wherever the edit is trimmed to.
         node.SetInput("timingMode", 1)
+        keep_off_gpu(node)
         if not (source and target and node.ConnectInput("Source", source) and target.ConnectInput("Input", node)):
             return None, None, "Resolve would not connect the MCRAW OFX node, so the clip shows its preview only"
         node.frameOffset.SetExpression("-%s.GlobalIn" % source.Name)
@@ -344,6 +351,7 @@ def wake_timelines(timelines):
                     for node in nodes:
                         seen += 1
                         progress(f"waking {seen}: {item.GetName()}")
+                        keep_off_gpu(node)
                         # It says so itself when it has no clip; asking it for a picture then takes seconds.
                         lost = str(node.GetInput("stabilizeAvailabilityStatus") or "").startswith("No clip bound")
                         if not lost and node.Output.GetValue(0):

@@ -14,6 +14,7 @@ final class FilmTests: XCTestCase {
     }
 
     override func tearDown() {
+        FilmEngine.preview.close()
         FilmEngine.helperOverride = nil
         unsetenv("MCVAULT_FILM_PLUGIN")
         FilmPlugin.set(.installed)
@@ -173,6 +174,25 @@ final class FilmTests: XCTestCase {
     // MARK: the renderer
 
     /// Grey frames through a film that crashes: the preview shows the standard picture, an export reports it.
+    func testAnOldPlugInCountsAsMissingAndIsNamed() throws {
+        func install(_ version: String) throws {
+            let contents = folder.appendingPathComponent("Contents")
+            try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version], format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        try helper(onFrame: "echo ok")
+        try install("0.5.0")
+        XCTAssertEqual(FilmPlugin.check(), .missing)
+        XCTAssertEqual(FilmPlugin.outdated, "0.5.0")
+        XCTAssertTrue(FilmPlugin.Problem.missing.localizedDescription.contains("0.5.0 is too old"))
+        for version in ["0.6", "0.6.0", "0.10.0", "1.0"] {
+            try install(version)
+            XCTAssertNil(FilmPlugin.outdated, version)
+            XCTAssertNotNil(FilmPlugin.check().catalogue, version)
+        }
+    }
+
     func testThePreviewCarriesOnWithoutTheFilmAndAnExportDoesNot() throws {
         try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil)
         try helper(onFrame: "exit 1")

@@ -477,6 +477,7 @@ def main():
         node, problem = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1:]
         check(problem is None and node.values["timingMode"] == 1 and node.frameOffset.expression == "-MediaIn1.GlobalIn",
               "the plug-in counts the clip's own frames, from where the edit begins")
+        check(node.values["UseGPU"] == 0, "the plug-in stays off the GPU, or Resolve crashes when the project is opened again")
         film = ["inputColorSpace=@Apple Log", "filmCategory=@Slide", "film=@Velvia", "process=1", "grainAmount=1.5000"]
         develop = {"film": film, "temperature": 5200, "tint": -5, "exposure": 0.5}
         check(helper.apply_develop(comp, node, develop) is None, "every setting takes")
@@ -591,6 +592,7 @@ def main():
         check((woken, fine, len(lost)) == (1, 1, 1), "clips without a picture are woken, and one that stays black is named")
         check(first.values["wbTemperature"] == 5200 and first.source is one.tools["MediaIn1"], "their settings and wiring stay")
         check(second.values["wbTemperature"] == 5200 and second.source is before, "a clip that is fine is left alone")
+        check(first.values["UseGPU"] == second.values["UseGPU"] == 0, "and the project can be opened again")
     print("resolve-send selftest: all passed")
 
 

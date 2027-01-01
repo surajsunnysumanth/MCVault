@@ -19,7 +19,9 @@ public enum FilmPlugin {
         case missing, stopped(String), lacks(String)
         public var errorDescription: String? {
             switch self {
-            case .missing: "Spektrafilm is not installed, and this clip uses one of its films"
+            case .missing:
+                FilmPlugin.outdated.map { "Spektrafilm \($0) is too old, and this clip uses one of its films. It needs \(FilmPlugin.minimumVersion) or later" }
+                    ?? "Spektrafilm is not installed, and this clip uses one of its films"
             case .stopped(let why): "Spektrafilm stopped working (\(why))"
             case .lacks(let what): "The installed Spektrafilm does not have \(what)"
             }
@@ -53,8 +55,21 @@ public enum FilmPlugin {
 
     private static func announce() { DispatchQueue.main.async { NotificationCenter.default.post(name: changed, object: nil) } }
 
+    /// The oldest version MCVault works with.
+    public static let minimumVersion = "0.6"
+
+    /// The installed version, when it is too old to use. It then counts as missing.
+    public static var outdated: String? {
+        guard let url = found(), let version = PlugInFile.version(of: url), isOld(version) else { return nil }
+        return version
+    }
+
+    static func isOld(_ version: String) -> Bool { version.compare(minimumVersion, options: .numeric) == .orderedAscending }
+
+    static func bundle() -> URL? { outdated == nil ? found() : nil }
+
     /// The plug-in in the standard OpenFX folder. Its sibling `org.spektrafilm.flow` is a different plug-in.
-    static func bundle() -> URL? {
+    private static func found() -> URL? {
         let env = ProcessInfo.processInfo.environment["MCVAULT_FILM_PLUGIN"]
         if let env, !env.isEmpty { return FileManager.default.fileExists(atPath: env) ? URL(fileURLWithPath: env) : nil }
         let root = URL(fileURLWithPath: "/Library/OFX/Plugins")
