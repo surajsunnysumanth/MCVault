@@ -1,6 +1,6 @@
 # MCVault
 
-A Mac app for cataloguing, reviewing and organising video shot with MotionCam and the Blackmagic Camera app.
+A Mac app for sorting, grading and exporting video shot with MotionCam and the Blackmagic Camera app.
 
 Your phone shoots cinema-grade footage, and this is where you sort it, judge it and get it into your
 editor.
@@ -13,7 +13,7 @@ editor.
 show.
 [Grading a clip](docs/screenshots/develop.png) · [Large tiles](docs/screenshots/gallery.png) · [list view](docs/screenshots/list.png) ·
 [calendar](docs/screenshots/calendar.png) · [a bulk selection](docs/screenshots/inspector.png) ·
-[the phone gallery](docs/screenshots/phone.png) · [the LUTs sheet](docs/screenshots/looks.png).*
+[the phone gallery](docs/screenshots/phone.png) · [LUTs](docs/screenshots/looks.png).*
 
 MotionCam is a phone app that records video straight from the camera sensor, before the phone applies its
 own sharpening, smoothing and compression. The pictures are remarkable, but the files are large, the names
@@ -22,9 +22,9 @@ content creators and curious beginners who have started shooting this way and no
 clips they cannot easily look through. It turns that drive into a library you can browse, rate and search,
 and it helps you hand the good takes to DaVinci Resolve.
 
-## Three kinds of footage, one library
+## Four kinds of footage, one library
 
-MCVault understands three kinds of footage, and keeps them in one library.
+MCVault understands four kinds of footage, and keeps them in one library.
 
 **RAW video (`.mcraw`)** keeps the untouched data from the sensor for every frame, much like a digital
 negative for each moment of a recording. It gives you the most freedom to change colour and brightness
@@ -58,21 +58,23 @@ file extension.
 - Browse a whole drive as a list, a grid of thumbnails, or a calendar of the days you shot.
 - Every clip gets a cover picture made automatically, so a folder of numbered files becomes something you
   can actually recognise.
-- Play clips in the app with sound and a scrubber — the bar you drag to move through a recording. RAW clips
-  play through the decoder that comes with the app; DirectLog files play directly.
+- Play clips in the app with sound. Drag the timeline and the picture follows.
 - **Mark in and out points.** Press `I` and `O` on a clip, and playback, exports and Resolve timelines use just that
   part. Marking never cuts the recording.
 - **Trim RAW clips to save space.** Make a smaller `.mcraw` of just the marked part. Every frame is copied as it is and
   checked, and the full recording stays unless you choose to move it to the Trash.
 - **Remove duplicates.** When a folder holds both an `.mcraw` and MotionCam's MCRAW MOV of it, keep the one you want. The
   two are compared in full first. Links can be cleared out too.
-- **Audition a LUT without committing to it.** Import `.cube` LUTs built for Apple Log into MCVault's LUT
-  library and switch between the standard picture and your own preview. Proxies and Resolve handoffs keep the
-  standard picture; a LUT is only written into a file when you export a graded movie with it on. LUTs stay on
-  this Mac and are never bundled.
+
+**Grade and export it**
+
 - **Grade RAW, DirectLog and Blackmagic Camera log clips** in the expanded viewer: white balance, exposure, tone, clarity and colour. The recording is
-  never changed. Copy a grade to other clips, export a finished movie (HEVC or ProRes) with sound, or save a DNG
-  still of a RAW clip that carries the grade.
+  never changed. Copy a grade to other clips, or reset a whole selection.
+- **Put a clip on film.** With the free [Spektrafilm](https://spektrafilm.114c.de) plug-in installed (0.6 or later), choose a film stock and print, with
+  halation, grain and diffusion if you want them.
+- **Or use a LUT.** Import `.cube` LUTs made for Apple Log and switch between them on the picture. LUTs stay on this Mac.
+- **Export a finished movie** with sound, as HEVC or ProRes, with the grade, film or LUT you see.
+- **Save a still** as a JPG or PNG of what you see, with the raw DNG beside it.
 
 **Judge and sort it**
 
@@ -98,7 +100,8 @@ file extension.
   above Locations and scan the QR code, or type the pairing code. Allow MCVault on the local network when macOS asks.
   The cable is usually much faster, and 5 GHz Wi-Fi is much faster than 2.4 GHz.
 - Copy MotionCam and Blackmagic Camera clips off an iPhone the same way. It works over the cable or,
-  with “Show this iPhone when on Wi-Fi” turned on in the Finder, over Wi-Fi. The cable is usually much faster. Install the free tools it needs once with `brew install libimobiledevice`, then unlock the phone and tap Trust.
+  with “Show this iPhone when on Wi-Fi” turned on in the Finder, over Wi-Fi. The cable is usually much faster. There is nothing to
+  install: unlock the phone and tap Trust.
 - **Delete bad takes straight from the phone** while reviewing them, without copying them first. MCVault asks
   before deleting and tells you which files are not in your library. There is no undo.
 - **Pick and reject before you copy.** Mark files on the phone with the same `P`, `X` and `U` keys, then copy only the picks or delete
@@ -119,14 +122,19 @@ file extension.
 RAW files are heavy to edit with, so MCVault can make a proxy — a smaller stand-in copy of a clip — in two
 flavours: "ready to post", with the app's own look already applied, or "matches the raw", made so that
 Resolve can switch between the proxy and the original without the picture jumping. Proxies can live next to
-your footage or in MCVault's own folder. When you want to grade the original sensor data, MCVault can
-present a RAW clip to Resolve as a DNG sequence — a series of standard raw photo files, one per frame —
-and it can export a single frame as a DNG still. DirectLog files are ordinary movies, so they go into
-Resolve as they are. MLV clips are presented as DNG sequences the same way, with their own sampling and
-rotation applied, and **Send to Resolve** can carry any mix of RAW, MLV and DirectLog into one timeline, in shooting order
-and with your picks, labels, ratings, tags and notes. The
-phone's stock camera travels the same road: stock video arrives as a movie, and stock stills arrive as stills
-on the timeline, not as DNG frames.
+your footage or in MCVault's own folder.
+
+**Send to Resolve** carries any mix of clips into one timeline, in shooting order and with your picks, labels, ratings, tags
+and notes. It needs DaVinci Resolve Studio. RAW clips can travel in two ways:
+
+- **As DNG frames**, a series of standard raw photo files, one per frame. They arrive as shot, ready for Resolve's own RAW
+  controls. MCVault puts all your mounted clips on one drive, in a `MCVault` folder in your home folder. It uses file sharing built
+  into macOS, so there is nothing to install. You can mount or unmount everything a Resolve project needs at once.
+- **With MotionCam's MCRAW OFX plug-in**, if you have made links or MCRAW MOVs of them in MotionCam's own app. Nothing has to be
+  mounted, and your white balance, exposure and film can go along, still open to change in Resolve. They can arrive as a
+  finished picture or in DaVinci Intermediate.
+
+Log clips and other movies go as the original files, MLV clips as DNG frames, and photos as stills.
 
 ## Getting started
 
@@ -156,7 +164,7 @@ cd MCVault
 
 A copy built this way has no decoder or ffmpeg inside, and **Settings** (`⌘,`) offers to install them. Live scrubbing and
 mounting without macFUSE need the modified decoder: unpack its source from the [release](../../releases/latest) and see
-`scripts/build-decoder.sh` and `scripts/build-ffmpeg.sh`.
+`scripts/build-decoder.sh`, `scripts/build-ffmpeg.sh` and `scripts/build-iphone-tools.sh`.
 
 </details>
 
@@ -167,18 +175,17 @@ mounting without macFUSE need the modified decoder: unpack its source from the [
 - An iPhone cannot give a checksum, so Copy checks each file by size, and Offload reads each file twice before deleting it. Live Photos
   and edited photos are copied but stay on the iPhone. An iPhone's own photos and
   videos can only be read over the cable with the phone unlocked; anything kept only in iCloud is not listed.
-- DirectLog clips play as recorded in their flat log look, with a switch that shows them developed: ARRI
-  Log C3 (AWG3) and Panasonic V-Log (V-Gamut) are converted to a normal-looking Rec.709 picture. It is a
-  straight technical conversion, with no tone mapping; grade the clip in Develop to go further.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app. They need
-  [FUSE-T](https://www.fuse-t.org/), installed separately.
+  [FUSE-T](https://www.fuse-t.org/), which Settings installs.
 - Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
 - Blackmagic Camera clips that have been renamed are not recognised.
-- A grade is not carried into proxies or Send to Resolve.
-- Send to Resolve needs DaVinci Resolve Studio. With the free version, drag the files into Resolve yourself.
-- Looks accept `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
+- Only white balance, exposure and film go to Resolve, and only for RAW clips sent with MCRAW OFX. Everything else arrives as shot.
+  Proxies do not carry a grade.
+- Send to Resolve does not work with the free version of Resolve. Drag the files in yourself.
+- AV1 movies do not play.
+- MCVault accepts `.cube` files made for Apple Log. LUTs for other log formats are refused rather than guessed at.
 
 ## Feedback, licence and credits
 
@@ -190,5 +197,6 @@ Licence: MIT. See [LICENSE](LICENSE).
 Credits: MCVault is an independent tool, not affiliated with MotionCam or with the decoder it uses.
 MotionCam is a separate app made by its own developers. RAW playback and proxies use
 [**mcraw4vulkan**](https://github.com/nate808-gh/mcraw4vulkan) by **nate808-gh**, a separate GPL-3.0 program; the
-copy bundled with the app is modified, and its source is on the release page. MLV support uses **mlvhelper**, a separate GPL-3.0 reader bundled with the
+copy bundled with the app is modified, and its source is on the release page. Movies are read with [**FFmpeg**](https://ffmpeg.org), and iPhones with
+[**libimobiledevice**](https://libimobiledevice.org). Both come with the app, under the LGPL 2.1. MLV support uses **mlvhelper**, a separate GPL-3.0 reader bundled with the
 app — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the full, specific attribution.

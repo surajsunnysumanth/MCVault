@@ -196,8 +196,8 @@
         <li><strong>Start with Auto,</strong> or click something grey in the picture to balance the colour.</li>
         <li><strong>Copy a grade</strong> from one clip to the rest of the scene.</li>
         <li><strong>Export a finished movie</strong> with sound, as HEVC or ProRes.</li>
-        <li><strong>The grade goes into your exports,</strong> and into DNG stills as settings you can still change. Proxies
-          and clips sent to Resolve do not carry it.</li>
+        <li><strong>Save a still</strong> as a JPG or PNG of what you see, with the raw DNG beside it.</li>
+        <li><strong>Mark in and out points</strong> with I and O, and playback, exports and Resolve timelines use just that part.</li>
       </ul>
     </div>
   </div>
@@ -211,22 +211,24 @@
   <div class="container split">
     <div>
     <div class="section-head">
-      <h2>Try a LUT before you commit.</h2>
-      <p>Import <code>.cube</code> LUTs made for Apple Log and switch between them on the picture.</p>
+      <h2>Standard, film or a LUT.</h2>
+      <p>Every clip can have its own. Switch between them on the picture, and each keeps its settings.</p>
     </div>
     <div class="feature-copy" style="margin-top:32px">
       <h3>Nothing is baked in until you export</h3>
-      <p>A look only changes what you see. Switch back to the standard picture whenever you like.</p>
+      <p>Film and LUTs only change what you see. Exported movies and stills carry the one you chose. Proxies do not.</p>
       <ul>
-        <li><strong>Exported movies</strong> include the look that is on. Proxies and clips sent to Resolve do not.</li>
-        <li><strong>LUTs for other log formats</strong> are refused, because their colours would be wrong.</li>
-        <li><strong>Your looks stay on your Mac.</strong></li>
+        <li><strong>Film stocks and prints,</strong> with halation, grain and diffusion, from the free
+          <a href="https://spektrafilm.114c.de">Spektrafilm</a> plug-in.</li>
+        <li><strong>Your own LUTs,</strong> as <code>.cube</code> files made for Apple Log. Those for other log formats are
+          refused, because their colours would be wrong.</li>
+        <li><strong>Your LUTs stay on your Mac.</strong></li>
       </ul>
     </div>
     </div>
   <figure class="shot shot--narrow">
-    <div class="demo" data-demo="looks"><img src="assets/images/looks.webp" width="648" height="600" alt="MCVault's Looks sheet: imported Apple Log looks in groups, one switched on, and a look for another log format marked as unusable." loading="lazy" decoding="async"></div>
-    <figcaption>Choose a look to see it on the clip.</figcaption>
+    <div class="demo" data-demo="looks"><img src="assets/images/looks.webp" width="648" height="600" alt="MCVault's LUTs sheet: imported Apple Log LUTs in groups, one switched on, and a LUT for another log format marked as unusable." loading="lazy" decoding="async"></div>
+    <figcaption>Choose a LUT to see it on the clip.</figcaption>
   </figure>
   </div>
 </section>
@@ -293,7 +295,11 @@
     <p>Picks and rejects arrive as flags, labels as clip colours, tags and ratings as keywords, and notes as
       comments. Anything already set in Resolve is kept.</p>
     <ul>
-      <li><strong>RAW and MLV</strong> arrive as DNG sequences, movies as the original files, and photos as stills.</li>
+      <li><strong>RAW clips arrive as DNG frames,</strong> ready for Resolve's own RAW controls. There is nothing to install for
+        this. Movies arrive as the original files, and photos as stills.</li>
+      <li><strong>Or with the MCRAW OFX plug-in,</strong> for clips you have made links or MOVs of in MotionCam. Your white balance,
+        exposure and film can go along, and you can still change them.</li>
+      <li><strong>Mount by project.</strong> Bring back every clip a Resolve project needs in one go.</li>
       <li><strong>Use the project you have open,</strong> or start a new one.</li>
       <li><strong>This needs DaVinci Resolve Studio.</strong> The free version does not accept clips from other apps,
         but you can drag them in yourself.</li>
@@ -334,6 +340,8 @@
       <li><strong>Spot the clips with only one copy,</strong> so you know what to back up.</li>
       <li><strong>Move clips between drives</strong> and keep their ratings and notes.</li>
       <li><strong>Rename a folder</strong> and the library follows.</li>
+      <li><strong>Trim RAW clips</strong> to the part you marked, as smaller files with every frame copied and checked.</li>
+      <li><strong>Remove duplicates,</strong> when a folder holds the same recording as an MCRAW and a MOV.</li>
       <li><strong>Move a whole folder to the Trash</strong> after seeing what is in it, and put it back if you change your
         mind.</li>
     </ul>
@@ -347,9 +355,12 @@
     <ul>
       <li><strong>macOS will warn you the first time.</strong> MCVault is not notarised by Apple. The steps below get you
           past it, once.</li>
-      <li><strong>Magic Lantern clips need FUSE-T,</strong> installed separately.</li>
-      <li><strong>iPhones need a free tool.</strong> Install it once with <code>brew install libimobiledevice</code>. The camera
-          roll also needs a cable and an unlocked phone.</li>
+      <li><strong>Most of it is already inside.</strong> RAW, log and ordinary movies play, export and mount with nothing else to
+          install. A short setup window helps with the rest.</li>
+      <li><strong>Android phones need Google's adb.</strong> Install it in Settings with one click.</li>
+      <li><strong>Magic Lantern clips need FUSE-T.</strong> Settings installs that too. It asks for your Mac's password.</li>
+      <li><strong>An iPhone's camera roll needs a cable</strong> and an unlocked phone. MotionCam and Blackmagic Camera clips also
+          copy over Wi-Fi.</li>
       <li><strong>Not every log format can be graded.</strong> Samsung Log, Apple Log, ARRI LogC, V-Log and S-Log3 can. Others
           play as recorded.</li>
       <li><strong>Some iPhone photos stay on the phone.</strong> Live Photos and edited photos are copied, but Offload does not
@@ -410,7 +421,7 @@ cd MCVault
       <ul>
         <li><a href="#library">Library</a></li>
         <li><a href="#develop">Grading</a></li>
-        <li><a href="#looks">Looks</a></li>
+        <li><a href="#looks">Film and LUTs</a></li>
         <li><a href="#phone">Phone</a></li>
         <li><a href="#culling">Culling</a></li>
         <li><a href="#resolve">Resolve</a></li>
@@ -431,7 +442,8 @@ cd MCVault
   <p class="legal">MCVault is free software under the MIT licence. It is independent and not affiliated with MotionCam,
     Blackmagic Design or Apple. RAW playback uses a modified version of
     <a href="https://github.com/nate808-gh/mcraw4vulkan">mcraw4vulkan</a> by nate808-gh (GPL-3.0), a separate program that comes with
-    the app. The demos use real footage in a made-up library.</p>
+    the app. Movies are read with <a href="https://ffmpeg.org">FFmpeg</a> and iPhones with
+    <a href="https://libimobiledevice.org">libimobiledevice</a> (both LGPL 2.1), which come with it too. The demos use real footage in a made-up library.</p>
 </div></footer>
 
 </body>
