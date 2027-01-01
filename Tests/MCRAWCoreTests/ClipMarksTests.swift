@@ -71,7 +71,7 @@ struct ClipMarksTests {
         #expect(ResolveSend.Develop.stays(g) == nil)
         g.contrast = 10
         #expect(ResolveSend.Develop.stays(g) == "contrast")
-        #expect(ResolveSend.Develop.stays(g, film: "Velvia") == "Velvia or contrast")
+        #expect(ResolveSend.Develop.stays(g, film: "Velvia") == "Velvia and contrast")
         g.shadows = 5; g.clarity = 5
         #expect(ResolveSend.Develop.stays(g) == "contrast and 2 more")
     }

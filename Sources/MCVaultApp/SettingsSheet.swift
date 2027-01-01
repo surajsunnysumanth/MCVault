@@ -93,15 +93,15 @@ struct SettingsSheet: View {
         let there = ofxVersion != nil || MotionCamMovie.pluginInstalled, now = there ? model.openAs : .dng
         return Board(title: "Opening raw clips in Resolve") {
             VStack(spacing: 0) {
-                BoardChoice(title: "Grade", detail: "MCRAW OFX on the Color page. The fastest to render", on: now == .grade, first: true) { model.openAs = .grade }
+                BoardChoice(title: "Automatic", detail: "MCRAW OFX on the Color page, or Fusion for clips with a film", on: now == .grade, first: true) { model.openAs = .grade }
                     .disabled(!there)
-                BoardChoice(title: "Stabilize, then grade", detail: "MCRAW OFX on the Fusion page", on: now == .stabilize) { model.openAs = .stabilize }
+                BoardChoice(title: "Stabilize first", detail: "MCRAW OFX on the Fusion page. Renders at half the speed", on: now == .stabilize) { model.openAs = .stabilize }
                     .disabled(!there)
                 // Without the plug-in this is the only one, and choosing it would lose the earlier choice.
                 BoardChoice(title: "DNG frames", detail: "Mounts the clips. Works without the plug-in", on: now == .dng) { if there { model.openAs = .dng } }
             }
         } note: {
-            Text(there ? "The Send window starts on this. You can still change it for one send."
+            Text(there ? "For clips with a MotionCam link or MOV. Others go as DNG frames. You can change it for one send."
                  : "The first two need MCRAW OFX, which is not installed. Your earlier choice comes back with it.")
         }
     }

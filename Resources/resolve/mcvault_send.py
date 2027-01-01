@@ -27,6 +27,9 @@ The manifest is written by MCVault and holds one item per clip, each with a
                DNG sequence -- and held on the timeline for a short source
                range (one second at the project rate). No FPS, no audio.
 
+A dngSequence or movie item may carry a "node": MCVault's own sliders, as a DCTL
+on one Color page node (see add_mcvault_node).
+
 An item with "trimStart" and "trimEnd" goes on the timeline as that part of it.
 
 An item may carry a "review": a flag and clip colour, keywords and comments from
@@ -45,10 +48,12 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import sys
 import tempfile
 import traceback
+import uuid
 
 
 def progress(message):
@@ -224,7 +229,11 @@ def _block(number, content):
 
 def _setting(name, value):
     """One setting as Resolve saves it. A menu's choice is an int, any other number a float."""
-    if isinstance(value, int):
+    if isinstance(value, str):
+        held = _block(5, value.encode())
+    elif isinstance(value, bool):
+        held = _varint(3 << 3) + _varint(int(value))
+    elif isinstance(value, int):
         held = _block(4, _varint(1 << 3) + _varint(value * 2) if value else b"")
     else:
         held = _varint(2 << 3 | 1) + struct.pack("<d", value)
@@ -255,10 +264,136 @@ def grade_with(settings, text):
     """The saved grade `text`, with its MCRAW OFX node set to `settings`."""
     found = re.search(r"<Body>([0-9a-f]+)</Body>", text)
     body = bytes.fromhex(found.group(1))
-    plain = _with_settings(body[GRADE_HEADER:], settings)
+    return _with_body(text, found, body, _with_settings(body[GRADE_HEADER:], settings))
+
+
+def _with_body(text, found, body, plain):
     size = len(plain)
     header = body[:6] + (size - 256).to_bytes(2, "little") + (1 | size << 3).to_bytes(3, "little")
     return text[:found.start(1)] + (header + plain).hex() + text[found.end(1):]
+
+
+# MCVault's own sliders, as a DCTL. Resolve only reads those from its LUT folder, and a project keeps the file's name and
+# the order of its controls: a version that changes either has to be a new file beside the old one.
+DCTL = "MCVault v1.dctl"
+DCTL_FOLDER = "MCVault"
+DCTL_EFFECT = "com.blackmagicdesign.resolvefx.dctl"
+LUT_FOLDERS = ("/Library/Application Support/Blackmagic Design/DaVinci Resolve/LUT", "/opt/resolve/LUT")
+# The file's controls in its own order, by kind, under the names the manifest uses.
+DCTL_SLIDERS = ("temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation",
+                "vibrance", "shotTemperature", "shotTint")
+DCTL_MENUS = ("footage", "output")
+DCTL_REC709, DCTL_DAVINCI = 0, 1  # of "footage"
+MANAGED = ("This project uses color management, which changes the picture before MCVault's sliders would see it. "
+           "The clip is there as shot")
+
+
+def install_dctl(project):
+    """Put MCVault's DCTL where Resolve looks for them. Returns why it could not, or None."""
+    source = os.path.join(os.path.dirname(os.path.abspath(__file__)), DCTL)
+    root = os.environ.get("MCVAULT_LUT_FOLDER") or next((f for f in LUT_FOLDERS if os.path.isdir(f)), None)
+    if not root:
+        return "Resolve's LUT folder was not found, so MCVault's sliders could not be added"
+    target = os.path.join(root, DCTL_FOLDER, DCTL)
+    try:
+        with open(source, "rb") as ours:
+            wanted = ours.read()
+        if os.path.exists(target):
+            with open(target, "rb") as there:
+                if there.read() == wanted:
+                    return None
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(source, target)
+    except OSError as exc:
+        return f"MCVault's sliders could not be added to Resolve's LUT folder ({exc.strerror or exc})"
+    project.RefreshLUTList()
+    return None
+
+
+def node_grade(node, text):
+    """The saved grade `text`, with MCVault's DCTL in place of its MCRAW OFX node, set to `node`."""
+    settings = {"DCTLs": f"{DCTL_FOLDER}/{DCTL}", "resolvefxVersion": "1.0", "checkBoxParam0": bool(node.get("rolloff"))}
+    unset = {"temperature": 6500, "shotTemperature": 6500}
+    for number, name in enumerate(DCTL_SLIDERS):
+        value = node.get(name)
+        settings[f"sliderFloatParam{number}"] = float(unset.get(name, 0) if value is None else value)
+    for number, name in enumerate(DCTL_MENUS):
+        settings[f"comboBoxParam{number}"] = int(node.get(name) or 0)
+    found = re.search(r"<Body>([0-9a-f]+)</Body>", text)
+    body = bytes.fromhex(found.group(1))
+
+    def number(field, value):
+        return _varint(field << 3) + _varint(value)
+
+    def part(ident, content):
+        return _block(1, number(1, ident) + _block(2, content))
+
+    effect = (number(1, 5195353) + _block(2, DCTL_EFFECT.encode()) + _block(3, b"OfxImageEffectContextFilter") + number(4, 1)
+              + b"".join(_setting(name, settings[name]) for name in sorted(settings)))
+    held = (part(3221225473, number(2, 2)) + part(3221225545, _block(5, DCTL_EFFECT.encode()))
+            + part(3221225566, _block(5, f"OfxImageEffectContextFilter_{uuid.uuid4()}_1".encode()))
+            + part(3221225571, number(4, 1)) + part(3221225607, _block(21, effect)) + part(3221225682, number(4, 1)))
+
+    def relabelled(content):
+        out = b""
+        for field, whole, _ in _fields(content):
+            if field == 7:  # before it, in field order, goes the label
+                out += _block(6, b"MCVault")
+            out += _block(10, held) if field == 10 else whole
+        return out
+
+    plain = b""
+    for field, whole, content in _fields(body[GRADE_HEADER:]):
+        if field == 1:
+            whole = _block(1, b"".join(_block(7, relabelled(inner)) if f == 7 else w for f, w, inner in _fields(content)))
+        plain += whole
+    return _with_body(text, found, body, plain)
+
+
+def node_for(project, node):
+    """`node` as this project needs it, or None when its color management leaves no right way to apply it."""
+    if "managed" not in str(project.GetSetting("colorScienceMode") or "").lower():
+        return node
+    # Managed clips reach the node in the timeline's own color space, and have to leave in it.
+    space = str(project.GetSetting("colorSpaceTimeline") or "").lower()
+    if "davinci" in space and "intermediate" in space:
+        return dict(node, footage=DCTL_DAVINCI, output=0, rolloff=False)
+    return None
+
+
+def add_mcvault_node(project, item, node):
+    """MCVault's sliders on the clip's Color page node. Returns why they could not be added, or None."""
+    wanted, node = node, node_for(project, node)
+    if node is not wanted and not any(wanted.get(name) for name in DCTL_SLIDERS):
+        return None  # only a conversion, which the project's own color management does
+    if node is None:
+        return MANAGED
+    if not os.path.exists(OFX_GRADE):
+        return "MCVault's saved grade is missing, so the clip is there as shot"
+    with open(OFX_GRADE, encoding="utf-8") as saved:
+        text = node_grade(node, saved.read())
+    graph = item.GetNodeGraph()
+    with tempfile.TemporaryDirectory(prefix="mcvault-grade-") as folder:
+        grade = os.path.join(folder, "mcvault.drx")
+        with open(grade, "w", encoding="utf-8") as out:
+            out.write(text)
+        added = graph and graph.ApplyGradeFromDRX(grade, 0)
+    if not added or not any("DCTL" in tool for tool in graph.GetToolsInNode(1) or []):
+        return "Resolve would not add MCVault's sliders, so the clip is there as shot"
+    return None
+
+
+def turned_by_resolve(entry, clip):
+    """Clockwise degrees Resolve has already turned a file by. It follows the rotation a phone writes into a movie, which
+    shows as a size with its sides swapped; turning the clip again put a portrait one on its side."""
+    own = int(entry.get("fileRotation") or 0)
+    if own % 180 == 0:
+        return own
+    try:
+        width, height = (int(n) for n in str(clip.GetClipProperty("Resolution")).lower().split("x"))
+    except ValueError:
+        return own
+    return own if (width < height) != (int(entry.get("fileWidth") or 1) < int(entry.get("fileHeight") or 1)) else 0
 
 
 def add_mcraw_ofx(item, settings=None):
@@ -781,6 +916,8 @@ def main(argv):
                 "ZoomY": zoom_y,
             }
             rotation = float(entry.get("rotation", 0) or 0)
+            if index < len(placed):
+                rotation = (rotation - turned_by_resolve(entry, placed[index][1])) % 360
             if rotation:
                 # The catalogue stores clockwise degrees; Resolve's RotationAngle turns counter-clockwise.
                 # Sending the same number made a 90-degree MCRAW upside down.
@@ -797,6 +934,18 @@ def main(argv):
             "applied": bool(ok),
         })
 
+    with_node = [(entry, item) for (entry, _clip), item in zip(placed, timeline_items)
+                 if entry.get("node") and route_of(entry) in ("dngSequence", "movie")]
+    missing = install_dctl(project) if with_node else None
+    for number, (entry, item) in enumerate(with_node, start=1):
+        progress(f"sliders {number}/{len(with_node)}")
+        try:
+            problem = missing or add_mcvault_node(project, item, entry["node"])
+        except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
+            problem = str(exc)
+        if problem:
+            failures.append({"name": describe_clip(entry), "error": problem, "plugin": False, "arrived": True})
+
     with_ofx = [(entry, item) for (entry, _clip), item in zip(placed, timeline_items)
                 if route_of(entry) == "ofxMovie"]
     to_check = []
@@ -810,7 +959,7 @@ def main(argv):
             else:
                 problem = add_mcraw_ofx(item, raw_settings(develop, entry.get("output")))
                 if not problem and develop.get("leftOut"):
-                    failures.append({"name": describe_clip(entry), "error": develop["leftOut"], "plugin": False})
+                    failures.append({"name": describe_clip(entry), "error": develop["leftOut"], "plugin": False, "arrived": True})
         except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
             problem = str(exc)
         if problem:
@@ -832,7 +981,7 @@ def main(argv):
                 problem = str(exc)
             if problem:
                 # The RAW is there and only a setting is not: the DNG frames would not mend that.
-                failures.append({"name": describe_clip(entry), "error": problem, "plugin": False})
+                failures.append({"name": describe_clip(entry), "error": problem, "plugin": False, "arrived": True})
 
     # Audio is best-effort: the mount writes <stem>.wav beside the frames. A missing or
     # refused audio import must not turn a working picture into a failed send. Stills have none.

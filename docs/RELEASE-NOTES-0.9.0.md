@@ -60,16 +60,20 @@ Resolve.
 
 ## DaVinci Resolve
 
+- **One Send window for everything.** Choose **Send to Resolve** for any mix of clips, from the button or the right-click
+  menu. MCVault picks how each one travels and asks only what applies to it:
+  - **What should the clips start with?** As shot, or from Develop. You can also send single clips as shot.
+  - **What should the picture look like?** A finished Rec.709 picture, or flat in **DaVinci Intermediate** with the
+    DaVinci Wide Gamut, which looks flat until your project or a Color Space Transform converts it.
+- **Your Develop sliders come along.** Clips sent as DNG frames or log movies get one Color page node called **MCVault**,
+  with your white balance, exposure, contrast, highlights, shadows, whites, blacks, saturation and vibrance already set,
+  and still adjustable. Clarity and LUTs stay in MCVault, and the window says so next to the clip. MCVault adds the node's
+  file, **MCVault v1.dctl**, to Resolve's LUT folder; projects that use it need it there.
 - **MCRAW OFX.** MCVault finds the links and self-contained MOVs you make in MotionCam's own app and sends them to Resolve
-  with the plug-in already in place, so nothing has to be mounted. Choose **Grade** (Color page) or **Stabilize, then
-  grade** (Fusion page). Portrait clips keep their rotation. Tiles are tagged OFX LINK or OFX MOV, and a filter finds them.
-- **Start from your Develop settings.** For clips sent with MCRAW OFX, the Send window asks what they should start with:
-  **As shot**, or **From Develop**, which sets your film, white balance and exposure in Resolve's own plug-ins, where you
-  can still change them. Turn any of the three off, or send single clips as shot. A film needs **Stabilize, then grade**;
-  white balance and exposure go along either way. Contrast, LUTs and other Develop changes stay in MCVault. Colours come
-  close to MCVault's, not identical.
-- **Choose the picture to grade.** Clips without a film can arrive as a finished Rec.709 picture or in **DaVinci
-  Intermediate** with the DaVinci Wide Gamut, which looks flat until your project or a Color Space Transform converts it.
+  with the plug-in already in place, so nothing has to be mounted. Your white balance and exposure are set in the plug-in,
+  and your film in Spektrafilm. MCVault uses the Color page, or Fusion for clips with a film; choose **Stabilize first**
+  to use Resolve's stabilizer. Tiles are tagged OFX LINK or OFX MOV, and a filter finds them.
+- Colours come close to MCVault's, not identical: on DNG frames Resolve makes the picture first.
 - **One drive for all your clips.** Mounting or sending DNG frames now uses a single drive instead of one for
   each clip, and is much quicker for large batches. Existing Resolve projects find their clips where they were.
 - The first time you mount, macOS may ask whether MCVault can access files on a network volume. That is how it treats this
@@ -82,8 +86,8 @@ Resolve.
 ## Settings
 
 - Three pages: General, App and plug-ins, and Storage.
-- You choose how RAW clips usually open in Resolve. The Send window starts on that, and changing it there affects only
-  that send.
+- You choose how clips with a MotionCam link or MOV usually open in Resolve. The Send window starts on that, and changing
+  it there affects only that send.
 
 ## Good to know
 
@@ -91,10 +95,13 @@ Resolve.
   built for a newer macOS.
 - Halation, grain and diffusion are heavy. MCVault switches the player to half size when one is on; exports are always
   full size, and slower.
+- **Fixed:** portrait movies no longer arrive in Resolve lying on their side.
+- In a project with Resolve's color management, set a log clip's Input Color Space in Resolve. The MCVault node works there
+  when the timeline is DaVinci WG/Intermediate; otherwise the clip arrives as shot and MCVault says so.
 - The plug-ins are made by others and installed separately. Settings shows which are present and where to get them.
 - An export stops and says why if its LUT or film plug-in is missing, rather than leaving the look out.
-- **Stabilize, then grade** clips play and render more slowly than **Grade** clips. MCVault turns off **Use GPU** on their
-  MCRAW OFX node, because Resolve can crash when it reopens a project with it on (MCRAW OFX 0.61.00). Leave it off when
+- **Stabilize first** clips, and clips with a film, play and render more slowly than the rest. MCVault turns off **Use
+  GPU** on their MCRAW OFX node, because Resolve can crash when it reopens a project with it on (MCRAW OFX 0.61.00). Leave it off when
   you save.
 
 ## Installing

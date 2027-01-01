@@ -12,12 +12,16 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
-- **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,
-  as shot or starting from your Develop settings, as a finished picture or in DaVinci Intermediate.
+- **One Send window for everything**: RAW and log clips can go to Resolve as shot or starting from your Develop settings,
+  as a finished picture or in DaVinci Intermediate. MCVault picks how each clip travels.
+- **Your Develop sliders in Resolve**: clips sent as DNG frames or log movies get one MCVault node with every slider but
+  Clarity, still adjustable there.
+- **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page.
 - **One drive for all mounted clips**, quicker for large batches, and mounting by Resolve project or timeline. MCVault says
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.
 - Settings has three pages, and remembers how RAW clips usually open in Resolve.
+- **Fixed:** portrait movies no longer arrive in Resolve lying on their side.
 - **Fixed:** the Magic Lantern reader is built for macOS 14 and later, like the rest of the app.
 
 ## 0.8.0 — 22 December 2026

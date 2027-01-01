@@ -1500,6 +1500,8 @@ final class LibraryModel: ObservableObject {
     @Published var ofxPage = ResolveSend.OFXPage(rawValue: UserDefaults.standard.string(forKey: "ofxPage") ?? "") ?? .color {
         didSet { UserDefaults.standard.set(ofxPage.rawValue, forKey: "ofxPage") }
     }
+    /// The Send window that is open.
+    @Published var sendRequest: ResolveSendRequest?
     /// The RAW clips a send would take with MCRAW OFX.
     var ofxSends: Set<Int64> { usualOpenAs == .dng ? [] : Set(ofxMovies.keys) }
 
@@ -1847,17 +1849,17 @@ final class LibraryModel: ObservableObject {
         // Without an answer of its own, a send goes the usual way (Settings).
         let way = openAs ?? usualOpenAs
         return startSend(requested, newProject: newProject, ofx: way == .dng ? [:] : ofxMovies,
-                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, start: start, output: output, replacing: nil)
+                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, start: start ?? sendStart(for: requested), output: output, replacing: nil)
     }
 
     /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
     func replaceInResolve(_ run: SendRun) {
         guard let timeline = run.outcome?.timeline else { return }
-        startSend(run.replaceable, newProject: false, ofx: [:], page: ofxPage, replacing: timeline)
+        startSend(run.replaceable, newProject: false, ofx: [:], page: ofxPage, start: run.start, output: run.output, replacing: timeline)
     }
 
     private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], page ofxPage: ResolveSend.OFXPage,
-                           start: SendStart? = nil, output: ResolveSend.Output? = nil, replacing: String?) -> Bool {
+                           start: SendStart, output: ResolveSend.Output?, replacing: String?) -> Bool {
         let clips = requested.filter(ClipFormat.sendable)
         guard !clips.isEmpty else { return false }
         guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return false }
@@ -1867,10 +1869,10 @@ final class LibraryModel: ObservableObject {
             return false
         }
         var rotations: [Int64: Int] = [:]
-        for clip in clips { rotations[clip.id] = catalog.flatMap { try? $0.appliedRotation(for: clip.id) } ?? 0 }
+        for clip in clips { rotations[clip.id] = catalog?.playbackRotation(for: clip) ?? 0 }
         let plugin = Set(clips.filter { ClipFormat.sendRoute($0, ofx: Set(ofx.keys)) == .ofx }.map(\.id))
         sendRun = SendRun(clips: clips, openAs: replacing != nil || plugin.isEmpty ? .dng : ofxPage == .fusion ? .stabilize : .grade,
-                          plugin: plugin, replacing: replacing)
+                          plugin: plugin, replacing: replacing, start: start, output: output)
         resolveSending = true
         resolveProgress = ResolveProgress(stage: "checking mounts")
         let names = Self.resolveNames(newProject: newProject, at: Date())
@@ -1903,9 +1905,10 @@ final class LibraryModel: ObservableObject {
                         if !mounted.contains(where: \.ok), let first = mounted.first { throw MountRegistry.Err.failed(first.note) }
                     }
                     report(ResolveProgress(stage: "starting Resolve scripting"))
-                    var develop: [Int64: ResolveSend.Develop] = [:]
-                    if let start {
-                        for clip in clips where plugin.contains(clip.id) { develop[clip.id] = start.settings(for: clip) }
+                    var develop: [Int64: ResolveSend.Develop] = [:], nodes: [Int64: ResolveSend.Node] = [:]
+                    for clip in clips {
+                        if plugin.contains(clip.id) { develop[clip.id] = start.settings(for: clip) }
+                        else { nodes[clip.id] = start.node(for: clip, output: output) }
                     }
                     var manifest = try ResolveSend.manifest(
                         for: clips,
@@ -1918,6 +1921,7 @@ final class LibraryModel: ObservableObject {
                         ofxPage: ofxPage,
                         parts: parts,
                         develop: develop,
+                        nodes: nodes,
                         output: output)
                     if let replacing {
                         manifest.timeline = replacing
@@ -1938,7 +1942,8 @@ final class LibraryModel: ObservableObject {
                 self.sendRun?.outcome = result
                 let sent = result.items?.count ?? clips.count
                 let blind = result.failures?.filter { $0.plugin == true }.count ?? 0
-                let failed = result.failures?.count ?? 0
+                let unset = result.failures?.filter { $0.arrived == true } ?? []
+                let failed = (result.failures?.count ?? 0) - unset.count
                 let project = result.project ?? "Resolve"
                 let noun = ClipFormat.sendNoun(clips, count: sent)
                 if replacing != nil, failed == 0 {
@@ -1949,7 +1954,7 @@ final class LibraryModel: ObservableObject {
                     self.noticeIsProblem = true
                 } else if failed > 0 {
                     // A still Resolve would not place stays in the bin; the failure line says which.
-                    let first = result.failures?.first.flatMap { f in f.name.map { "\($0): \(f.error ?? "failed")" } }
+                    let first = result.failures?.first { $0.arrived != true }.flatMap { f in f.name.map { "\($0): \(f.error ?? "failed")" } }
                     self.notice = "Sent \(sent) \(noun) to \(project) — "
                         + "\(failed) could not be imported or placed" + (first.map { " (\($0))" } ?? "") + "."
                     self.noticeIsProblem = true
@@ -1957,6 +1962,10 @@ final class LibraryModel: ObservableObject {
                     self.notice = "Sent \(sent) \(noun) to \(project)."
                 } else {
                     self.notice = "Sent \(sent) \(noun) to the open Resolve project."
+                }
+                if let first = unset.first {
+                    self.notice = (self.notice ?? "") + " \(unset.count) arrived without all settings (\(first.error ?? "?"))."
+                    self.noticeIsProblem = true
                 }
                 if let lost = result.reviewFailures, let first = lost.first {
                     self.notice = (self.notice ?? "") + " Resolve did not take some review details for "

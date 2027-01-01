@@ -39,7 +39,6 @@ enum InspectorMetrics {
 struct Inspector: View {
     let clip: Clip
     @ObservedObject var model: LibraryModel
-    @State private var sendRequest: ResolveSendRequest?
     /// The block the More cue brings up, or nil when the panel ends inside the scroll area.
     @State private var more: String?
 
@@ -88,11 +87,8 @@ struct Inspector: View {
             }
 
             ActionsDock(clip: clip, model: model, bulk: bulk, offline: !offline.isEmpty) { clips in
-                sendRequest = ResolveSendRequest(clips: clips)
+                model.sendRequest = ResolveSendRequest(clips: clips)
             }
-        }
-        .sheet(item: $sendRequest) { request in
-            ResolveSendSheet(clips: request.clips, model: model).apertureSheet()
         }
     }
 }

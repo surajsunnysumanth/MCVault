@@ -1,0 +1,196 @@
+// MCVault: the Develop sliders on one node, in the order Develop applies them, on scene light in BT.2020.
+// A project keeps this file's name and the order of its controls, so a change to either needs a new file.
+// Tests/MCRAWCoreTests/ResolveNodeTests.swift checks it against GradePipeline.
+DEFINE_UI_PARAMS(kelvin, Temperature, DCTLUI_SLIDER_FLOAT, 6500.0, 2000.0, 12000.0, 10.0)
+DEFINE_UI_PARAMS(tint, Tint, DCTLUI_SLIDER_FLOAT, 0.0, -150.0, 150.0, 1.0)
+DEFINE_UI_PARAMS(stops, Exposure, DCTLUI_SLIDER_FLOAT, 0.0, -4.0, 4.0, 0.01)
+DEFINE_UI_PARAMS(contrast_, Contrast, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(highlights_, Highlights, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(shadows_, Shadows, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(whites_, Whites, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(blacks_, Blacks, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(saturation_, Saturation, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(vibrance_, Vibrance, DCTLUI_SLIDER_FLOAT, 0.0, -100.0, 100.0, 1.0)
+DEFINE_UI_PARAMS(shotKelvin, Shot Temperature, DCTLUI_SLIDER_FLOAT, 6500.0, 2000.0, 12000.0, 10.0)
+DEFINE_UI_PARAMS(shotTint, Shot Tint, DCTLUI_SLIDER_FLOAT, 0.0, -150.0, 150.0, 1.0)
+DEFINE_UI_PARAMS(footage, Footage, DCTLUI_COMBO_BOX, 0, { REC709, DI, LOGC3, LOGC4, APPLE, VLOG, SAMSUNG, SLOG3, SLOG3C }, { Rec.709 Gamma 2.4, DaVinci Intermediate, ARRI LogC3, ARRI LogC4, Apple Log, Panasonic V-Log, Samsung Log, Sony S-Log3, Sony S-Log3 Cine })
+DEFINE_UI_PARAMS(output, Output, DCTLUI_COMBO_BOX, 0, { OUT_SAME, OUT_DI, OUT_709 }, { Same as footage, DaVinci Intermediate, Rec.709 })
+DEFINE_UI_PARAMS(rolloff, Highlight Roll-off, DCTLUI_CHECK_BOX, 0)
+__CONSTANT__ float TR[31] = { 0.0f, 10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 100.0f, 125.0f, 150.0f, 175.0f, 200.0f, 225.0f, 250.0f, 275.0f, 300.0f, 325.0f, 350.0f, 375.0f, 400.0f, 425.0f, 450.0f, 475.0f, 500.0f, 525.0f, 550.0f, 575.0f, 600.0f };
+__CONSTANT__ float TU[31] = { 0.18006f, 0.18066f, 0.18133f, 0.18208f, 0.18293f, 0.18388f, 0.18494f, 0.18611f, 0.1874f, 0.1888f, 0.19032f, 0.19462f, 0.19962f, 0.20525f, 0.21142f, 0.21807f, 0.22511f, 0.23247f, 0.2401f, 0.24702f, 0.25591f, 0.264f, 0.27218f, 0.28039f, 0.28863f, 0.29685f, 0.30505f, 0.3132f, 0.32129f, 0.32931f, 0.33724f };
+__CONSTANT__ float TV[31] = { 0.26352f, 0.26589f, 0.26846f, 0.27119f, 0.27407f, 0.27709f, 0.28021f, 0.28342f, 0.28668f, 0.28997f, 0.29326f, 0.30141f, 0.30921f, 0.31647f, 0.32312f, 0.32909f, 0.33439f, 0.33904f, 0.34308f, 0.34655f, 0.34951f, 0.352f, 0.35407f, 0.35577f, 0.35714f, 0.35823f, 0.35907f, 0.35968f, 0.36011f, 0.36038f, 0.36051f };
+__CONSTANT__ float TS[31] = { -0.24341f, -0.25479f, -0.26876f, -0.28539f, -0.3047f, -0.32675f, -0.35156f, -0.37915f, -0.40955f, -0.44278f, -0.47888f, -0.58204f, -0.70471f, -0.84901f, -1.0182f, -1.2168f, -1.4512f, -1.7298f, -2.0637f, -2.4681f, -2.9641f, -3.5814f, -4.3633f, -5.3762f, -6.7262f, -8.5955f, -11.324f, -15.628f, -23.325f, -40.77f, -116.45f };
+
+// Scene light from the clip's own encoding, and back.
+__DEVICE__ float decode1(float v, int k) {
+    float cut = 0.0f, a = 1.0f, b = 0.0f, c = 1.0f, d = 0.0f, e = 1.0f, f = 0.0f;
+    if (k == REC709) return v < 0.0f ? -_powf(-v, 2.4f) : _powf(v, 2.4f);
+    if (k == DI) return v > 0.02740668f ? _powf(2.0f, v / 0.07329248f - 7.0f) - 0.0075f : v / 10.44426855f;
+    if (k == APPLE) {
+        if (v >= 0.208555316f) return _powf(2.0f, (v - 0.69336945f) / 0.08550479f) - 0.00964052f;
+        return v >= 0.0f ? _sqrtf(v / 47.28711236f) - 0.05641088f : -0.05641088f;
+    }
+    if (k == SAMSUNG) {
+        if (v >= -0.20942f * _log10f(0.016904f - 0.01f) - 0.24597f) return _powf(10.0f, (v - 0.72050489f) / 0.25898495f) - 0.00036451f;
+        return 0.016904f - _powf(10.0f, (v + 0.24597f) / -0.20942f);
+    }
+    if (k == LOGC3) { cut = 0.010591f; a = 5.555556f; b = 0.052272f; c = 0.24719f; d = 0.385537f; e = 5.367655f; f = 0.092809f; }
+    if (k == VLOG) { cut = 0.01f; a = 1.0f; b = 0.00873f; c = 0.241514f; d = 0.598206f; e = 5.6f; f = 0.125f; }
+    if (k == SLOG3) { cut = 0.01125f; a = 5.26315789f; b = 0.0526315789f; c = 0.255620723f; d = 0.410557185f; e = 6.62194371f; f = 0.0928641251f; }
+    if (k == LOGC4) { cut = -0.0180569961f; a = 2231.82631f; b = 64.0f; c = 0.215245725f; d = -0.295908393f; e = 8.80303321f; f = 0.158956337f; }
+    if (k == SLOG3C) { cut = 0.01125f; a = 5.26315789f; b = 0.0526315789f; c = 0.255620723f; d = 0.410557185f; e = 6.62194371f; f = 0.0928641251f; }
+    return v >= e * cut + f ? (_powf(10.0f, (v - d) / c) - b) / a : (v - f) / e;
+}
+__DEVICE__ float encode1(float x, int k) {
+    float cut = 0.0f, a = 1.0f, b = 0.0f, c = 1.0f, d = 0.0f, e = 1.0f, f = 0.0f;
+    if (k == REC709) return x < 0.0f ? -_powf(-x, 1.0f / 2.4f) : _powf(x, 1.0f / 2.4f);
+    if (k == DI) return x > 0.00262409f ? (_log2f(x + 0.0075f) + 7.0f) * 0.07329248f : x * 10.44426855f;
+    if (k == APPLE) {
+        if (x >= 0.01f) return 0.08550479f * _log2f(x + 0.00964052f) + 0.69336945f;
+        return x > -0.05641088f ? 47.28711236f * (x + 0.05641088f) * (x + 0.05641088f) : 0.0f;
+    }
+    if (k == SAMSUNG) return x > 0.01f ? 0.25898495f * _log10f(x + 0.00036451f) + 0.72050489f : -0.20942f * _log10f(0.016904f - x) - 0.24597f;
+    if (k == LOGC3) { cut = 0.010591f; a = 5.555556f; b = 0.052272f; c = 0.24719f; d = 0.385537f; e = 5.367655f; f = 0.092809f; }
+    if (k == VLOG) { cut = 0.01f; a = 1.0f; b = 0.00873f; c = 0.241514f; d = 0.598206f; e = 5.6f; f = 0.125f; }
+    if (k == SLOG3) { cut = 0.01125f; a = 5.26315789f; b = 0.0526315789f; c = 0.255620723f; d = 0.410557185f; e = 6.62194371f; f = 0.0928641251f; }
+    if (k == LOGC4) { cut = -0.0180569961f; a = 2231.82631f; b = 64.0f; c = 0.215245725f; d = -0.295908393f; e = 8.80303321f; f = 0.158956337f; }
+    if (k == SLOG3C) { cut = 0.01125f; a = 5.26315789f; b = 0.0526315789f; c = 0.255620723f; d = 0.410557185f; e = 6.62194371f; f = 0.0928641251f; }
+    return x > cut ? c * _log10f(a * x + b) + d : e * x + f;
+}
+__DEVICE__ float dot3(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+__DEVICE__ float3 toWork(float3 c, int k) {
+    float3 r0 = make_float3(1.0f, 0.0f, 0.0f), r1 = make_float3(0.0f, 1.0f, 0.0f), r2 = make_float3(0.0f, 0.0f, 1.0f);
+    if (k == REC709) { r0 = make_float3(0.627403896f, 0.329283038f, 0.0433130657f); r1 = make_float3(0.0690972894f, 0.919540395f, 0.0113623156f); r2 = make_float3(0.0163914389f, 0.0880133079f, 0.895595253f); }
+    else if (k == DI) { r0 = make_float3(1.13030218f, -0.0203928523f, -0.109909329f); r1 = make_float3(-0.0255470571f, 1.31084932f, -0.28530226f); r2 = make_float3(-0.0925986068f, -0.164653022f, 1.25725163f); }
+    else if (k == LOGC3) { r0 = make_float3(0.990688119f, 0.0925396561f, -0.0832277747f); r1 = make_float3(0.0466322344f, 1.18752685f, -0.234159086f); r2 = make_float3(0.00140358869f, -0.0946020038f, 1.09319842f); }
+    else if (k == LOGC4) { r0 = make_float3(1.11946906f, -0.0551956328f, -0.0642734269f); r1 = make_float3(-0.058484457f, 1.17673493f, -0.118250476f); r2 = make_float3(0.00154744518f, -0.0311353288f, 1.02958788f); }
+    else if (k == APPLE) { r0 = make_float3(1.0f, 0.0f, 0.0f); r1 = make_float3(0.0f, 1.0f, 0.0f); r2 = make_float3(0.0f, 0.0f, 1.0f); }
+    else if (k == VLOG) { r0 = make_float3(1.07635314f, -0.0131447755f, -0.0632083675f); r1 = make_float3(-0.0318618408f, 1.15105266f, -0.119190821f); r2 = make_float3(-0.00793201608f, -0.0348031434f, 1.04273516f); }
+    else if (k == SAMSUNG) { r0 = make_float3(1.0f, 0.0f, 0.0f); r1 = make_float3(0.0f, 1.0f, 0.0f); r2 = make_float3(0.0f, 0.0f, 1.0f); }
+    else if (k == SLOG3) { r0 = make_float3(1.11885688f, -0.0598319381f, -0.0590249386f); r1 = make_float3(-0.0331200219f, 1.1857374f, -0.152617374f); r2 = make_float3(-0.0082452407f, -0.0270378968f, 1.03528314f); }
+    else if (k == SLOG3C) { r0 = make_float3(0.960046344f, 0.119532979f, -0.0795793227f); r1 = make_float3(-0.0522394796f, 1.26430575f, -0.212066268f); r2 = make_float3(-0.0288405067f, -0.0595209682f, 1.08836147f); }
+    return make_float3(dot3(r0, c), dot3(r1, c), dot3(r2, c));
+}
+__DEVICE__ float3 fromWork(float3 c, int k) {
+    float3 r0 = make_float3(1.0f, 0.0f, 0.0f), r1 = make_float3(0.0f, 1.0f, 0.0f), r2 = make_float3(0.0f, 0.0f, 1.0f);
+    if (k == REC709) { r0 = make_float3(1.660491f, -0.587641139f, -0.0728498633f); r1 = make_float3(-0.124550475f, 1.1328999f, -0.0083494226f); r2 = make_float3(-0.0181507634f, -0.100578898f, 1.11872966f); }
+    else if (k == DI) { r0 = make_float3(0.892112121f, 0.0243691759f, 0.0835187032f); r1 = make_float3(0.0326166018f, 0.786137517f, 0.181245881f); r2 = make_float3(0.0699770512f, 0.104749492f, 0.825273457f); }
+    else if (k == LOGC3) { r0 = make_float3(1.01279795f, -0.0740445751f, 0.0612466218f); r1 = make_float3(-0.0407221889f, 0.859681784f, 0.181040405f); r2 = make_float3(-0.0048243323f, 0.074489266f, 0.930335066f); }
+    else if (k == LOGC4) { r0 = make_float3(0.895474966f, 0.0436145589f, 0.0609104751f); r1 = make_float3(0.044505662f, 0.854567068f, 0.10092727f); r2 = make_float3(3.42415198e-17f, 0.0257770472f, 0.974222953f); }
+    else if (k == APPLE) { r0 = make_float3(1.0f, 0.0f, 0.0f); r1 = make_float3(0.0f, 1.0f, 0.0f); r2 = make_float3(0.0f, 0.0f, 1.0f); }
+    else if (k == VLOG) { r0 = make_float3(0.929854954f, 0.0123657553f, 0.0577792909f); r1 = make_float3(0.0265632f, 0.872136244f, 0.101300556f); r2 = make_float3(0.00795993808f, 0.0292031662f, 0.962836896f); }
+    else if (k == SAMSUNG) { r0 = make_float3(1.0f, 0.0f, 0.0f); r1 = make_float3(0.0f, 1.0f, 0.0f); r2 = make_float3(0.0f, 0.0f, 1.0f); }
+    else if (k == SLOG3) { r0 = make_float3(0.89557297f, 0.0465109687f, 0.0579160611f); r1 = make_float3(0.0260206535f, 0.847552902f, 0.126426444f); r2 = make_float3(0.00781212226f, 0.0225054781f, 0.9696824f); }
+    else if (k == SLOG3C) { r0 = make_float3(1.03814406f, -0.095452692f, 0.0573086301f); r1 = make_float3(0.0479489221f, 0.793861849f, 0.158189229f); r2 = make_float3(0.0301320543f, 0.0408857929f, 0.928982153f); }
+    return make_float3(dot3(r0, c), dot3(r1, c), dot3(r2, c));
+}
+
+// The light of a temperature and tint, as the DNG specification counts them (u, v chromaticity).
+__DEVICE__ float2 whitePoint(float kelvin, float tint) {
+    float r = 1000000.0f / kelvin;
+    int i = 0;
+    while (i < 29 && r >= TR[i + 1]) i++;
+    float w = (TR[i + 1] - r) / (TR[i + 1] - TR[i]);
+    float u = TU[i] * w + TU[i + 1] * (1.0f - w), v = TV[i] * w + TV[i + 1] * (1.0f - w);
+    float l1 = _sqrtf(1.0f + TS[i] * TS[i]), l2 = _sqrtf(1.0f + TS[i + 1] * TS[i + 1]);
+    float du = w / l1 + (1.0f - w) / l2, dv = TS[i] * w / l1 + TS[i + 1] * (1.0f - w) / l2;
+    float l = _sqrtf(du * du + dv * dv);
+    u += du / l * tint / -3000.0f;
+    v += dv / l * tint / -3000.0f;
+    return make_float2(1.5f * u / (u - 4.0f * v + 2.0f), v / (u - 4.0f * v + 2.0f));
+}
+__DEVICE__ float3 cone(float3 c) {
+    return make_float3(0.8951f * c.x + 0.2664f * c.y - 0.1614f * c.z, -0.7502f * c.x + 1.7135f * c.y + 0.0367f * c.z, 0.0389f * c.x - 0.0685f * c.y + 1.0296f * c.z);
+}
+__DEVICE__ float3 workToCone(float3 c) {
+    return make_float3((0.640124486f) * c.x + (0.305534344f) * c.y + (-0.00427965018f) * c.z, (-0.0277091146f) * c.x + (1.05428836f) * c.y + (0.0138571352f) * c.z, (0.00678270356f) * c.x + (-0.0119136256f) * c.y + (1.09489752f) * c.z);
+}
+__DEVICE__ float3 coneToWork(float3 c) {
+    return make_float3((1.54272507f) * c.x + (-0.446951969f) * c.y + (0.0116867536f) * c.z, (0.0406661469f) * c.x + (0.936589841f) * c.y + (-0.0116946244f) * c.z, (-0.00911442886f) * c.x + (0.0129598644f) * c.y + (0.913127841f) * c.z);
+}
+
+__DEVICE__ float smooth(float a, float b, float x) {
+    float t = _fminf(1.0f, _fmaxf(0.0f, (x - a) / (b - a)));
+    return t * t * (3.0f - 2.0f * t);
+}
+// Scene light to the lightness a viewer sees, and back: the tone sliders work on that.
+__DEVICE__ float toScreen(float v) {
+    v = _fmaxf(0.0f, v);
+    return _powf(v > 0.018f ? 1.099f * _powf(v, 0.45f) - 0.099f : 4.5f * v, 1.22386537f);
+}
+__DEVICE__ float fromScreen(float x) {
+    float e = _powf(_fmaxf(0.0f, x), 0.817083333f);
+    return e >= 0.081f ? _powf((e + 0.099f) / 1.099f, 1.0f / 0.45f) : e / 4.5f;
+}
+// Rec.709 as the library shows a log clip: no light past white.
+__DEVICE__ float toDisplay(float x) {
+    x = _fminf(1.0f, _fmaxf(0.0f, x));
+    return x < 0.018f ? 4.5f * x : 1.099f * _powf(x, 0.45f) - 0.099f;
+}
+// On a graphics card only the last function can see the controls, so they are handed in.
+__DEVICE__ float tone(float x, float c, float h, float s, float w, float b) {
+    if (x < 1.0f) x += c * 1.3f * (x - 0.334820195f) * x * (1.0f - x);
+    if (h < 0.0f && x > 0.45f) x = 0.45f + (x - 0.45f) / (1.0f - h * 1.6f * (x - 0.45f));
+    else if (h > 0.0f) x += h * 0.12f * smooth(0.35f, 0.72f, x) * (1.0f - smooth(0.72f, 1.05f, x));
+    if (x < 0.6f) x += s * (s > 0.0f ? 1.6f : 0.9f) * x * (1.0f - x / 0.6f) * (1.0f - x / 0.6f);
+    x += w * 0.15f * (w > 0.0f ? smooth(0.5f, 1.0f, x) : smooth(0.55f, 1.1f, x));
+    if (b > 0.0f && x < 0.25f) x += b * 0.05f * (1.0f - x / 0.25f) * (1.0f - x / 0.25f);
+    else if (b < 0.0f && x < 0.3f) x *= 1.0f + b * 0.7f * (1.0f - x / 0.3f) * (1.0f - x / 0.3f);
+    return _fmaxf(0.0f, x);
+}
+__DEVICE__ float3 transform(int p_Width, int p_Height, int p_X, int p_Y, float p_R, float p_G, float p_B) {
+    int balanced = kelvin != shotKelvin || tint != shotTint;
+    int toned = rolloff || contrast_ != 0.0f || highlights_ != 0.0f || shadows_ != 0.0f || whites_ != 0.0f || blacks_ != 0.0f;
+    int coloured = saturation_ != 0.0f || vibrance_ != 0.0f;
+    int put = output == OUT_DI ? DI : output == OUT_709 ? REC709 : footage;
+    if (!balanced && !toned && !coloured && stops == 0.0f && output == OUT_SAME) return make_float3(p_R, p_G, p_B);
+    float3 c = toWork(make_float3(decode1(p_R, footage), decode1(p_G, footage), decode1(p_B, footage)), footage);
+    float peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+    if (rolloff && peak > 0.8f) {
+        // Brighter than white and magenta is a clipped sensor, not a colour.
+        float w = smooth(0.8f, 1.2f, peak) * smooth(0.02f, 0.15f, (_fminf(c.x, c.z) - c.y) / peak);
+        float y = 0.2627f * c.x + 0.6780f * c.y + 0.0593f * c.z;
+        c = make_float3(c.x + (y - c.x) * w, c.y + (y - c.y) * w, c.z + (y - c.z) * w);
+    }
+    if (balanced) {
+        float2 to = whitePoint(kelvin, tint), from = whitePoint(shotKelvin, shotTint);
+        float x = 0.3127f + to.x - from.x, y = 0.3290f + to.y - from.y;
+        float3 s = cone(make_float3(x / y, 1.0f, (1.0f - x - y) / y));
+        float3 d = cone(make_float3(0.3127f / 0.3290f, 1.0f, 0.3583f / 0.3290f));
+        // A light too extreme to be real leaves the white as it was.
+        if (s.x > 0.0f && s.y > 0.0f && s.z > 0.0f) {
+            c = workToCone(c);
+            c = coneToWork(make_float3(c.x * d.x / s.x, c.y * d.y / s.y, c.z * d.z / s.z));
+        }
+    }
+    float gain = _powf(2.0f, stops);
+    c = make_float3(c.x * gain, c.y * gain, c.z * gain);
+    peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+    if (toned && peak > 1e-9f) {
+        float x = tone(toScreen(peak), contrast_ / 100.0f, highlights_ / 100.0f, shadows_ / 100.0f, whites_ / 100.0f, blacks_ / 100.0f);
+        if (rolloff && x > 0.8f) {
+            // Everything the encoding can hold, brought in under display white.
+            float top = (toScreen(decode1(1.0f, footage)) - 0.8f) / 0.2f, u = (x - 0.8f) / 0.2f;
+            x = 0.8f + 0.2f * _fminf(1.0f, u * (1.0f + u / (top * top)) / (1.0f + u));
+        }
+        float k = fromScreen(x) / peak;
+        c = make_float3(c.x * k, c.y * k, c.z * k);
+        if (rolloff && x > 0.9f) {
+            float w = smooth(0.9f, 1.0f, x) * 0.7f, y = 0.2627f * c.x + 0.6780f * c.y + 0.0593f * c.z;
+            c = make_float3(c.x + (y - c.x) * w, c.y + (y - c.y) * w, c.z + (y - c.z) * w);
+        }
+    }
+    if (coloured) {
+        float y = 0.2627f * c.x + 0.6780f * c.y + 0.0593f * c.z, k = 1.0f + saturation_ / 100.0f;
+        peak = _fmaxf(c.x, _fmaxf(c.y, c.z));
+        if (peak > 1e-7f) {
+            float chroma = _fminf(1.0f, _fmaxf(0.0f, (peak - _fminf(c.x, _fminf(c.y, c.z))) / peak));
+            k *= 1.0f + vibrance_ / 100.0f * (1.0f - chroma) * (1.0f - chroma);
+        }
+        k = _fmaxf(0.0f, k);
+        c = make_float3(y + (c.x - y) * k, y + (c.y - y) * k, y + (c.z - y) * k);
+    }
+    c = fromWork(c, put);
+    if (output == OUT_709) return make_float3(toDisplay(c.x), toDisplay(c.y), toDisplay(c.z));
+    return make_float3(encode1(c.x, put), encode1(c.y, put), encode1(c.z, put));
+}

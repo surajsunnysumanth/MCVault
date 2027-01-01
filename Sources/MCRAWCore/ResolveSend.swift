@@ -92,14 +92,13 @@ public enum ResolveSend {
             if self.film == nil, temperature == nil, self.exposure == nil, leftOut == nil { return nil }
         }
 
-        /// The changes in `g` that no plug-in in Resolve can take over, in a few words; nil when there are none.
-        /// `film` is the one named when its plug-in is not there to carry it.
-        public static func stays(_ g: Grade, film: String? = nil) -> String? {
-            let sliders: [(Double, String)] = [(g.contrast, "contrast"), (g.highlights, "highlights"), (g.shadows, "shadows"),
-                                               (g.whites, "whites"), (g.blacks, "blacks"), (g.saturation, "saturation"),
-                                               (g.vibrance, "vibrance"), (g.clarity, "clarity")]
-            let all = [film].compactMap { $0 } + (g.active.finish == .look ? ["the LUT"] : []) + sliders.filter { $0.0 != 0 }.map(\.1)
-            return all.count > 2 ? "\(all[0]) and \(all.count - 1) more" : all.isEmpty ? nil : all.joined(separator: " or ")
+        /// The changes in `g` that stay in MCVault, in a few words; nil when there are none. MCRAW OFX takes a white balance
+        /// and an exposure; MCVault's own node (`node`) every slider but Clarity. `film` is the one that cannot go along.
+        public static func stays(_ g: Grade, film: String? = nil, node: Bool = false) -> String? {
+            let sliders: [(Double, String)] = node ? [] : Node.tone(g).filter { $0.0 != 0 }.map { ($0.0, $0.1.lowercased()) }
+            let all = [film].compactMap { $0 } + (g.active.finish == .look ? ["the LUT"] : [])
+                + sliders.map(\.1) + (g.clarity != 0 ? ["clarity"] : [])
+            return all.count > 2 ? "\(all[0]) and \(all.count - 1) more" : all.isEmpty ? nil : all.joined(separator: " and ")
         }
 
         public static func hasWhiteBalance(_ g: Grade) -> Bool { g.temperature != nil || g.tint != nil }
@@ -109,6 +108,73 @@ public enum ResolveSend {
     public enum Output: String, Sendable, Codable {
         /// Log, for grading there.
         case davinciIntermediate
+    }
+
+    /// MCVault's own sliders on a Color page node: how DNG frames and log movies take their Develop settings and output
+    /// along, with no plug-in. The node is `Resources/resolve/MCVault v1.dctl`, which does what `GradePipeline` does.
+    public struct Node: Sendable, Codable, Equatable {
+        /// What the clip is encoded in when it reaches the node, numbered as in the file's menu.
+        public enum Footage: Int, Sendable, Codable {
+            /// What Resolve makes of DNG frames.
+            case rec709 = 0
+            case davinciIntermediate, logC3, logC4, appleLog, vLog, samsungLog, sLog3, sLog3Cine
+
+            init(_ profile: DirectLogCST.Profile) {
+                self = switch profile {
+                case .arriLogC3: .logC3
+                case .arriLogC4: .logC4
+                case .appleLog: .appleLog
+                case .panasonicVLog: .vLog
+                case .samsungLog: .samsungLog
+                case .sonySLog3: .sLog3
+                case .sonySLog3Cine: .sLog3Cine
+                }
+            }
+        }
+        public enum Result: Int, Sendable, Codable { case sameAsFootage = 0, davinciIntermediate, rec709 }
+
+        public var footage: Footage
+        public var output: Result
+        public var temperature, tint, shotTemperature, shotTint: Double?
+        public var exposure = 0.0, contrast = 0.0, highlights = 0.0, shadows = 0.0, whites = 0.0, blacks = 0.0
+        public var saturation = 0.0, vibrance = 0.0
+        /// Bring a log clip's highlights in under display white, as Develop's raw base does.
+        public var rolloff = false
+
+        init(footage: Footage, output: Result) { (self.footage, self.output) = (footage, output) }
+
+        /// Nil when the clip needs no node: a photo or phone movie, or DNG frames with nothing set and nothing to convert.
+        /// `grade` is nil for a clip that goes as shot.
+        public init?(for clip: Clip, grade: Grade?, asShot: CameraColour.White?, output wanted: Output?) {
+            let log = clip.logProfile
+            guard clip.kind == .mcraw || clip.kind == .mlv || log != nil else { return nil }
+            self.init(footage: log.map(Footage.init) ?? .rec709,
+                      output: wanted == .davinciIntermediate ? .davinciIntermediate : log == nil ? .sameAsFootage : .rec709)
+            if let grade { set(grade, asShot: asShot) }
+            if output == .sameAsFootage, temperature == nil, exposure == 0, grade.map({ Self.tone($0).allSatisfy { $0.0 == 0 } }) ?? true {
+                return nil
+            }
+        }
+
+        mutating func set(_ grade: Grade, asShot: CameraColour.White?) {
+            let g = grade.clamped()
+            if Develop.hasWhiteBalance(g) {
+                // Without a profile, Develop's temperature is a shift from a nominal light.
+                let shot = (asShot?.temperature ?? GradePipeline.nominalTemperature, asShot?.tint ?? 0)
+                (shotTemperature, shotTint) = shot
+                (temperature, tint) = (g.temperature ?? shot.0, g.tint ?? shot.1)
+            }
+            exposure = g.exposure
+            (contrast, highlights, shadows) = (g.contrast, g.highlights, g.shadows)
+            (whites, blacks, saturation, vibrance) = (g.whites, g.blacks, g.saturation, g.vibrance)
+            rolloff = output == .rec709 && g.base == .raw
+        }
+
+        /// The sliders after exposure that the node has, with their names.
+        public static func tone(_ g: Grade) -> [(Double, String)] {
+            [(g.contrast, "Contrast"), (g.highlights, "Highlights"), (g.shadows, "Shadows"), (g.whites, "Whites"),
+             (g.blacks, "Blacks"), (g.saturation, "Saturation"), (g.vibrance, "Vibrance")]
+        }
     }
 
     public struct Item: Sendable, Codable {
@@ -139,8 +205,13 @@ public enum ResolveSend {
         public var zoomX: Double
         public var zoomY: Double
         public var fps: String
-        /// Clockwise display rotation in degrees; Resolve ignores the file's display matrix.
+        /// Clockwise display rotation in degrees.
         public var rotation: Double
+        /// For `movie`: the turn and size in the file itself. Resolve follows that turn, so only the rest is left to do.
+        public var fileRotation: Int?
+        public var fileWidth, fileHeight: Int?
+        /// For DNG frames and log movies: MCVault's sliders, on a node of their own.
+        public var node: Node?
         /// Nil for a clip nobody has reviewed.
         public var review: Review?
         /// The source file a mounted sequence is served from, so the timeline's mounts can be brought back
@@ -229,6 +300,8 @@ public enum ResolveSend {
         public var error: String?
         /// The clip is on the timeline, but MCRAW OFX does not show its RAW there.
         public var plugin: Bool?
+        /// The clip is on the timeline and plays; only its settings are not all there.
+        public var arrived: Bool?
     }
 
     public struct Outcome: Sendable, Decodable {
@@ -325,10 +398,10 @@ public enum ResolveSend {
                                 rotations: [Int64: Int] = [:],
                                 ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
                                 parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:],
-                                output: Output? = nil) throws -> Manifest {
+                                nodes: [Int64: Node] = [:], output: Output? = nil) throws -> Manifest {
         try manifest(for: clips, project: project, timeline: timeline, bin: bin,
                      useCurrentProject: useCurrentProject, rotations: rotations, ofx: ofx, ofxPage: ofxPage, parts: parts, develop: develop,
-                     output: output, rawMountPoints: MountRegistry.liveMountPoints)
+                     nodes: nodes, output: output, rawMountPoints: MountRegistry.liveMountPoints)
     }
 
     /// The clips in the order they were shot, earliest first, whatever order they were selected in, so the
@@ -348,7 +421,9 @@ public enum ResolveSend {
     static func manifest(for clips: [Clip], project: String, timeline: String,
                          bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
                          ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
-                         parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:], output: Output? = nil,
+                         parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:],
+                         nodes: [Int64: Node] = [:], output: Output? = nil,
+                         facts: (String) -> DirectLog.Facts? = { try? DirectLog.probe(url: URL(fileURLWithPath: $0)) },
                          rawMountPoints: () -> [URL]) throws -> Manifest {
         let clips = chronological(clips)
         var items: [Item] = []
@@ -455,9 +530,14 @@ public enum ResolveSend {
                 items.append(Item(name: stem, route: .movie, pattern: nil, path: clip.path,
                                   start: 0, end: frames - 1, audio: nil,
                                   zoomX: 1, zoomY: 1, fps: fps, rotation: rotation))
+                if let file = facts(clip.path), file.rotation != 0 {
+                    items[items.count - 1].fileRotation = file.rotation
+                    (items[items.count - 1].fileWidth, items[items.count - 1].fileHeight) = (file.width, file.height)
+                }
             }
             // Every route above appends exactly one item or throws.
             items[items.count - 1].review = Review(clip)
+            items[items.count - 1].node = nodes[clip.id]
             if clip.kind != .still { items[items.count - 1].trim(to: parts[clip.id]) }
         }
         guard !items.isEmpty else { throw Err.failed("Nothing to send.") }
@@ -511,6 +591,9 @@ public enum ResolveSend {
             let n = Int(line.dropFirst("setting zoom and rotation on ".count).prefix { $0.isNumber })
             return Step(stage: "sizing", total: n)
         }
+        if line.hasPrefix("sliders "), let (a, b) = count(line.dropFirst("sliders ".count)) {
+            return Step(stage: "adding sliders", done: a, total: b)
+        }
         if line.hasPrefix("plug-in "), let (a, b) = count(line.dropFirst("plug-in ".count)) {
             return Step(stage: "adding MCRAW OFX", done: a, total: b)
         }
@@ -531,7 +614,7 @@ public enum ResolveSend {
         public init(stage: String) {
             switch stage {
             case "checking mounts", "mounting", "mounting MLV", "waiting for macOS": self = .mount
-            case "building the timeline", "sizing": self = .timeline
+            case "building the timeline", "sizing", "adding sliders": self = .timeline
             case "adding MCRAW OFX": self = .plugin
             case "checking RAW": self = .check
             case "placing sound": self = .sound

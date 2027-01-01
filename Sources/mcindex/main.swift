@@ -159,7 +159,7 @@ case "resolve":
         } catch { print("\(error.localizedDescription)"); exit(1) }
     }
     let ids = args.dropFirst().compactMap { Int64($0) }
-    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion] [--develop] [--davinci]] | --check | --wake"); exit(2) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--develop] [--davinci] [--ofx [--fusion]] | --check | --wake"); exit(2) }
     let all = try catalog.find(limit: 100_000)
     let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
     guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
@@ -188,17 +188,19 @@ case "resolve":
             _ = MountRegistry.mountAll(clipIDs: rawMissing.map { (id: $0.id, path: $0.path) })
         }
         var rotations: [Int64: Int] = [:]
-        for clip in clips { rotations[clip.id] = (try? catalog.appliedRotation(for: clip.id)) ?? 0 }
+        for clip in clips { rotations[clip.id] = catalog.playbackRotation(for: clip) }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let useCurrent = !args.contains("--new")
-        // In and out points always go along; --develop adds each clip's film, white balance and exposure.
+        // In and out points always go along; --develop adds each clip's Develop settings.
         let marks = try catalog.clipMarks()
-        var parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: ResolveSend.Develop] = [:]
+        var parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: ResolveSend.Develop] = [:], nodes: [Int64: ResolveSend.Node] = [:]
+        let output: ResolveSend.Output? = args.contains("--davinci") ? .davinciIntermediate : nil
         for clip in clips {
             parts[clip.id] = marks[clip.marksKey]?.range(of: clip.numFrames)
-            if args.contains("--develop"), ofx[clip.id] != nil, let grade = try catalog.grade(fingerprint: clip.gradeKey) {
-                develop[clip.id] = ResolveSend.Develop(grade, asShot: CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot)
-            }
+            let grade = args.contains("--develop") && clip.canDevelop ? try catalog.grade(fingerprint: clip.gradeKey) : nil
+            let shot = grade != nil && clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot : nil
+            if ofx[clip.id] == nil { nodes[clip.id] = ResolveSend.Node(for: clip, grade: grade, asShot: shot, output: output) }
+            else if let grade { develop[clip.id] = ResolveSend.Develop(grade, asShot: shot) }
         }
         let manifest = try ResolveSend.manifest(
             for: clips,
@@ -209,7 +211,7 @@ case "resolve":
             rotations: rotations,
             ofx: ofx,
             ofxPage: args.contains("--fusion") ? .fusion : .color,
-            parts: parts, develop: develop, output: args.contains("--davinci") ? .davinciIntermediate : nil)
+            parts: parts, develop: develop, nodes: nodes, output: output)
         if args.contains("--plan") {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -218,7 +220,7 @@ case "resolve":
         }
         let outcome = try ResolveSend.send(manifest)
         print("sent \(outcome.items?.count ?? clips.count) clip(s) to \(outcome.project ?? "Resolve")")
-        if let failures = outcome.failures, !failures.isEmpty { print("\(failures.count) could not be imported") }
+        for f in outcome.failures ?? [] { print("\(f.name ?? "?"): \(f.error ?? "failed")") }
         for lost in outcome.reviewFailures ?? [] {
             print("\(lost.name ?? "?"): Resolve did not take \(lost.error ?? "some review details")")
         }

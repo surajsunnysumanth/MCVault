@@ -92,6 +92,7 @@ struct LibraryView: View {
         .background(HW.body)
         .background(WindowBody())
         .foregroundStyle(Theme.Text.primary)
+        .sheet(item: $model.sendRequest) { ResolveSendSheet(clips: $0.clips, model: model).apertureSheet() }
         .sheet(isPresented: $model.showsSendRun) { SendRunSheet(model: model).apertureSheet() }
         .sheet(item: $model.moveSummary) { MoveSummarySheet(summary: $0, model: model).apertureSheet() }
         .sheet(item: $model.pendingDelete) { DeleteConfirmSheet(pending: $0, model: model).apertureSheet() }
@@ -213,10 +214,9 @@ struct ClipContextMenu: View {
         // Stock-camera media is never offered to the raw player, but it is sent: video as a movie, a photo as
         // a still.
         if ClipFormat.sendable(clip) {
-            // Raw and DirectLog keep their words; a stock item says how it goes, as the Send button does.
-            let what = !clip.isStock ? "" : ClipFormat.sendRoute(clip) == .still ? " as Still" : " as Movie"
-            Button("Send to Open Project\(what)") { model.sendToResolve([clip], newProject: false) }
-            Button("Send to New Project\(what)…") { model.sendToResolve([clip], newProject: true) }
+            let n = model.selectionCount > 1 && model.selectedIds.contains(clip.id) ? model.selectionCount : 1
+            Button(n > 1 ? "Send \(n) Clips to Resolve…" : "Send to Resolve…") { model.askToSend(clip) }
+                .disabled(model.resolveSending || model.mountingCount > 0 || model.unmountingCount > 0)
         }
         Button("Reveal in Finder") {
             let chosen = model.selectedIds.contains(clip.id) ? model.selectedClips : [clip]
