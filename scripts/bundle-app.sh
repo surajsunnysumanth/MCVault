@@ -133,6 +133,8 @@ PLIST
 # Ad-hoc signature: enough for the app to launch without a Gatekeeper complaint on the machine
 # that built it, and stable enough for macOS to keep seeing one app rather than a new stranger
 # each rebuild when it asks about disk access.
+# The debug notes name every source file by its full path on this Mac; nothing at run time reads them.
+strip -S "$DEST/Contents/MacOS/$APP_NAME" "$DEST/Contents/Helpers/mcvault-ofx"
 echo "• signing (ad-hoc)"
 # A helper executable is nested code: sign it first, then the bundle that seals it.
 for f in "$DEST"/Contents/Helpers/*; do

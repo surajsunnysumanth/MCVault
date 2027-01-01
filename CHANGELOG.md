@@ -1,16 +1,14 @@
 # Changelog
 
-## Unreleased
-
-- A recording that is on more than one drive is shown once, from a drive that is connected. Its dots say where the other
-  copies are, and choosing a drive shows that drive's own. Ratings, flags, labels, tags and notes go to every copy.
-
 ## 0.9.0 — 2 January 2027
 
 Film stocks, in and out points, trimming, live scrubbing, and a faster way to get RAW clips into Resolve.
 
 - **Film**: with the Spektrafilm plug-in installed, Develop can put a clip on a film stock and print. Each clip uses
   Standard, Film or a LUT. What used to be called a look is now called a LUT. Needs Spektrafilm 0.6 or later.
+- **One tile per recording**: a clip that is on more than one drive is shown once, from a drive that is connected. Its
+  dots say where the other copies are, and choosing a drive shows that drive's own. Ratings, flags, labels, tags and
+  notes go to every copy.
 - **Reset Grade** in the right-click menu puts one clip or a whole selection back to as shot, with Undo.
 - Thumbnails of clips without a grade show the Rec.709 picture that plays, not a flat or muted one. Existing ones are made
   again in the background.
