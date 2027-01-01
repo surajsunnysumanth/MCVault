@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 ///
 /// Posters were previously made by a separate decoder binary that only exists in the research tree, so any
 /// clip that arrived after that build — offloaded, imported, moved in — had a row but no picture. This uses
-/// the same `LiveFrameSource` the player uses, at a preview width, with the still look: the poster therefore
-/// matches what the thumbnail column has always shown rather than inventing a second rendering of the clip.
+/// the same `LiveFrameSource` the player uses, at a preview width, in the Rec.709 picture it plays: the standard look
+/// for raw, a log movie's own conversion.
 public enum PosterGenerator {
     public struct Request: Sendable {
         public let clipId: Int64
@@ -22,7 +22,7 @@ public enum PosterGenerator {
         /// Books and movies need different machinery: a container is decoded by the engine, a DirectLog movie
         /// by AVFoundation. The caller knows which from the catalogue row.
         public let kind: MediaKind
-        /// A DirectLog movie's log, for a graded poster.
+        /// A log movie's log: without it the poster is the flat recording.
         public let input: DirectLogCST.Profile?
 
         public init(clipId: Int64, path: String, width: Int, height: Int, fps: Double,
@@ -38,6 +38,11 @@ public enum PosterGenerator {
             self.kind = kind
             self.input = input
         }
+
+        public init(clip: Clip, rotation: Int) {
+            self.init(clipId: clip.id, path: clip.path, width: clip.width, height: clip.height, fps: clip.fps ?? 24,
+                      rotation: rotation, frameCount: clip.numFrames, kind: clip.kind, input: clip.logProfile)
+        }
     }
 
     public enum Outcome: Sendable {
@@ -51,11 +56,19 @@ public enum PosterGenerator {
         r.frameCount > 2 ? min(r.frameCount - 1, r.frameCount / 2) : 0
     }
 
-    /// `look`: a raw clip's poster through this look (a graded poster's grade cube) instead of the still look.
+    /// `look`: the poster through this look (a graded poster's grade cube) instead of the plain Rec.709 picture.
     public static func render(_ r: Request, to url: URL, maxWidth: Int = 960, look: ResolvedLook? = nil) -> Outcome {
         guard FileManager.default.fileExists(atPath: r.path) else { return .failed("file missing") }
-        let gradedMovie = r.kind == .movie && r.input != nil && look != nil
-        if r.kind == .movie, !gradedMovie { return renderMovie(r, to: url, maxWidth: maxWidth) }
+        let plain = look == nil
+        let look = look ?? (r.kind == .movie ? r.input.flatMap(ResolvedLook.directLog) : .standard)
+        let logMovie = r.kind == .movie && r.input != nil && look != nil
+        if logMovie, plain {
+            let made = renderFrames(r, to: url, maxWidth: maxWidth, look: look, logMovie: true)
+            // A flat poster is better than none.
+            if case .written = made { return made }
+            return renderMovie(r, to: url, maxWidth: maxWidth)
+        }
+        if r.kind == .movie, !logMovie { return renderMovie(r, to: url, maxWidth: maxWidth) }
         if r.kind == .still { return renderStill(path: r.path, to: url, maxWidth: maxWidth) }
         let frame = posterFrame(r)
         if r.kind == .mlv {
@@ -63,12 +76,16 @@ public enum PosterGenerator {
             return MLV.renderPoster(path: r.path, frame: frame, to: url, maxWidth: maxWidth)
                 ? .written(url) : .failed("mlvhelper could not render frame \(frame)")
         }
+        return renderFrames(r, to: url, maxWidth: maxWidth, look: look, logMovie: logMovie)
+    }
 
+    private static func renderFrames(_ r: Request, to url: URL, maxWidth: Int, look: ResolvedLook?, logMovie: Bool) -> Outcome {
+        let frame = posterFrame(r)
         let src = LiveFrameSource()
         // A grade's regional stage runs only on the GPU; everything else keeps the ffmpeg chain.
         src.filmEngine = .swatches
         src.filmIsRequired = true   // a poster is kept: never one that only looks finished
-        src.renderer = look?.local == nil && look?.film == nil && !gradedMovie ? .ffmpeg : .metal
+        src.renderer = look?.local == nil && look?.film == nil && !logMovie ? .ffmpeg : .metal
         let lock = NSLock()
         var captured: Data?
         var index = 0
@@ -95,8 +112,8 @@ public enum PosterGenerator {
             // poster frame, so the first frame delivered is the one wanted.
             try src.start(path: r.path, width: r.width, height: r.height, fps: r.fps,
                           rotationDegrees: r.rotation, maxWidth: maxWidth, frameCount: 0,
-                          log: look == nil, look: look, startFrame: frame,
-                          input: gradedMovie ? r.input : nil)
+                          look: look, startFrame: frame,
+                          input: logMovie ? r.input : nil)
         } catch {
             return .failed("decode: \(error)")
         }

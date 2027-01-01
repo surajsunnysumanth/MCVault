@@ -262,11 +262,7 @@ case "posters":
             guard FileManager.default.fileExists(atPath: c.path) else { offline += 1; continue }
             let target = PosterStore.posterURL(clipId: c.id, thumbsDir: dir)
             if FileManager.default.fileExists(atPath: target.path) { skipped += 1; continue }
-            let rotation = (try? catalog.appliedRotation(for: c.id)) ?? 0
-            let request = PosterGenerator.Request(clipId: c.id, path: c.path, width: c.width,
-                                                 height: c.height, fps: c.fps ?? 24,
-                                                 rotation: rotation, frameCount: c.numFrames,
-                                                 kind: c.kind)
+            let request = PosterGenerator.Request(clip: c, rotation: catalog.playbackRotation(for: c))
             switch PosterGenerator.render(request, to: target, maxWidth: maxWidth) {
             case .written:
                 made += 1
@@ -1727,10 +1723,7 @@ case "posters":
         let target = PosterStore.posterURL(clipId: c.id, thumbsDir: dir)
         if FileManager.default.fileExists(atPath: target.path) { skipped += 1; continue }
         guard FileManager.default.fileExists(atPath: c.path) else { offline += 1; continue }
-        let rotation = (try? catalog.appliedRotation(for: c.id)) ?? 0
-        let req = PosterGenerator.Request(clipId: c.id, path: c.path, width: c.width, height: c.height,
-                                          fps: c.fps ?? 24, rotation: rotation, frameCount: c.numFrames,
-                                          kind: c.kind)
+        let req = PosterGenerator.Request(clip: c, rotation: catalog.playbackRotation(for: c))
         switch PosterGenerator.render(req, to: target, maxWidth: maxWidth) {
         case .written: made += 1; print("  ok   \(c.id) \((c.path as NSString).lastPathComponent) [\(c.kind.rawValue)]")
         case let .failed(why): failed += 1; print("  fail \(c.id) \(why)")

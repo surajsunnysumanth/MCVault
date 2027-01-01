@@ -233,12 +233,13 @@ extension AndroidOffload {
     /// itself, so no rotation is applied here (`transpose` on top of it turned these clips sideways).
     @discardableResult
     public static func renderThumb(from file: URL, remote: String, size: Int64, serial: String?,
-                                   at seconds: Double = 1) -> URL? {
+                                   at seconds: Double = 1, log: DirectLogCST.Profile? = nil) -> URL? {
         let out = thumbURL(remote: remote, size: size, serial: serial)
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path) else { return nil }
         try? fm.createDirectory(at: out.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let scale = "scale=480:480:force_original_aspect_ratio=decrease"
+        var scale = "scale=480:480:force_original_aspect_ratio=decrease"
+        if let cube = log.flatMap(DirectLogCST.cubeURL(for:)) { scale += ",format=gbrp16le,lut3d=\(cube.path)" }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))

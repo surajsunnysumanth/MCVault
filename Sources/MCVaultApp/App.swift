@@ -588,6 +588,7 @@ final class LibraryModel: ObservableObject {
     @Published var autoRun: AutoRun?
     var gradedPosterQueue: [GradedPosterJob] = []
     var gradedPosterRunning = false
+    var posterRefreshRunning = false
     @Published var gradedThumbnails = GradedPosters.enabled {
         didSet {
             UserDefaults.standard.set(gradedThumbnails, forKey: GradedPosters.enabledKey)
@@ -1281,11 +1282,7 @@ final class LibraryModel: ObservableObject {
         let batch = Array(missing.prefix(limit))
         Task { @MainActor in
             for clip in batch {
-                let rotation = (try? catalog.appliedRotation(for: clip.id)) ?? 0
-                let request = PosterGenerator.Request(clipId: clip.id, path: clip.path,
-                                                      width: clip.width, height: clip.height,
-                                                      fps: clip.fps ?? 24, rotation: rotation,
-                                                      frameCount: clip.numFrames, kind: clip.kind)
+                let request = PosterGenerator.Request(clip: clip, rotation: catalog.playbackRotation(for: clip))
                 let outcome = await Task.detached(priority: .utility) {
                     PosterGenerator.render(request, to: VaultPaths.posterURL(clip.id))
                 }.value
@@ -2179,6 +2176,7 @@ final class LibraryModel: ObservableObject {
         assignLineColours()
         refreshDriveSpace()
         applyFilters()
+        refreshOldPosters()
         generateMissingPosters()
     }
 

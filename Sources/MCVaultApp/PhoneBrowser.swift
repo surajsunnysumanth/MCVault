@@ -983,7 +983,7 @@ extension LibraryModel {
             return nil
         }
         return AndroidOffload.renderThumb(from: copy, remote: entry.path, size: entry.size,
-                                          serial: serial, at: (clip.durationS ?? 1) / 2)
+                                          serial: serial, at: (clip.durationS ?? 1) / 2, log: clip.logProfile)
     }
 
     /// A local clip with the same file name and size: the same recording, already decoded once, so its

@@ -47,6 +47,8 @@ enum AppSnapshot {
     /// `--graded-posters`: render the graded posters and wait for them before drawing. Without it a snapshot
     /// starts no decoder for them, so it can never exit with one still running.
     static var renderGradedPosters = false
+    /// `SNAPSHOT_POSTERS=1`, in a scratch library: make the posters from before 0.9.0 again, and wait for them.
+    static var refreshesPosters: Bool { ProcessInfo.processInfo.environment["SNAPSHOT_POSTERS"] == "1" && getenv("MCVAULT_HOME") != nil }
     /// `--zoom 1`: the expanded viewer drawn at that zoom, centred.
     static var expandedZoom: Double?
     /// `--tab review|develop`: the expanded viewer's side tab.
@@ -143,6 +145,10 @@ enum AppSnapshot {
             return CGSize(width: parts[0], height: parts[1])
         }()
         if let tile = Double(value("--tile") ?? "180") { model.tileWidth = CGFloat(tile) }
+        if refreshesPosters {
+            model.refreshOldPosters()
+            pump(until: { !model.posterRefreshRunning }, timeout: 120)
+        }
         if argv.contains("--graded-posters") {
             renderGradedPosters = true
             model.refreshGradedPosters()

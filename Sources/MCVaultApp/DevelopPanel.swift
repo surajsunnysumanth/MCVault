@@ -146,7 +146,7 @@ final class DevelopState: ObservableObject {
 
     /// The recording's own values, untouched.
     private var flat: ResolvedLook { ResolvedLook.flatLog() ?? .log }
-    /// The library's LOG, which for raw matches the thumbnails (`StillLook`).
+    /// The library's LOG, for raw as it has always played (`StillLook`).
     private var libraryLog: ResolvedLook { input == nil ? .log : flat }
 
     func copy(_ grade: Grade, from name: String) {

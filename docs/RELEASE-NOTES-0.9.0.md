@@ -18,6 +18,9 @@ Resolve.
   try another. What used to be called a look is now called a LUT, everywhere in the app. Clips you have not touched still
   follow the library's LUT.
 - **Reset Grade** is in the right-click menu, for one clip or a whole selection. **Undo Grade Change** puts the grades back.
+- **Thumbnails in Rec.709.** Clips without a grade used to have a muted thumbnail, and log movies a flat one. They now show
+  the Rec.709 picture. MCVault makes your existing thumbnails again in the background, starting with the clips on screen;
+  a large library can take an hour or more.
 - **Log key in the expanded player.** Shows the flat recording without changing the clip.
 - **Raw / Standard is now Bright areas: Soft / Clipped**, under Highlights, which is what it always changed.
 
