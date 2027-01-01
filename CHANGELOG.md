@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 — not released yet
+## 0.9.0 — 2 January 2027
 
 Film stocks, in and out points, trimming, live scrubbing, and a faster way to get RAW clips into Resolve.
 
