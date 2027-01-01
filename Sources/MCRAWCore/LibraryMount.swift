@@ -75,10 +75,15 @@ public enum LibraryMount {
         isMounted(in: MountRegistry.mountTable(), root: MountRegistry.root())
     }
 
-    /// Whether the drive's server is running. Asked by its command, so it finds servers any version started.
+    /// Whether the drive's server is running. Asked by its command, so it finds servers any version started, and by where it
+    /// mounts: a copy of MCVault with another library must not take a drive that works for a dead one.
     static func isServed() -> Bool {
-        let command = "dng library --list " + NSRegularExpression.escapedPattern(for: listFile.path)
-        return !Tool.run("/usr/bin/pgrep", ["-f", command], timeout: 5).isEmpty
+        !Tool.run("/usr/bin/pgrep", ["-f", serverPattern(list: listFile, root: MountRegistry.root())], timeout: 5).isEmpty
+    }
+
+    static func serverPattern(list: URL, root: URL) -> String {
+        let list = NSRegularExpression.escapedPattern(for: list.path), root = NSRegularExpression.escapedPattern(for: root.path)
+        return "dng library --list (\(list)|.* --mountpoint \(root)( |$))"
     }
 
     /// Take away a drive whose server is gone. Every program that touches one waits for an answer that cannot

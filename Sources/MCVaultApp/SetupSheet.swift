@@ -21,6 +21,7 @@ struct SetupSheet: View {
     @State var mount = Step.idle
     @State var sending = Step.idle
     @State private var copied = false
+    @State private var chose = false
     @State private var adb = Toolkit.adb.isInstalled
     @State private var iPhone = IPhone.isAvailable
     @State private var ofx = MotionCamMovie.pluginInstalled
@@ -116,10 +117,10 @@ struct SetupSheet: View {
                 let n = model.allClips.count
                 SetupRow(title: "Footage", detail: model.refreshing ? model.refreshStatus
                          : n > 0 ? "\(n) clip\(n == 1 ? "" : "s") in your library"
-                         : model.notice ?? "A folder or a whole drive. You can add more later",
+                         : (chose ? model.notice : nil) ?? "A folder or a whole drive. You can add more later",
                          lamp: n > 0 ? HW.pick : nil, first: true) {
                     if model.refreshing { DotMeter(value: model.refreshProgress, colour: HW.main) }
-                    else { HWWordKey(title: n > 0 ? "Add another…" : "Choose…", height: 26) { model.catalogueFolder() } }
+                    else { HWWordKey(title: n > 0 ? "Add another…" : "Choose…", height: 26) { model.notice = nil; chose = true; model.catalogueFolder() } }
                 }
             }
             .screen()

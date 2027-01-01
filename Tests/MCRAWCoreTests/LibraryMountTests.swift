@@ -19,6 +19,15 @@ final class LibraryMountTests: XCTestCase {
         XCTAssertEqual(list, ["/A/one.mcraw", "/B/two.mcraw", "/A/three.mcraw"])
     }
 
+    func testAnotherLibrarysServerOnTheSameDriveCounts() {
+        let pattern = LibraryMount.serverPattern(list: URL(fileURLWithPath: "/mine/clips.txt"), root: URL(fileURLWithPath: "/home/MCVault"))
+        func found(_ command: String) -> Bool { command.range(of: pattern, options: .regularExpression) != nil }
+        XCTAssertTrue(found("/x/mcraw4vulkan dng library --list /mine/clips.txt --mountpoint /elsewhere"))
+        XCTAssertTrue(found("/x/mcraw4vulkan dng library --list /other/clips.txt --mountpoint /home/MCVault --nfs"))
+        XCTAssertTrue(found("/x/mcraw4vulkan dng library --list /other/clips.txt --mountpoint /home/MCVault"))
+        XCTAssertFalse(found("/x/mcraw4vulkan dng library --list /other/clips.txt --mountpoint /home/MCVault2 --nfs"))
+    }
+
     func testRemovingTakesOnlyThatClip() {
         XCTAssertEqual(LibraryMount.removing(["/A/one.mcraw"], from: ["/A/one.mcraw", "/A/one-b.mcraw"]),
                        ["/A/one-b.mcraw"])

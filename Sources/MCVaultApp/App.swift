@@ -1549,6 +1549,7 @@ final class LibraryModel: ObservableObject {
 
     func refreshMounts() {
         guard !mountsBusy else { return }
+        let drawing = AppSnapshot.active      // a picture of a window looks at the mounts and changes nothing
         watchDrive()
         mountsBusy = true
         let refs = allClips.compactMap {
@@ -1557,9 +1558,9 @@ final class LibraryModel: ObservableObject {
         let lantern = Dictionary(allClips.filter { $0.kind == .mlv }.map { ($0.id, $0.path) }, uniquingKeysWith: { a, _ in a })
         Task { @MainActor in
             let (died, points) = await Task.detached(priority: .userInitiated) { () -> (Bool, (live: Set<String>, all: [URL])) in
-                let died = LibraryMount.clearIfDead()
+                let died = drawing ? false : LibraryMount.clearIfDead()
                 // Also after a restart of the Mac, or a drive ejected in Finder.
-                LocalSound.settle(restore: false, clips: lantern)
+                if !drawing { LocalSound.settle(restore: false, clips: lantern) }
                 return (died, MountRegistry.points())
             }.value
             if died {
