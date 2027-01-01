@@ -119,6 +119,7 @@ final class MovieFrameStrip: ObservableObject {
     private func start(from seconds: Double, paced: Bool = true) {
         guard let spec else { return }
         stop()
+        guard let ffmpeg = Tool.find("ffmpeg") else { failure = Toolkit.needsFFmpeg; return }
         let generation = self.generation
         startSeconds = seconds
         delivered = 0
@@ -137,7 +138,7 @@ final class MovieFrameStrip: ObservableObject {
         }
 
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
+        process.executableURL = URL(fileURLWithPath: ffmpeg)
         var arguments = ["-v", "error"]
         if paced { arguments += ["-re"] }
         if seconds > 0 { arguments += ["-ss", String(format: "%.3f", seconds)] }

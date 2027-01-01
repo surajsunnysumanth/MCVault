@@ -154,7 +154,7 @@ public enum GradedExport {
         let fm = FileManager.default
         let engine = r.input == nil ? LiveFrameSource.mcraw4vulkan : Tool.locate("ffmpeg")
         guard fm.isExecutableFile(atPath: engine) else {
-            throw Failure.setup("\(r.input == nil ? "mcraw4vulkan" : "ffmpeg") is not installed")
+            throw Failure.setup(r.input == nil ? "mcraw4vulkan is not installed" : Toolkit.needsFFmpeg)
         }
         guard !fm.fileExists(atPath: r.output.path) else { throw Failure.setup("\(r.output.lastPathComponent) already exists") }
 

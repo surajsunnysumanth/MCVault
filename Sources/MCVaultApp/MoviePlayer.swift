@@ -111,7 +111,7 @@ struct MovieHero: View {
     var body: some View {
         let frame = Int(((scrubbing ?? player.position) * fps).rounded())
         VStack(alignment: .leading, spacing: 0) {
-            Viewfinder(corners: viewfinderCorners(clip, frame: frame), guides: player.frame == nil) {
+            Viewfinder(corners: viewfinderCorners(clip, frame: frame), guides: player.frame == nil && player.failure == nil) {
                 if let image = player.frame {
                     Image(nsImage: image)
                         .resizable()

@@ -37,7 +37,7 @@ struct SettingsSheet: View {
                 VStack(alignment: .leading, spacing: 20) {
                     switch page {
                     case .general: exports; opening
-                    case .plugins: appAndDecoder; plugins
+                    case .plugins: ToolsBoard(model: model); appAndDecoder; plugins
                     case .storage: storage; troubleshooting
                     }
                 }

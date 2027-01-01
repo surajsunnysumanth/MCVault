@@ -222,13 +222,11 @@ public final class LiveFrameSource {
     static var mcraw4vulkan: String {
         Engine.resolve()?.executable.path ?? "/usr/local/bin/mcraw4vulkan"
     }
-    private static let ffmpeg = "/opt/homebrew/bin/ffmpeg"
 
     public init() {}
 
     private static func requireEngine() throws {
         guard FileManager.default.isExecutableFile(atPath: mcraw4vulkan) else { throw Err.tool(mcraw4vulkan) }
-        guard FileManager.default.isExecutableFile(atPath: ffmpeg) else { throw Err.tool(ffmpeg) }
     }
 
     public enum Err: Error, CustomStringConvertible {
@@ -236,6 +234,7 @@ public final class LiveFrameSource {
 
         public var description: String {
             switch self {
+            case .tool("ffmpeg"): return Toolkit.needsFFmpeg
             case .tool(let t): return "\(t) not found"
             case .probe(let m): return "probe failed: \(m)"
             case .spawn(let m): return "spawn failed: \(m)"
@@ -370,12 +369,14 @@ public final class LiveFrameSource {
                 activeRenderer = .metal
                 return
             } catch {
-                if input != nil { throw error }
+                if input != nil || Tool.find("ffmpeg") == nil { throw error }
                 // Falls through to the ffmpeg chain below: same geometry, same cube, slower.
                 lastLog = "metal unavailable (\(error)); using ffmpeg\n"
             }
         }
 
+        // Only this chain needs ffmpeg for a RAW clip: a Mac without it plays them all the same.
+        guard let ffmpeg = Tool.find("ffmpeg") else { throw Err.tool("ffmpeg") }
         // Two processes joined by one pipe: decoder out -> filter in.
         let link = Pipe()
         let dump = Process()
@@ -391,7 +392,7 @@ public final class LiveFrameSource {
         dump.terminationHandler = { _ in run.exited() }
 
         let filter = Process()
-        filter.executableURL = URL(fileURLWithPath: Self.ffmpeg)
+        filter.executableURL = URL(fileURLWithPath: ffmpeg)
         filter.arguments = [
             "-hide_banner", "-loglevel", "error", "-filter_threads", "4",
             "-f", "rawvideo", "-pix_fmt", "yuv444p12le",

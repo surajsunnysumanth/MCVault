@@ -480,6 +480,11 @@ case "phone":
     } catch { print("phone: \(error)"); exit(1) }
     exit(0)
 
+case "install-tool":
+    // What Install in Settings does, for a check without the window.
+    guard let tool = args.dropFirst().first.flatMap(Toolkit.init(rawValue:)) else { print("usage: mcindex install-tool ffmpeg|adb"); exit(64) }
+    do { try tool.install { _ in }; print("installed \(tool.rawValue) \(tool.version) in \(Toolkit.folder.path)") } catch { print("\(error)"); exit(1) }
+
 case "scan":
     let roots = args.dropFirst().filter { !$0.hasPrefix("--") && $0 != arg("--db") && $0 != arg("--thumbs") }
     guard !roots.isEmpty else { print("scan needs at least one directory"); exit(2) }
@@ -947,7 +952,7 @@ case "preview":
         try data.write(to: URL(fileURLWithPath: raw))
         let png = "/tmp/mcvault-live-frame.png"
         let ff = Process()
-        ff.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ffmpeg")
+        ff.executableURL = URL(fileURLWithPath: Tool.locate("ffmpeg"))
         ff.arguments = ["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgra",
                         "-s", "\(geo.width)x\(geo.height)", "-i", raw, png]
         try? ff.run(); ff.waitUntilExit()

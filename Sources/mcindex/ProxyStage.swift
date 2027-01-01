@@ -380,11 +380,7 @@ enum ProxyStage {
     }
 
     private static func which(_ tool: String) -> String? {
-        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
-            let p = "\(dir)/\(tool)"
-            if FileManager.default.isExecutableFile(atPath: p) { return p }
-        }
-        return nil
+        Tool.find(tool)
     }
 
     @discardableResult

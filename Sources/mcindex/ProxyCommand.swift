@@ -426,11 +426,7 @@ enum ProxyCommand {
     private static var ffprobe: String { tool("ffprobe") }
 
     private static func tool(_ name: String) -> String {
-        for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"] {
-            let p = "\(dir)/\(name)"
-            if FileManager.default.isExecutableFile(atPath: p) { return p }
-        }
-        return "/usr/bin/\(name)"
+        Tool.locate(name)
     }
 
     private static func runFFmpeg(_ args: [String]) -> Bool { run(ffmpeg, args) }

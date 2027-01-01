@@ -8,12 +8,15 @@ import Foundation
 /// (reading a regular file cannot block), the child is polled against a deadline and escalated
 /// SIGTERM → SIGKILL, and whatever it managed to write is the answer.
 public enum Tool {
-    /// Where a tool normally lives on this machine, first hit wins.
-    public static func locate(_ name: String) -> String {
-        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/sbin"]
+    /// Where a tool is on this machine: the usual places first, then what MCVault installed itself (`Toolkit`).
+    /// `MCVAULT_BARE_MAC=1` leaves out the usual places, to see the app as it is on a new Mac.
+    public static func find(_ name: String) -> String? {
+        ((getenv("MCVAULT_BARE_MAC") == nil ? ["/opt/homebrew/bin", "/usr/local/bin"] : []) + ["/usr/bin", "/sbin", Toolkit.folder.path])
             .map { "\($0)/\(name)" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? name
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
+
+    public static func locate(_ name: String) -> String { find(name) ?? name }
 
     @discardableResult
     public static func run(_ exe: String, _ args: [String], timeout: TimeInterval = 10) -> String {

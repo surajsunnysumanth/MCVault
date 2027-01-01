@@ -126,7 +126,7 @@ public enum AndroidOffload {
 
         public var description: String {
             switch self {
-            case .noADB: return "adb not found — install it with `brew install android-platform-tools`"
+            case .noADB: return "adb is needed to read an Android phone. Install it in Settings (⌘,), under App and plug-ins."
             case .noDevice: return "no Android device in 'device' state — connect by USB and accept the debugging prompt"
             case .command(let cmd, let detail): return "`\(cmd)` failed: \(detail)"
             case .nothingFound(let path): return "no .mcraw files under \(path)"
@@ -141,16 +141,14 @@ public enum AndroidOffload {
     }
 
     /// Resolve adb once. An explicit `MCVAULT_ADB` wins, which is what lets the offload path be tested
-    /// against a scripted stand-in without a phone attached. Then Homebrew, then PATH.
+    /// against a scripted stand-in without a phone attached. Then the usual places and MCVault's own, then PATH.
     public static var adbPath: String? {
         // getenv rather than ProcessInfo: Foundation snapshots the environment on first access, so a
         // value set later in-process (as the test harness does) would otherwise be invisible.
         if let raw = getenv("MCVAULT_ADB"), let override = String(validatingUTF8: raw),
            FileManager.default.isExecutableFile(atPath: override) { return override }
-        for candidate in ["/opt/homebrew/bin/adb", "/usr/local/bin/adb", "/usr/bin/adb"]
-        where FileManager.default.isExecutableFile(atPath: candidate) {
-            return candidate
-        }
+        if let found = Tool.find("adb") { return found }
+        guard getenv("MCVAULT_BARE_MAC") == nil else { return nil }
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         for dir in path.split(separator: ":") {
             let candidate = "\(dir)/adb"

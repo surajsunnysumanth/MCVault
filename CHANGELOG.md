@@ -14,6 +14,9 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **Trim RAW clips** to their in and out points, as a smaller `.mcraw` with every frame copied and checked.
 - **Remove duplicates and links**: keep either the MCRAW or the MCRAW MOV of a recording, compared in full first.
 - **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
+- **Install what is missing from Settings**: a new Mac can add ffmpeg (log clips, movies, proxies) and adb (Android phones)
+  with one click each, and is shown where to get the rest.
+- **Fixed:** RAW clips no longer need ffmpeg to play, and proxies use the decoder inside the app.
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
 - **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,

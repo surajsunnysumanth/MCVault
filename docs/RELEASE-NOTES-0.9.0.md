@@ -121,9 +121,17 @@ MCVault is signed locally but not notarised, so macOS warns you the first time y
 - **On macOS 15 or later**, go to System Settings → Privacy & Security, scroll down and choose **Open Anyway**.
 - **On macOS 14**, right-click the app and choose **Open**.
 
-After that it opens normally. Send to Resolve needs DaVinci Resolve Studio, and mounting DNG frames needs
-[macFUSE](https://macfuse.github.io/). Magic Lantern clips need [FUSE-T](https://www.fuse-t.org/). Phones need `adb` for Android (`brew install android-platform-tools`) or
-`libimobiledevice` for iPhone.
+After that it opens normally, and RAW clips play. Everything else a new Mac may lack is listed in **Settings → App and
+plug-ins → Tools to add**:
+
+- **ffmpeg**, for log clips, other movies and proxies, and **adb**, for Android phones, install there with one click. They go in
+  MCVault's own folder and need no password.
+- **macFUSE 5.4.0**, for mounting DNG frames. Get [this version](https://github.com/macfuse/macfuse/releases/tag/macfuse-5.4.0);
+  the newer 5.5.0 does not work yet. Then turn on its File System Extension in System Settings.
+- [FUSE-T](https://www.fuse-t.org/), for Magic Lantern clips.
+- **libimobiledevice**, for iPhones: `brew install libimobiledevice`, with [Homebrew](https://brew.sh).
+
+Send to Resolve needs DaVinci Resolve Studio.
 
 Requirements: Apple silicon, macOS 14 or later.
 

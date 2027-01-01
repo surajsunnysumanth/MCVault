@@ -216,6 +216,7 @@ public enum ProxyBuilder {
         guard clip.kind != .still, !clip.isStock else {
             throw ProxyBuilderError.bakeFailed("\(stem) is stock camera media; there are no raw frames to bake a proxy from")
         }
+        guard Toolkit.ffmpeg.isInstalled else { throw ProxyBuilderError.bakeFailed(Toolkit.needsFFmpeg) }
         let storage = requestedStorage ?? Self.storage()
         let rotated = (try? catalog.appliedRotation(for: clip.id)) ?? 0
         let dir = storeDirectory(for: clip)
@@ -431,9 +432,8 @@ public enum ProxyBuilder {
     }
 
     private static func tool(_ name: String) -> String {
-        ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-            .map { "\($0)/\(name)" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? name
+        // The decoder in use, which is normally the one inside the app.
+        name == "mcraw4vulkan" ? LiveFrameSource.mcraw4vulkan : Tool.locate(name)
     }
 
     private static func run(_ tool: String, _ args: [String]) -> Bool {

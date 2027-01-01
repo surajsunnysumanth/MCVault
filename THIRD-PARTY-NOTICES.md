@@ -45,6 +45,15 @@ stays MIT-licensed. If you redistribute the included decoder, its GPL-3.0 terms 
   its official release does; its licence is in the decoder's `Contents/Resources/mount-runtimes/macFUSE`. That
   licence does not allow bundling with commercial software without permission.
 
+## ffmpeg and adb
+
+- **ffmpeg and ffprobe 9.1**, by the FFmpeg developers, under the GNU GPL version 3: a build by Martin Riedl,
+  https://ffmpeg.martin-riedl.de. Source: https://ffmpeg.org/download.html
+- **adb 37.0.3**, by Google, from the Android SDK Platform-Tools, under Google's
+  [SDK terms](https://developer.android.com/studio/terms).
+- **How MCVault uses them:** as **separate programs**, invoked as processes. Neither is included. When the user chooses Install in
+  Settings, MCVault downloads them from those publishers, unmodified, into its own folder.
+
 ## Colour work
 
 The standard look's transfer function is Apple Log, reimplemented from Apple's published documentation.
