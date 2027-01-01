@@ -12,11 +12,9 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
-- **One Send window for everything**: RAW and log clips can go to Resolve as shot or starting from your Develop settings,
-  as a finished picture or in DaVinci Intermediate. MCVault picks how each clip travels.
-- **Your Develop sliders in Resolve**: clips sent as DNG frames or log movies get one MCVault node with every slider but
-  Clarity, still adjustable there.
-- **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page.
+- **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,
+  as shot or starting from your Develop settings, as a finished picture or in DaVinci Intermediate.
+- **One Send window for everything**: it shows how each clip travels and asks only what applies to it.
 - **One drive for all mounted clips**, quicker for large batches, and mounting by Resolve project or timeline. MCVault says
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.

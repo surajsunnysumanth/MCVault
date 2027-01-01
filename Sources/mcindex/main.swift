@@ -159,7 +159,7 @@ case "resolve":
         } catch { print("\(error.localizedDescription)"); exit(1) }
     }
     let ids = args.dropFirst().compactMap { Int64($0) }
-    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--develop] [--davinci] [--ofx [--fusion]] | --check | --wake"); exit(2) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion] [--develop] [--davinci]] | --check | --wake"); exit(2) }
     let all = try catalog.find(limit: 100_000)
     let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
     guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
@@ -193,14 +193,13 @@ case "resolve":
         let useCurrent = !args.contains("--new")
         // In and out points always go along; --develop adds each clip's Develop settings.
         let marks = try catalog.clipMarks()
-        var parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: ResolveSend.Develop] = [:], nodes: [Int64: ResolveSend.Node] = [:]
+        var parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: ResolveSend.Develop] = [:]
         let output: ResolveSend.Output? = args.contains("--davinci") ? .davinciIntermediate : nil
         for clip in clips {
             parts[clip.id] = marks[clip.marksKey]?.range(of: clip.numFrames)
-            let grade = args.contains("--develop") && clip.canDevelop ? try catalog.grade(fingerprint: clip.gradeKey) : nil
-            let shot = grade != nil && clip.kind == .mcraw ? CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot : nil
-            if ofx[clip.id] == nil { nodes[clip.id] = ResolveSend.Node(for: clip, grade: grade, asShot: shot, output: output) }
-            else if let grade { develop[clip.id] = ResolveSend.Develop(grade, asShot: shot) }
+            if args.contains("--develop"), ofx[clip.id] != nil, let grade = try catalog.grade(fingerprint: clip.gradeKey) {
+                develop[clip.id] = ResolveSend.Develop(grade, asShot: CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot)
+            }
         }
         let manifest = try ResolveSend.manifest(
             for: clips,
@@ -211,7 +210,7 @@ case "resolve":
             rotations: rotations,
             ofx: ofx,
             ofxPage: args.contains("--fusion") ? .fusion : .color,
-            parts: parts, develop: develop, nodes: nodes, output: output)
+            parts: parts, develop: develop, output: output)
         if args.contains("--plan") {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

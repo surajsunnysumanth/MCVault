@@ -1855,7 +1855,7 @@ final class LibraryModel: ObservableObject {
     /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
     func replaceInResolve(_ run: SendRun) {
         guard let timeline = run.outcome?.timeline else { return }
-        startSend(run.replaceable, newProject: false, ofx: [:], page: ofxPage, start: run.start, output: run.output, replacing: timeline)
+        startSend(run.replaceable, newProject: false, ofx: [:], page: ofxPage, start: SendStart(), output: nil, replacing: timeline)
     }
 
     private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], page ofxPage: ResolveSend.OFXPage,
@@ -1872,7 +1872,7 @@ final class LibraryModel: ObservableObject {
         for clip in clips { rotations[clip.id] = catalog?.playbackRotation(for: clip) ?? 0 }
         let plugin = Set(clips.filter { ClipFormat.sendRoute($0, ofx: Set(ofx.keys)) == .ofx }.map(\.id))
         sendRun = SendRun(clips: clips, openAs: replacing != nil || plugin.isEmpty ? .dng : ofxPage == .fusion ? .stabilize : .grade,
-                          plugin: plugin, replacing: replacing, start: start, output: output)
+                          plugin: plugin, replacing: replacing, start: start)
         resolveSending = true
         resolveProgress = ResolveProgress(stage: "checking mounts")
         let names = Self.resolveNames(newProject: newProject, at: Date())
@@ -1905,11 +1905,8 @@ final class LibraryModel: ObservableObject {
                         if !mounted.contains(where: \.ok), let first = mounted.first { throw MountRegistry.Err.failed(first.note) }
                     }
                     report(ResolveProgress(stage: "starting Resolve scripting"))
-                    var develop: [Int64: ResolveSend.Develop] = [:], nodes: [Int64: ResolveSend.Node] = [:]
-                    for clip in clips {
-                        if plugin.contains(clip.id) { develop[clip.id] = start.settings(for: clip) }
-                        else { nodes[clip.id] = start.node(for: clip, output: output) }
-                    }
+                    var develop: [Int64: ResolveSend.Develop] = [:]
+                    for clip in clips where plugin.contains(clip.id) { develop[clip.id] = start.settings(for: clip) }
                     var manifest = try ResolveSend.manifest(
                         for: clips,
                         project: names.project,
@@ -1921,7 +1918,6 @@ final class LibraryModel: ObservableObject {
                         ofxPage: ofxPage,
                         parts: parts,
                         develop: develop,
-                        nodes: nodes,
                         output: output)
                     if let replacing {
                         manifest.timeline = replacing

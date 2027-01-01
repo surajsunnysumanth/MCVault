@@ -37,8 +37,8 @@ extension LibraryModel {
 
 // MARK: - What the clips start with
 
-/// The Develop settings a send takes along. A RAW clip with a MotionCam link or MOV has them set in Resolve's own plug-ins;
-/// every other RAW or log clip gets MCVault's sliders on a node. Either way they can be changed there.
+/// The Develop settings a send takes along: set in Resolve's own plug-ins for RAW clips with a MotionCam link or MOV, where
+/// they can be changed. DNG frames and log movies go as shot; Resolve's own controls start from the camera's settings.
 struct SendStart: Sendable {
     /// The clips with something set in Develop, by id.
     var grades: [Int64: Grade] = [:]
@@ -53,40 +53,32 @@ struct SendStart: Sendable {
     func film(_ clip: Clip, ofx: Bool) -> Film? { ofx && filmInstalled ? grade(clip)?.activeFilm : nil }
 
     /// "Vision3 250D · 4550 K · +0.30 EV", and what stays behind.
-    func line(_ clip: Clip, ofx: Bool, opensAs: OpenAs, linked: Bool) -> (going: String, staying: String?) {
+    func line(_ clip: Clip, ofx: Bool, linked: Bool) -> (going: String, staying: String?) {
         guard let g = grade(clip) else { return ("As shot", nil) }
+        guard ofx else {
+            let why = clip.kind != .mcraw ? "only RAW clips can take them" : linked ? "DNG frames go as shot"
+                : !MotionCamMovie.pluginInstalled ? "needs the MCRAW OFX plug-in" : "needs a MotionCam link"
+            return ("As shot", "Develop changes stay in MCVault: \(why)")
+        }
         var bits: [String] = []
         if let f = film(clip, ofx: ofx) { bits.append(f.shortName) }
         if ResolveSend.Develop.hasWhiteBalance(g) {
             bits.append(g.temperature.map { "\(Int($0.rounded()).formatted()) K" } ?? String(format: "Tint %+.0f", g.tint ?? 0))
         }
         if g.exposure != 0 { bits.append(String(format: "%+.2f EV", g.exposure)) }
-        if !ofx { bits += ResolveSend.Node.tone(g).filter { $0.0 != 0 }.map { String(format: "%@ %+.0f", $0.1, $0.0) } }
-        if bits.count > 4 { bits = bits.prefix(3) + ["\(bits.count - 3) more"] }
         let lost = film(clip, ofx: ofx) == nil ? g.activeFilm?.shortName : nil
-        var staying = ResolveSend.Develop.stays(g, film: lost, node: !ofx).map {
+        var staying = ResolveSend.Develop.stays(g, film: lost).map {
             $0.prefix(1).uppercased() + $0.dropFirst() + ($0.contains(" and ") ? " stay" : " stays") + " in MCVault"
         }
-        if let lost, staying == "\(lost) stays in MCVault" {
-            staying! += clip.kind != .mcraw ? ": only RAW clips can take a film" : !filmInstalled ? ": needs Spektrafilm"
-                : !MotionCamMovie.pluginInstalled ? ": needs the MCRAW OFX plug-in"
-                : linked && opensAs == .dng ? ": DNG frames have no film" : ": needs a MotionCam link"
-        }
+        if let lost, staying == "\(lost) stays in MCVault" { staying! += ": needs Spektrafilm" }
         return (bits.isEmpty ? "As shot" : bits.joined(separator: " · "), staying)
     }
 
     /// Off the main thread: a white balance needs the clip's own colour profile.
-    private func shot(_ clip: Clip, _ g: Grade?) -> CameraColour.White? {
-        guard let g, clip.kind == .mcraw, ResolveSend.Develop.hasWhiteBalance(g) else { return nil }
-        return CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot
-    }
     func settings(for clip: Clip) -> ResolveSend.Develop? {
         guard let g = grade(clip) else { return nil }
-        return ResolveSend.Develop(g, film: film(clip, ofx: true) != nil, asShot: shot(clip, g))
-    }
-    func node(for clip: Clip, output: ResolveSend.Output?) -> ResolveSend.Node? {
-        let g = grade(clip)
-        return ResolveSend.Node(for: clip, grade: g, asShot: shot(clip, g), output: output)
+        let shot = ResolveSend.Develop.hasWhiteBalance(g) ? CameraColour.load(url: URL(fileURLWithPath: clip.path))?.asShot : nil
+        return ResolveSend.Develop(g, film: film(clip, ofx: true) != nil, asShot: shot)
     }
 }
 
@@ -126,9 +118,8 @@ struct SendRun: Identifiable {
     let plugin: Set<Int64>
     /// The timeline a replacement goes into; nil for a send of its own.
     var replacing: String?
-    /// What it was sent with, so a replacement keeps it.
+    /// What it was sent with.
     var start = SendStart()
-    var output: ResolveSend.Output?
     var progress = ResolveProgress(stage: "checking mounts")
     var outcome: ResolveSend.Outcome?
     var error: String?
@@ -221,9 +212,11 @@ struct ResolveSendSheet: View {
     private var ofx: Set<Int64> { openAs == .dng ? [] : linked }
     private func route(_ clip: Clip) -> ClipFormat.SendRoute { ClipFormat.sendRoute(clip, ofx: ofx) }
 
-    /// A film makes the picture itself, so it has no other output. Photos and phone movies are finished already.
-    private func takesOutput(_ clip: Clip) -> Bool { clip.kind == .mcraw || clip.kind == .mlv || clip.logProfile != nil }
-    private var asksOutput: Bool { clips.contains(where: takesOutput) }
+    /// Only MCRAW OFX can start from Develop or put out another picture, so only its clips are asked about.
+    private var asksStart: Bool { clips.contains { ofx.contains($0.id) && start.grades[$0.id] != nil } }
+    private var asksOutput: Bool { !ofx.isEmpty }
+    /// Who a question is about: all of them, or the plug-in's clips among others.
+    private var asked: String { ofx.count == clips.count ? "the clips" : ofx.count == 1 ? "the MCRAW OFX clip" : "the \(ofx.count) MCRAW OFX clips" }
     private func film(_ clip: Clip) -> Film? { fromDevelop ? start.film(clip, ofx: ofx.contains(clip.id)) : nil }
 
     var body: some View {
@@ -245,7 +238,7 @@ struct ResolveSendSheet: View {
     /// Everything but the list.
     private var around: CGFloat {
         var h: CGFloat = 243
-        if !start.grades.isEmpty { h += 101 }
+        if asksStart { h += 101 }
         if asksOutput { h += 101 }
         if !linked.isEmpty { h += showsWays ? 138 : 68 }
         if clips.contains(where: { ResolveSend.Review($0) != nil }) { h += 36 }
@@ -265,14 +258,14 @@ struct ResolveSendSheet: View {
             SendHeader(title: "Send \(clips.count) \(noun) to DaVinci Resolve",
                        detail: (formats + ["\(frames.formatted()) fr", String(format: "%.1f s", secs)]).joined(separator: " · "))
 
-            if !start.grades.isEmpty {
-                question("What should the clips start with?") {
+            if asksStart {
+                question("What should \(asked) start with?") {
                     SendPick(title: "As shot", detail: "Nothing from MCVault", on: !fromDevelop) { fromDevelop = false }
                     SendPick(title: "From Develop", detail: "Your adjustments, still editable", on: fromDevelop) { fromDevelop = true }
                 }
             }
             if asksOutput {
-                question("What should the picture look like?") {
+                question(ofx.count == clips.count ? "What should the picture look like?" : "What should \(asked) look like?") {
                     SendPick(title: "Finished picture", detail: "Rec.709, ready to watch", on: output == nil) { output = nil }
                     SendPick(title: "Flat for grading", detail: "DaVinci Intermediate", on: output != nil) { output = .davinciIntermediate }
                 }
@@ -360,16 +353,17 @@ struct ResolveSendSheet: View {
 
     /// What a clip starts with, and what stays behind; a line each.
     private func says(_ clip: Clip) -> (going: String, staying: String?) {
-        guard takesOutput(clip) else { return ("Sent as it is", nil) }
-        guard fromDevelop else { return ("As shot", nil) }
-        var line = start.line(clip, ofx: ofx.contains(clip.id), opensAs: openAs, linked: linked.contains(clip.id))
+        guard clip.kind == .mcraw || clip.kind == .mlv || clip.logProfile != nil else { return ("Sent as it is", nil) }
+        // Without the question, Develop changes that stay behind are still named.
+        guard fromDevelop || !asksStart else { return ("As shot", nil) }
+        var line = start.line(clip, ofx: ofx.contains(clip.id), linked: linked.contains(clip.id))
         if output != nil, film(clip) != nil { line.staying = [line.staying, "Stays a finished picture: the film makes it"].compactMap { $0 }.joined(separator: ". ") }
         return line
     }
 
     /// The row's own switch between the two, for a clip that has something to take along.
     private func ownChoice(_ clip: Clip) -> SendRow.Choice? {
-        guard fromDevelop, start.grades[clip.id] != nil else { return nil }
+        guard fromDevelop, ofx.contains(clip.id), start.grades[clip.id] != nil else { return nil }
         let shot = start.asShot.contains(clip.id)
         return .init(title: shot ? "Use Develop" : "Send as shot") {
             if shot { start.asShot.remove(clip.id) } else { start.asShot.insert(clip.id) }

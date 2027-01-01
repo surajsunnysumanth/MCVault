@@ -60,7 +60,7 @@ fi
 # the executable.
 if [ -f "$ROOT/Resources/resolve/mcvault_send.py" ]; then
     mkdir -p "$DEST/Contents/Resources/resolve"
-    cp "$ROOT/Resources/resolve/mcvault_send.py" "$ROOT/Resources/resolve/mcraw_ofx.drx" "$ROOT/Resources/resolve/MCVault v1.dctl" "$DEST/Contents/Resources/resolve/"
+    cp "$ROOT/Resources/resolve/mcvault_send.py" "$ROOT/Resources/resolve/mcraw_ofx.drx" "$DEST/Contents/Resources/resolve/"
 fi
 # The decoder is a separate GPL-3 program, never linked into the app. scripts/build-decoder.sh makes it, with the
 # source archive that has to be on the same release page. Override with MCVAULT_BUNDLED_ENGINE.

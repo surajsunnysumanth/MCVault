@@ -13,8 +13,6 @@ Uses scripts/fixtures/resolve-send-mixed.json (synthetic names) with `{root}` po
 import copy
 import importlib.util
 import json
-import os
-import re
 import struct
 import sys
 import tempfile
@@ -535,68 +533,7 @@ def main():
         check(helper.apply_develop(comp, node, {}, "davinciIntermediate") is None and node.values["outputTransform"] == 9
               and "exposure" not in node.values, "the output alone can be set on the Fusion page")
 
-        # 11b. MCVault's own node: what is written, that Resolve can find the file, and what a managed project gets.
-        class Plain:
-            def __init__(self, mode="davinciYRGB", space=""):
-                self.values, self.refreshed = {"colorScienceMode": mode, "colorSpaceTimeline": space}, 0
-
-            def GetSetting(self, key):
-                return self.values.get(key, "")
-
-            def RefreshLUTList(self):
-                self.refreshed += 1
-
-        graph.GetToolsInNode = lambda _n: ["OFX: DCTL"]
-        node = {"footage": 2, "output": 2, "temperature": 4200, "tint": 3, "shotTemperature": 6500, "shotTint": 0,
-                "exposure": 1.25, "contrast": 12, "rolloff": True}
-        check(helper.add_mcvault_node(Plain(), item, node) is None, "MCVault's sliders go on")
-        body = bytes.fromhex(graph.grade.split("<Body>")[1].split("<")[0])
-        check(int.from_bytes(body[6:8], "little") + 256 == int.from_bytes(body[8:11], "little") >> 3 == len(body) - 11,
-              "the grade says its own size")
-
-        def inner(data, *path):
-            for number in path:
-                data = next(c for n, _w, c in helper._fields(data) if n == number)
-            return data
-
-        placed = inner(body[11:], 1, 7)
-        check(inner(placed, 6) == b"MCVault", "the node is called MCVault")
-        parts = [inner(c, 2) for n, _w, c in helper._fields(inner(placed, 10)) if n == 1]
-        effect = next(inner(p, 21) for p in parts if any(n == 21 for n, _w, _c in helper._fields(p)))
-        held = {}
-        for n, _w, c in helper._fields(effect):
-            if n == 5:
-                name, value = [x for _n, _w, x in helper._fields(c)]
-                held[name.decode()] = value
-        check(held["DCTLs"] == helper._block(5, b"MCVault/MCVault v1.dctl"), "it names the file as Resolve lists it")
-        check(held["sliderFloatParam0"] == b"\x11" + struct.pack("<d", 4200) and held["sliderFloatParam2"] == b"\x11" + struct.pack("<d", 1.25)
-              and held["sliderFloatParam3"] == b"\x11" + struct.pack("<d", 12) and held["comboBoxParam1"] == bytes([0x22, 2, 8, 4]),
-              "the sliders start where Develop left them")
-        listed = re.findall(r"DEFINE_UI_PARAMS\((\w+), .*?, DCTLUI_(\w+?)(?:_FLOAT)?,", (HELPER.parent / helper.DCTL).read_text())
-        check([sum(k == kind for _n, k in listed) for kind in ("SLIDER", "COMBO_BOX", "CHECK_BOX")]
-              == [len(helper.DCTL_SLIDERS), len(helper.DCTL_MENUS), 1], "the file has the controls the script sets")
-        check(helper.node_for(Plain("davinciYRGBColorManagedv2", "DaVinci WG/Intermediate"), node)["footage"] == 1,
-              "in a managed project the sliders work in the timeline's space")
-        check("color management" in helper.add_mcvault_node(Plain("davinciYRGBColorManagedv2", "Rec.709 Gamma 2.4"), item, node),
-              "and where they can't, the clip is left as shot and it says so")
-        graph.grade = None
-        check(helper.add_mcvault_node(Plain("davinciYRGBColorManagedv2", "Rec.709 (Scene)"), item, {"footage": 2, "output": 2}) is None
-              and graph.grade is None, "a clip as shot is left to the project's color management")
-        luts = root / "luts"
-        luts.mkdir()
-        os.environ["MCVAULT_LUT_FOLDER"] = str(luts)
-        project = Plain()
-        check(helper.install_dctl(project) is None and helper.install_dctl(project) is None and project.refreshed == 1
-              and (luts / "MCVault" / helper.DCTL).read_bytes() == (HELPER.parent / helper.DCTL).read_bytes(),
-              "the file is put in Resolve's LUT folder once")
-        wanting = copy.deepcopy(base)
-        wanting["items"][1]["node"] = node
-        code, result, pool = run(wanting, root)
-        check(code == 0 and len(result["items"]) == 3 and [f.get("arrived") for f in result["failures"]] == [True],
-              "a clip whose sliders do not take still arrives, and is named")
-        del os.environ["MCVAULT_LUT_FOLDER"]
-
-        # 11c. A portrait movie: Resolve has turned it already, unless it has not.
+        # 11b. A portrait movie: Resolve has turned it already, unless it has not.
         for shown, turned, wanted in (("2160x3840", 270, 0), ("3840x2160", 270, 90), ("2160x3840", 0, 270)):
             sideways = copy.deepcopy(base)
             sideways["items"] = [dict(base["items"][1], rotation=turned, fileRotation=270, fileWidth=3840, fileHeight=2160)]
