@@ -13,3 +13,27 @@ research/mcraw4vulkan/
 build/
 port-*.log
 proxy-assess-*.log
+
+# Nothing else belongs in a public repository. Working notes, test frames and mock-ups live in build/. To publish a new kind of
+# file, add it here on purpose.
+/*
+!/.gitignore
+!/CHANGELOG.md
+!/LICENSE
+!/Package.swift
+!/README.md
+!/THIRD-PARTY-NOTICES.md
+!/Resources/
+!/Sources/
+!/Tests/
+!/scripts/
+!/site/
+!/design/
+/design/*
+!/design/TOKENS.css
+!/design/icon/
+!/docs/
+/docs/*
+!/docs/RELEASE-NOTES-*.md
+!/docs/plans/
+!/docs/screenshots/
