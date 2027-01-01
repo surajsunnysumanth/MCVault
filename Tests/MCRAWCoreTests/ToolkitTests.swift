@@ -48,6 +48,21 @@ final class ToolkitTests: XCTestCase {
         XCTAssertEqual(there(), [])
     }
 
+    func testAnInstallerIsCheckedKeptAndNotFetchedTwice() throws {
+        let d = try archive("one", "x")
+        let first = try Toolkit.installer(d, in: folder) { _ in }
+        XCTAssertEqual(there(), ["one.zip"])
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("one.zip"))
+        XCTAssertEqual(try Toolkit.installer(d, in: folder) { _ in }, first, "the copy already here is used")
+        try Data("tampered".utf8).write(to: first)
+        XCTAssertThrowsError(try Toolkit.installer(d, in: folder) { _ in }, "a changed copy is not")
+    }
+
+    func testAnUnexpectedInstallerIsRefused() throws {
+        XCTAssertThrowsError(try Toolkit.installer(archive("one", "x", sha256: String(repeating: "0", count: 64)), in: folder) { _ in })
+        XCTAssertEqual(there(), [])
+    }
+
     func testEveryDownloadIsPinned() {
         for d in Toolkit.allCases.flatMap(\.downloads) {
             XCTAssertTrue(d.url.hasPrefix("https://") && !d.url.contains("latest"), d.url)

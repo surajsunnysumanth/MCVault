@@ -8,11 +8,11 @@ import Foundation
 /// (reading a regular file cannot block), the child is polled against a deadline and escalated
 /// SIGTERM → SIGKILL, and whatever it managed to write is the answer.
 public enum Tool {
-    /// Where a tool is on this machine: inside the app first (ffmpeg and ffprobe, the copies MCVault is tested with), then
-    /// the usual places, then what MCVault installed itself (`Toolkit`).
+    /// Where a tool is on this machine: inside the app first (ffmpeg and the iPhone programs, the copies MCVault is tested with),
+    /// then the usual places, then what MCVault installed itself (`Toolkit`).
     /// `MCVAULT_BARE_MAC=1` leaves out the usual places, to see the app as it is on a new Mac.
     public static func find(_ name: String) -> String? {
-        ((name.hasPrefix("ff") ? [Bundle.main.bundlePath + "/Contents/Helpers"] : [])
+        (((name.hasPrefix("ff") || IPhone.programs.contains(name)) ? [Bundle.main.bundlePath + "/Contents/Helpers"] : [])
             + (getenv("MCVAULT_BARE_MAC") == nil ? ["/opt/homebrew/bin", "/usr/local/bin"] : []) + ["/usr/bin", "/sbin", Toolkit.folder.path])
             .map { "\($0)/\(name)" }
             .first { FileManager.default.isExecutableFile(atPath: $0) }

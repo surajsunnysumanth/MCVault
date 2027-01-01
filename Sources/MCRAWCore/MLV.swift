@@ -10,7 +10,7 @@ import ImageIO
 public enum MLV {
 
     public enum Err: LocalizedError {
-        case helperMissing
+        case helperMissing, needsFuseT
         case unreadable(String)
         case helperFailed(String)
 
@@ -18,6 +18,7 @@ public enum MLV {
             switch self {
             case .helperMissing:
                 return "The MLV helper isn't installed. Put mlvhelper in ~/Library/Application Support/mcvault/Helpers."
+            case .needsFuseT: return Toolkit.needsFuseT
             case let .unreadable(path): return "Can't read \(path)"
             case let .helperFailed(text): return "mlvhelper failed: \(text)"
             }

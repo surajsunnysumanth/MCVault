@@ -137,12 +137,11 @@ MCVault is signed locally but not notarised, so macOS warns you the first time y
 - **On macOS 15 or later**, go to System Settings → Privacy & Security, scroll down and choose **Open Anyway**.
 - **On macOS 14**, right-click the app and choose **Open**.
 
-After that it opens normally, and RAW, log and ordinary movies play, export and mount. Only these need something more, and
-both the setup window and **Settings → App and plug-ins → Tools to add** show what is missing:
+After that it opens normally. RAW, log and ordinary movies play, export and mount, and iPhones can be read. Only these need
+something more, and **Settings → App and plug-ins → Tools** installs both:
 
-- **adb**, for Android phones, installs with one click. It goes in MCVault's own folder and needs no password.
-- [FUSE-T](https://www.fuse-t.org/), for Magic Lantern clips.
-- **libimobiledevice**, for iPhones: `brew install libimobiledevice`, with [Homebrew](https://brew.sh).
+- **adb**, for Android phones. It goes in MCVault's own folder and needs no password.
+- [FUSE-T](https://www.fuse-t.org/), for Magic Lantern clips. It opens in Apple's Installer, which asks for your Mac's password.
 
 Send to Resolve needs DaVinci Resolve Studio.
 

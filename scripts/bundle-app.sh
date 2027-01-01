@@ -80,6 +80,14 @@ if [ -x "$ROOT/build/ffmpeg/ffmpeg" ] && [ -x "$ROOT/build/ffmpeg/ffprobe" ]; th
 else
     echo "• note: no ffmpeg in build/ffmpeg — this copy will offer to install it. Not for a release."
 fi
+# The programs that read iPhones, under the LGPL, built by scripts/build-iphone-tools.sh. Their source goes on the release page too.
+if [ -x "$ROOT/build/iphone/afcclient" ] && [ -x "$ROOT/build/iphone/idevice_id" ] && [ -x "$ROOT/build/iphone/ideviceinfo" ]; then
+    cp "$ROOT/build/iphone/afcclient" "$ROOT/build/iphone/idevice_id" "$ROOT/build/iphone/ideviceinfo" "$DEST/Contents/Helpers/"
+    cp "$ROOT/build/iphone/LICENSES.txt" "$DEST/Contents/Resources/libimobiledevice-LICENSES.txt"
+    cp "$ROOT/build/iphone/BUILD.txt" "$DEST/Contents/Resources/libimobiledevice-BUILD.txt"
+else
+    echo "• note: no iPhone tools in build/iphone — this copy reads iPhones only with Homebrew's libimobiledevice. Not for a release."
+fi
 cp "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/Contents/Resources/THIRD-PARTY-NOTICES.md"
 # Every program inside has to run where the app does. A helper built with no target takes this Mac's own version; for
 # mlvhelper, build with MACOSX_DEPLOYMENT_TARGET=14.0 make.

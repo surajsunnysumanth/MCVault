@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 ///
 /// MotionCam Pro and Blackmagic Camera keep their recordings in their own app folders and share those folders
 /// with a trusted Mac: the ones the Finder lists under the phone's Files tab. `afcclient`, from the open-source
-/// libimobiledevice, reads them.
+/// libimobiledevice, reads them. A released MCVault has its programs inside (`Tool.find`).
 ///
 /// The folders appear to the rest of the app as `/iPhone/MotionCam` and `/iPhone/Blackmagic Camera`, and an
 /// iPhone's serial carries `serialPrefix`, so `AndroidOffload`'s listing, preview and copy calls can tell whom
@@ -48,7 +48,7 @@ public enum IPhone {
 
         public var description: String {
             switch self {
-            case .noTool: return "reading an iPhone needs libimobiledevice: install it with `brew install libimobiledevice`"
+            case .noTool: return "this copy of MCVault was built without its iPhone part. Install libimobiledevice with `brew install libimobiledevice`"
             case .notReadable(let path): return "\(path) is not a camera folder on an iPhone"
             case .disconnected:
                 return "the iPhone is disconnected. Plug it straight into the Mac, not through a hub, and try again"
@@ -70,7 +70,8 @@ public enum IPhone {
         return path.hasPrefix("/") ? path : nil
     }
 
-    public static var isAvailable: Bool { tool("afcclient") != nil && tool("idevice_id") != nil && tool("ideviceinfo") != nil }
+    static let programs = ["afcclient", "idevice_id", "ideviceinfo"]
+    public static var isAvailable: Bool { programs.allSatisfy { tool($0) != nil } }
 
     @discardableResult
     static func run(_ name: String, _ args: [String], timeout: TimeInterval? = nil,

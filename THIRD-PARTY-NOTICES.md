@@ -55,6 +55,23 @@ stays MIT-licensed. If you redistribute the included decoder, its GPL-3.0 terms 
   (https://ffmpeg.martin-riedl.de) from Settings, under the GNU GPL version 3.
 - **Source:** published with the release as `ffmpeg-9.1.tar.xz`, and at https://ffmpeg.org/releases/
 
+## libimobiledevice
+
+- **Project:** libimobiledevice 1.4.0, with libplist 2.9.1, libusbmuxd 2.1.1, libimobiledevice-glue 1.4.0 and libtatsu 1.2.0, by
+  the libimobiledevice developers, https://libimobiledevice.org. Mbed TLS 3.6.8, https://github.com/Mbed-TLS/mbedtls, is linked into it.
+- **License:** GNU Lesser General Public License, version 2.1 or later. Mbed TLS: Apache License 2.0, or GNU GPL version 2 or later.
+  The licence texts and the build are in the app, as `libimobiledevice-LICENSES.txt` and `libimobiledevice-BUILD.txt`.
+- **Relationship:** the `afcclient`, `idevice_id` and `ideviceinfo` programs are included, unchanged, and run as **separate
+  processes** to read an iPhone. None of their code is linked into MCVault.
+- **Source:** published with the release as `libimobiledevice-1.4.0-source.tar`.
+
+## FUSE-T
+
+- **FUSE-T 1.2.9**, by Alex Fishman, https://www.fuse-t.org, free for non-commercial use under
+  [its own licence](https://github.com/macos-fuse-t/fuse-t/blob/main/License.txt).
+- **Relationship:** a **separate program**, not included. When the user chooses Install, MCVault downloads its installer from the
+  project's releases, unmodified, and opens it in Apple's Installer.
+
 ## adb
 
 - **adb 37.0.3**, by Google, from the Android SDK Platform-Tools, under Google's

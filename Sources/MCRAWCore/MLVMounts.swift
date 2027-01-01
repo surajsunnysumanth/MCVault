@@ -112,6 +112,8 @@ public enum MLVMounts {
     /// records what it did. Returns one entry per folder.
     public static func mount(clips: [(path: String, volume: String)]) throws -> [Mount] {
         guard let helper = MLV.helperURL() else { throw Err.helperMissing }
+        // The helper cannot even start without it.
+        guard Toolkit.fuseT.isInstalled else { throw MLV.Err.needsFuseT }
         defer { LocalSound.settle(restore: true) }
 
         var groups: [String: [String]] = [:]

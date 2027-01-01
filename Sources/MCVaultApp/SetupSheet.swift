@@ -136,8 +136,8 @@ struct SetupSheet: View {
                 }
             }
             .screen()
-            if !ToolsBoard.hasFuseT {
-                fine("Magic Lantern clips are the exception. They need [FUSE-T](\(ToolsBoard.fuseTPage.absoluteString)), which is free.")
+            if !Toolkit.fuseT.isInstalled {
+                fine("Magic Lantern clips are the exception. They need [FUSE-T](\(ToolsBoard.fuseTPage.absoluteString)), which is free. Settings installs it.")
             }
         }
     }
@@ -210,7 +210,7 @@ struct SetupSheet: View {
                         .disabled(tools.installing != nil)
                     }
                 }
-                SetupRow(title: "iPhone", detail: iPhone ? "Ready. Plug it in, unlock it and tap Trust" : "Needs a free tool, added with a Terminal command",
+                SetupRow(title: "iPhone", detail: iPhone ? "Ready. Plug it in, unlock it and tap Trust" : "This copy was built without it. Added with a Terminal command",
                          lamp: iPhone ? HW.pick : nil) {
                     if !iPhone {
                         HWWordKey(title: copied ? "Copied" : "Copy command", help: "Copies “\(ToolsBoard.brew)”, to paste in Terminal", height: 26) {

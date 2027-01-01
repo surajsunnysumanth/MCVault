@@ -482,8 +482,8 @@ case "phone":
 
 case "install-tool":
     // What Install in Settings does, for a check without the window.
-    guard let tool = args.dropFirst().first.flatMap(Toolkit.init(rawValue:)) else { print("usage: mcindex install-tool ffmpeg|adb"); exit(64) }
-    do { try tool.install { _ in }; print("installed \(tool.rawValue) \(tool.version) in \(Toolkit.folder.path)") } catch { print("\(error)"); exit(1) }
+    guard let tool = args.dropFirst().first.flatMap(Toolkit.init(rawValue:)) else { print("usage: mcindex install-tool ffmpeg|adb|FUSE-T"); exit(64) }
+    do { if let pkg = try tool.install(progress: { _ in }) { print("open \(pkg.path) to install \(tool.rawValue)"); exit(0) }; print("installed \(tool.rawValue) \(tool.version) in \(Toolkit.folder.path)") } catch { print("\(error)"); exit(1) }
 
 case "scan":
     let roots = args.dropFirst().filter { !$0.hasPrefix("--") && $0 != arg("--db") && $0 != arg("--thumbs") }

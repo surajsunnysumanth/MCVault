@@ -18,9 +18,8 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **MCRAW MOVs are RAW clips**: they play, develop, export, trim and mount like an MCRAW.
 - **Setup window**: on a new Mac, MCVault opens with four short pages for your footage, the permissions macOS asks for, phones
   and Resolve. Every page can be skipped. It is also in the Help menu.
-- **Far less to install**: ffmpeg comes with the app, and mounting DNG frames no longer needs macFUSE or a restart. adb for
-  Android phones installs with one click. iPhones and Magic Lantern clips still need a free tool each, and MCVault shows where to
-  get it.
+- **Far less to install**: ffmpeg and what reads iPhones come with the app, and mounting DNG frames no longer needs macFUSE or a
+  restart. Settings installs adb, for Android phones, and FUSE-T, for Magic Lantern clips.
 - **Fixed:** RAW clips no longer need ffmpeg to play, and proxies use the decoder inside the app.
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
