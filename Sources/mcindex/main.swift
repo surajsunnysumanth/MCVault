@@ -1554,7 +1554,7 @@ case "file-by-date":
     exit(0)
 
 case "move", "copy", "undo-move", "import":
-    //   move <folder> <clipId>... [--journal f] [--volume-roots a:b]   safe move, annotations follow the row
+    //   move <folder> <clipId>... [--links] [--movs] [--journal f] [--volume-roots a:b]   safe move, annotations follow the row
     //   undo-move [--journal f] [--volume-roots a:b]                   reverse the last move batch
     //   import <folder> <file.mcraw>...                                verified copy in, then index
     // --volume-roots treats each listed directory as its own volume, so the cross-volume path can be
@@ -1566,6 +1566,8 @@ case "move", "copy", "undo-move", "import":
     }
     let flagValues = Set(["--db", "--journal", "--volume-roots"].compactMap { arg($0) })
     let positional = args.dropFirst().filter { !$0.hasPrefix("--") && !flagValues.contains($0) }
+    // --links, --movs: MotionCam's files beside the clips go along.
+    let along = ClipCompanions((args.contains("--links") ? [.links] : []) + (args.contains("--movs") ? [.movies] : []))
     let report: ClipMover.Report
     switch cmd {
     case "move":
@@ -1574,14 +1576,14 @@ case "move", "copy", "undo-move", "import":
         }
         let folder = URL(fileURLWithPath: NSString(string: folderArg).expandingTildeInPath)
         report = ClipMover.move(clipIds: positional.dropFirst().compactMap { Int64($0) }, to: folder,
-                                catalog: catalog, env: env)
+                                catalog: catalog, along: along, env: env)
     case "copy":
         guard let folderArg = positional.first, positional.count > 1 else {
             print("copy <folder> <clipId> [<clipId> ...] [--journal file] [--volume-roots dirA:dirB]"); exit(2)
         }
         let folder = URL(fileURLWithPath: NSString(string: folderArg).expandingTildeInPath)
         report = ClipMover.copy(clipIds: positional.dropFirst().compactMap { Int64($0) }, to: folder,
-                                catalog: catalog, env: env)
+                                catalog: catalog, along: along, env: env)
     case "import":
         guard let folderArg = positional.first, positional.count > 1 else {
             print("import <folder> <file.mcraw> [...]"); exit(2)

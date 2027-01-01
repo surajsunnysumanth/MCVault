@@ -450,4 +450,78 @@ final class ClipMoverTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: f), "payload")
         XCTAssertFalse(ClipMover.canUndo(journalURL: e.journalURL))
     }
+
+    // MARK: MotionCam's links and MOVs
+
+    /// A clip with a link and a self-contained MOV beside it, and a second drive to take it to.
+    private func setting() throws -> (cat: Catalog, id: Int64, from: URL, to: URL, env: ClipMover.Environment) {
+        func be<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.bigEndian) { Data($0) } }
+        let from = dir.appendingPathComponent("volA"), to = dir.appendingPathComponent("volB")
+        try FileManager.default.createDirectory(at: to, withIntermediateDirectories: true)
+        let raw = try write("take.mcraw", "pixels", in: from)
+        let link = try MCRAWLink.box(for: .init(rawPath: raw.path, rawFileSizeBytes: 6, frameCount: 48, fps: 24, width: 4096, height: 3072,
+                                                cfa: nil, blackLevel: nil, whiteLevel: nil))
+        try link.write(to: from.appendingPathComponent("take_MCRAW_LINK.mov"))
+        let trailer = Data("MCRAWRAWPAYLOAD1MCRAWP01".utf8) + be(UInt32(2)) + be(UInt64(8)) + be(UInt64(6)) + be(UInt64(7))
+        try (be(UInt32(14)) + Data("mdatpixels".utf8) + link + be(UInt32(8 + trailer.count)) + Data("uuid".utf8) + trailer)
+            .write(to: from.appendingPathComponent("take_MCRAW.mov"))
+        _ = try write("other_MCRAW_LINK.mov", "someone else's", in: from)
+        let cat = try Catalog(url: dir.appendingPathComponent("t.db"))
+        var e = env(Volumes.simulated(roots: [from, to]))
+        e.index = { [unowned self] url in .init(clip: self.clip(url.path), frames: []) }
+        return (cat, try cat.upsert(.init(clip: clip(raw.path), frames: [])), from, to, e)
+    }
+
+    /// Files only, by name: a move puts them in a folder for their day.
+    private func names(_ folder: URL) throws -> [String] {
+        try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.contains(".") }.map { ($0 as NSString).lastPathComponent }.sorted()
+    }
+    private let all = ["other_MCRAW_LINK.mov", "take.mcraw", "take_MCRAW.mov", "take_MCRAW_LINK.mov"]
+
+    func testOnlyWhatWasChosenGoesAlongAndUndoBringsItBack() throws {
+        let t = try setting()
+        let found = ClipCompanions.Tally(ofRaw: [t.from.appendingPathComponent("take.mcraw").path])
+        XCTAssertEqual([found.links, found.movies], [1, 1])
+        let choices: [(ClipCompanions, [String])] = [([], []), (.links, ["take_MCRAW_LINK.mov"]), (.movies, ["take_MCRAW.mov"]),
+                                                     ([.links, .movies], ["take_MCRAW.mov", "take_MCRAW_LINK.mov"])]
+        for (along, extras) in choices {
+            var last: ClipMover.Progress?
+            let moved = ClipMover.move(clipIds: [t.id], to: t.to, catalog: t.cat, along: along, env: t.env) { last = $0 }
+            XCTAssertEqual(moved.along.map(\.name), extras, moved.lines.joined(separator: "\n"))
+            XCTAssertEqual(try names(t.to), ["take.mcraw"] + extras)
+            XCTAssertEqual(try names(t.from), all.filter { $0 != "take.mcraw" && !extras.contains($0) })
+            XCTAssertEqual(moved.totalBytes, moved.doneBytes)
+            XCTAssertEqual(last?.batchFraction, 1)
+            let back = ClipMover.undoLast(catalog: t.cat, env: t.env)
+            XCTAssertTrue(back.failed.isEmpty && back.skipped.isEmpty, back.lines.joined(separator: "\n"))
+            XCTAssertEqual(try names(t.from), all)
+            XCTAssertEqual(try names(t.to), [])
+
+            let copied = ClipMover.copy(clipIds: [t.id], to: t.to, catalog: t.cat, organiseByDate: false, along: along, env: t.env)
+            XCTAssertEqual(copied.along.map(\.name), extras)
+            XCTAssertEqual(try names(t.to), ["take.mcraw"] + extras)
+            XCTAssertEqual(try names(t.from), all)
+            XCTAssertTrue(ClipMover.undoLast(catalog: t.cat, env: t.env).failed.isEmpty)
+            XCTAssertEqual(try names(t.to), [])
+            XCTAssertEqual(try t.cat.find(limit: 10).map(\.id), [t.id])
+        }
+    }
+
+    func testALinkAlreadyThereIsNeverReplacedAndTheClipStillGoes() throws {
+        let t = try setting()
+        _ = try write("take_MCRAW_LINK.mov", "mine", in: t.to)
+        let r = ClipMover.move(clipIds: [t.id], to: t.to, catalog: t.cat, along: .links, env: t.env)
+        XCTAssertEqual([r.moved.count, r.skipped.count, r.along.count], [1, 1, 0])
+        XCTAssertEqual(try String(contentsOf: t.to.appendingPathComponent("take_MCRAW_LINK.mov"), encoding: .utf8), "mine")
+        XCTAssertTrue(try names(t.from).contains("take_MCRAW_LINK.mov"))
+    }
+
+    func testNothingGoesAlongWithAClipThatStays() throws {
+        let t = try setting()
+        _ = try write("take.mcraw", "different", in: t.to)
+        let r = ClipMover.move(clipIds: [t.id], to: t.to, catalog: t.cat, along: [.links, .movies], env: t.env)
+        XCTAssertEqual([r.moved.count, r.along.count], [0, 0])
+        XCTAssertEqual(try names(t.from), all)
+        XCTAssertEqual(try names(t.to), ["take.mcraw"])
+    }
 }

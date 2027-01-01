@@ -9,6 +9,7 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **Reset Grade** in the right-click menu puts one clip or a whole selection back to as shot, with Undo.
 - Thumbnails of clips without a grade show the Rec.709 picture that plays, not a flat or muted one. Existing ones are made
   again in the background.
+- **Move and copy MotionCam's files too**: choose whether links and MCRAW MOVs go along with their clips.
 - **In and out points**: `I` and `O` mark the part you want. Playback, exports and Resolve timelines follow it.
 - **Trim RAW clips** to their in and out points, as a smaller `.mcraw` with every frame copied and checked.
 - **Remove duplicates and links**: keep either the MCRAW or the MCRAW MOV of a recording, compared in full first.

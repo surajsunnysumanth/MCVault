@@ -8,7 +8,7 @@ extension ClipMover {
     /// so it can be undone; undoing a copy deletes the files it created, which is why the entry records the
     /// stamp each file was left at and undo refuses one that has changed since.
     public static func copy(clipIds: [Int64], to folder: URL, catalog: Catalog,
-                            organiseByDate: Bool = true, env: Environment = Environment(),
+                            organiseByDate: Bool = true, along: ClipCompanions = [], env: Environment = Environment(),
                             progress: ((Progress) -> Void)? = nil) -> Report {
         var report = Report(title: "Copy to \(folder.lastPathComponent)")
         report.verb = "copied"
@@ -32,11 +32,16 @@ extension ClipMover {
         }
 
         var journal = MoveJournal(destination: folder.path)
-        let sizes = planned.map(plannedSize)
-        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +))
+        let sizes = planned.map(plannedSize), companions = Companions(along, of: planned)
+        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +) + companions.bytes)
         var landed: Int64 = 0
         for (i, p) in planned.enumerated() {
-            let size = sizes[i]
+            let size = sizes[i], before = journal.entries.count
+            defer {
+                companions.carry(p, beside: journal.entries.count > before ? URL(fileURLWithPath: journal.entries[before].to) : nil,
+                                 copying: true, index: i + 1, env: env, tally: &tally, landed: &landed,
+                                 journal: &journal, report: &report, progress: progress)
+            }
             progress?(tally.progress(i + 1, p.name, fileBytes: 0, fileTotal: size))
             guard case .move(let target, _) = p.decision else {
                 if case .skip(let why) = p.decision {

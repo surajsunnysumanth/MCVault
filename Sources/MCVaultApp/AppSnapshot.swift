@@ -35,7 +35,7 @@ import SwiftUI
 @MainActor
 enum AppSnapshot {
     enum Target: String, CaseIterable {
-        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless, trim, copies
+        case list, grid, calendar, phone, phonegrid, sidebar, proxy, settings, send, mounted, expanded, looks, picker, export, hints, menus, wireless, trim, copies, along
     }
 
     static let size = CGSize(width: 1600, height: 1000)
@@ -344,6 +344,14 @@ enum AppSnapshot {
             // `--copies DIR [--copies-show raw|mov|both|busy|done]`: what the window says of that folder, with nothing moved.
             AnyView(CopiesSheet(run: copiesDemo(model, value("--copies") ?? "/"), model: model)
                 .apertureSheet().frame(maxHeight: .infinity, alignment: .top))
+        case .along:
+            // What the folder window asks about `--along DIR`, for a move and a copy.
+            AnyView(VStack(alignment: .leading, spacing: 0) {
+                let dir = value("--along") ?? "/"
+                let found = ClipCompanions.Tally(ofRaw: ((try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? []).map { dir + "/" + $0 })
+                CompanionChoice(kind: .move, found: found)
+                CompanionChoice(kind: .copy, found: found)
+            }.padding(8).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(Color(nsColor: .windowBackgroundColor)))
         case .looks:
             AnyView(LookLibrarySheet(model: model).apertureSheet())
         case .wireless:
@@ -410,6 +418,7 @@ enum AppSnapshot {
         case .looks: CGSize(width: 648, height: 600)
         case .trim: CGSize(width: 648, height: 640)
         case .copies: CGSize(width: 648, height: 600)
+        case .along: CGSize(width: 480, height: 260)
         case .wireless: CGSize(width: 560, height: 500)
         case .menus: CGSize(width: 960, height: 400)
         case .hints: CGSize(width: 330, height: 330)
@@ -781,7 +790,7 @@ enum AppSnapshot {
             selfCheckCullingKeys(model)
         }
         switch target {
-        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless, .trim, .copies: model.mode = .list
+        case .list, .sidebar, .proxy, .settings, .send, .mounted, .expanded, .looks, .picker, .export, .hints, .menus, .wireless, .trim, .copies, .along: model.mode = .list
         case .grid: model.mode = .grid
         case .calendar: model.mode = .calendar
         case .phone, .phonegrid:

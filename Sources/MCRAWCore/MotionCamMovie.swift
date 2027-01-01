@@ -123,6 +123,26 @@ public struct MotionCamMovie: Sendable, Equatable {
         return found
     }
 
+    /// Every finished link and container beside each of these `.mcraw` files, by the RAW's path. Lists each folder once.
+    static func all(besideRaw paths: [String]) -> [String: [MotionCamMovie]] {
+        var found: [String: [MotionCamMovie]] = [:]
+        let raws = paths.filter { ($0 as NSString).pathExtension.lowercased() == "mcraw" }
+        for (folder, raws) in Dictionary(grouping: raws, by: { ($0 as NSString).deletingLastPathComponent }) {
+            var byStem: [String: [String]] = [:]
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [] where !name.hasPrefix(".") {
+                if let stem = rawStem(filename: name) { byStem[stem.lowercased(), default: []].append(name) }
+            }
+            for raw in raws {
+                let stem = ((raw as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+                let movies = (byStem[stem] ?? []).sorted().compactMap {
+                    read(url: URL(fileURLWithPath: folder).appendingPathComponent($0))
+                }
+                if !movies.isEmpty { found[raw] = movies }
+            }
+        }
+        return found
+    }
+
     /// Whether the `.mcraw` this movie was made from is beside it. The RAW is then the clip, and the movie is
     /// one way to send it; without it a container is the only copy and is catalogued itself.
     static func hasRawBeside(_ url: URL) -> Bool {

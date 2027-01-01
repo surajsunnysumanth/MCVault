@@ -40,55 +40,56 @@ extension LibraryModel {
     }
 
     /// Ask for a folder, then move. `start` pre-points the panel (a volume row drop uses it).
-    func chooseMoveDestination(for ids: [Int64], start: URL? = nil) {
-        guard !ids.isEmpty, moveProgress == nil else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Move Here"
-        panel.message = "Move \(ids.count) clip\(ids.count == 1 ? "" : "s") to…"
-        panel.directoryURL = start ?? allClips.first { $0.id == ids[0] }
-            .map { URL(fileURLWithPath: $0.path).deletingLastPathComponent() }
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in self.move(ids, to: url) }
-        }
-    }
+    func chooseMoveDestination(for ids: [Int64], start: URL? = nil) { chooseDestination(.move, for: ids, start: start) }
 
     /// Ask for a folder, then copy. Same panel as a move; the source is left alone.
-    func chooseCopyDestination(for ids: [Int64], start: URL? = nil) {
+    func chooseCopyDestination(for ids: [Int64], start: URL? = nil) { chooseDestination(.copy, for: ids, start: start) }
+
+    private func chooseDestination(_ kind: MoveJob.Kind, for ids: [Int64], start: URL?) {
         guard !ids.isEmpty, moveProgress == nil else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Copy Here"
-        panel.message = "Copy \(ids.count) clip\(ids.count == 1 ? "" : "s") to…"
-        panel.directoryURL = start ?? allClips.first { $0.id == ids[0] }
-            .map { URL(fileURLWithPath: $0.path).deletingLastPathComponent() }
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in self.copy(ids, to: url) }
+        let wanted = Set(ids), paths = allClips.filter { wanted.contains($0.id) && $0.format == .mcraw }.map(\.path)
+        Task { @MainActor in
+            let found = await Task.detached(priority: .userInitiated) { ClipCompanions.Tally(ofRaw: paths) }.value
+            guard moveProgress == nil else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.prompt = "\(kind.rawValue) Here"
+            panel.message = "\(kind.rawValue) \(ids.count) clip\(ids.count == 1 ? "" : "s") to…"
+            panel.directoryURL = start ?? allClips.first { $0.id == ids[0] }
+                .map { URL(fileURLWithPath: $0.path).deletingLastPathComponent() }
+            if !found.isEmpty {
+                let view = NSHostingView(rootView: CompanionChoice(kind: kind, found: found))
+                view.setFrameSize(view.fittingSize)
+                panel.accessoryView = view
+                panel.isAccessoryViewDisclosed = true
+            }
+            panel.begin { response in
+                guard response == .OK, let url = panel.url else { return }
+                Task { @MainActor in kind == .copy ? self.copy(ids, to: url) : self.move(ids, to: url) }
+            }
         }
     }
 
     /// The originals stay, so nothing needs stopping: the preview keeps reading its own file.
     func copy(_ ids: [Int64], to folder: URL) {
         guard !ids.isEmpty else { return }
+        let along = CompanionChoice.chosen(.copy)
         runBatch(.copy, destination: folder.path, total: ids.count) { catalog, progress in
-            ClipMover.copy(clipIds: ids, to: folder, catalog: catalog, progress: progress)
+            ClipMover.copy(clipIds: ids, to: folder, catalog: catalog, along: along, progress: progress)
         }
     }
 
+    /// `ids` dropped on a folder go without a question, with what was last chosen for a move.
     func move(_ ids: [Int64], to folder: URL) {
         guard !ids.isEmpty else { return }
         // The preview decoder holds the file open; a cross-volume move would leave it reading a deleted inode.
         if let playing = previewClipId, ids.contains(playing) { stopPreview() }
+        let along = CompanionChoice.chosen(.move)
         runBatch(.move, destination: folder.path, total: ids.count) { catalog, progress in
-            ClipMover.move(clipIds: ids, to: folder, catalog: catalog, progress: progress)
+            ClipMover.move(clipIds: ids, to: folder, catalog: catalog, along: along, progress: progress)
         }
     }
 
@@ -291,6 +292,51 @@ extension View {
     }
 }
 
+// MARK: - What goes along
+
+/// In the folder window, when the clips have links or MOVs from MotionCam's app: whether those go too. Remembered, for a move
+/// and a copy apart. On at first, so a link keeps working.
+struct CompanionChoice: View {
+    let kind: MoveJob.Kind
+    let found: ClipCompanions.Tally
+    @AppStorage private var links: Bool
+    @AppStorage private var movies: Bool
+
+    init(kind: MoveJob.Kind, found: ClipCompanions.Tally) {
+        self.kind = kind; self.found = found
+        _links = AppStorage(wrappedValue: true, Self.key(kind, "Links"))
+        _movies = AppStorage(wrappedValue: true, Self.key(kind, "Movies"))
+    }
+
+    private static func key(_ kind: MoveJob.Kind, _ what: String) -> String { "along\(kind.rawValue)\(what)" }
+
+    static func chosen(_ kind: MoveJob.Kind) -> ClipCompanions {
+        func on(_ what: String) -> Bool { UserDefaults.standard.object(forKey: key(kind, what)) as? Bool ?? true }
+        return ClipCompanions((on("Links") ? [.links] : []) + (on("Movies") ? [.movies] : []))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(kind.rawValue) these along with the clips:")
+            if found.links > 0 {
+                Toggle("\(found.links) MotionCam link\(found.links == 1 ? "" : "s") (\(size(found.linkBytes)))", isOn: $links)
+            }
+            if found.movies > 0 {
+                Toggle("\(found.movies) MCRAW MOV\(found.movies == 1 ? "" : "s") (\(size(found.movieBytes)))", isOn: $movies)
+            }
+            if found.links > 0 {
+                Text(kind == .copy ? "Without a link or MOV, MCVault sends the copies to Resolve as DNG frames."
+                                   : "A link that stays behind stops working.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .fixedSize()
+    }
+
+    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+}
+
 // MARK: - Summary sheet
 
 struct MoveSummarySheet: View {
@@ -312,6 +358,7 @@ struct MoveSummarySheet: View {
                     section("Failed", r.failed, Theme.Status.error)
                     section("Skipped", r.skipped, Theme.Text.secondary)
                     section(r.verb.capitalized, r.moved, Theme.Status.ok)
+                    section("Went along", r.along, Theme.Status.ok)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

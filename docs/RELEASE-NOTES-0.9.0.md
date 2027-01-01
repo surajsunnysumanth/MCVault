@@ -43,6 +43,12 @@ Resolve.
 - MotionCam links and MOVs made from the full recording don't fit the trimmed clip. Make new ones in MotionCam's app, or
   send it to Resolve as DNG frames.
 
+## Move and copy with links
+
+- When clips you move or copy have MotionCam links or MCRAW MOVs, the folder window lists them with their size, and you choose
+  what goes along. Links only keep working beside their MCRAW. MCVault remembers your choice, and uses it when you drag clips
+  onto a folder. Undo puts everything back.
+
 ## Remove duplicates and links
 
 - **Stop storing recordings twice.** Right-click a folder, a drive's top folder or a selection and choose **Remove

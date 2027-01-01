@@ -329,11 +329,13 @@ public struct MoveJournal: Codable, Equatable, Sendable {
         /// The source's stamp before a dedupe. Undo restores its modification time; the destination's
         /// stamp is the one in `stamp` and is what proves the destination has not been edited since.
         public var fromStamp: FileStamp?
+        /// A file that went along with a clip (`ClipCompanions`). It has no row in the catalogue.
+        public var companion: Bool?
 
         public init(clipId: Int64, from: String, to: String, stamp: FileStamp, kind: String? = nil,
-                    fromStamp: FileStamp? = nil) {
+                    fromStamp: FileStamp? = nil, companion: Bool? = nil) {
             self.clipId = clipId; self.from = from; self.to = to; self.stamp = stamp
-            self.kind = kind; self.fromStamp = fromStamp
+            self.kind = kind; self.fromStamp = fromStamp; self.companion = companion
         }
     }
 
@@ -488,6 +490,8 @@ public enum ClipMover {
     public struct Report: Sendable {
         public var title: String
         public var outcomes: [Outcome] = []
+        /// MotionCam files that went with their clips. Ones that could not are in `outcomes`.
+        public var along: [Outcome] = []
         /// True when the batch was refused outright and nothing was touched.
         public var refused = false
         /// "moved", or "copied" for an import, which leaves its sources in place.
@@ -517,10 +521,11 @@ public enum ClipMover {
         public var summary: String {
             refused ? "\(title): refused, nothing \(verb) (\(refusals.count) unsafe)"
                     : "\(title): \(verb) \(moved.count), skipped \(skipped.count), failed \(failed.count)"
+                        + (along.isEmpty ? "" : ", with \(along.count) MotionCam file\(along.count == 1 ? "" : "s")")
         }
 
         public var lines: [String] {
-            outcomes.map { o in
+            (outcomes + along).map { o in
                 switch o.kind {
                 case .moved(let to): return "\(verb.padding(toLength: 8, withPad: " ", startingAt: 0)) \(o.name) → \(to)"
                 case .skipped(let r): return "skipped  \(o.name): \(r)"
@@ -598,7 +603,7 @@ public enum ClipMover {
     // MARK: move
 
     public static func move(clipIds: [Int64], to folder: URL, catalog: Catalog,
-                            organiseByDate: Bool = true, env: Environment = Environment(),
+                            organiseByDate: Bool = true, along: ClipCompanions = [], env: Environment = Environment(),
                             progress: ((Progress) -> Void)? = nil) -> Report {
         var report = Report(title: "Move to \(folder.lastPathComponent)")
         var isDir: ObjCBool = false
@@ -620,11 +625,16 @@ public enum ClipMover {
         }
 
         var journal = MoveJournal(destination: folder.path)
-        let sizes = planned.map(Self.plannedSize)
-        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +))
+        let sizes = planned.map(Self.plannedSize), companions = Companions(along, of: planned)
+        var tally = ByteTally(total: planned.count, totalBytes: sizes.reduce(0, +) + companions.bytes)
         var landed: Int64 = 0
         for (i, p) in planned.enumerated() {
-            let size = sizes[i]
+            let size = sizes[i], before = journal.entries.count
+            defer {
+                companions.carry(p, beside: journal.entries.count > before ? URL(fileURLWithPath: journal.entries[before].to) : nil,
+                                 copying: false, index: i + 1, env: env, tally: &tally, landed: &landed,
+                                 journal: &journal, report: &report, progress: progress)
+            }
             progress?(tally.progress(i + 1, p.name, fileBytes: 0, fileTotal: size))
             if case let .keepDestination(target) = p.decision {
                 // The destination was already there. Delete the source only when the two files are
@@ -747,7 +757,8 @@ public enum ClipMover {
             }
             func out(_ k: Outcome.Kind) {
                 if case .moved = k { landed += size }
-                report.outcomes.append(Outcome(clipId: e.clipId, name: name, kind: k))
+                let o = Outcome(clipId: e.clipId, name: name, kind: k)
+                if e.companion == true, case .moved = k { report.along.append(o) } else { report.outcomes.append(o) }
             }
 
             guard env.fileExists(e.to), let now = FileStamp.of(e.to) else { out(.skipped("no longer at \(e.to)")); continue }
@@ -769,7 +780,7 @@ public enum ClipMover {
                 }
                 do { try FileManager.default.removeItem(at: to) }
                 catch { keep.append(e); out(.failed("could not remove \(e.to): \(error)")); continue }
-                try? catalog.dropClipRow(e.clipId)
+                if e.companion != true { try? catalog.dropClipRow(e.clipId) }
                 out(.moved(to: e.to))
                 continue
             }
@@ -828,7 +839,9 @@ public enum ClipMover {
                     streamed.bytes = done
                     progress?(t.progress(i + 1, name, fileBytes: done, fileTotal: max(total, size), streamed: done))
                 }
-                if (try? catalog.clip(id: e.clipId)) != nil {
+                if e.companion == true {
+                    out(.moved(to: e.from))
+                } else if (try? catalog.clip(id: e.clipId)) != nil {
                     try catalog.relocate(clipId: e.clipId, to: e.from, volume: Scanner.volumeName(for: e.from),
                                          fileSize: stamp.size, mtime: stamp.mtime)
                     out(.moved(to: e.from))
