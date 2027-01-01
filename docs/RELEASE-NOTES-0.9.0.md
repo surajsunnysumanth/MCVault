@@ -65,8 +65,11 @@ Resolve.
   grade** (Fusion page). Portrait clips keep their rotation. Tiles are tagged OFX LINK or OFX MOV, and a filter finds them.
 - **Start from your Develop settings.** For clips sent with MCRAW OFX, the Send window asks what they should start with:
   **As shot**, or **From Develop**, which sets your film, white balance and exposure in Resolve's own plug-ins, where you
-  can still change them. Turn any of the three off, or send single clips as shot. Contrast, LUTs and other Develop changes
-  stay in MCVault. Colours come close to MCVault's, not identical.
+  can still change them. Turn any of the three off, or send single clips as shot. A film needs **Stabilize, then grade**;
+  white balance and exposure go along either way. Contrast, LUTs and other Develop changes stay in MCVault. Colours come
+  close to MCVault's, not identical.
+- **Choose the picture to grade.** Clips without a film can arrive as a finished Rec.709 picture or in **DaVinci
+  Intermediate** with the DaVinci Wide Gamut, which looks flat until your project or a Color Space Transform converts it.
 - **One drive for all your clips.** Mounting or sending DNG frames now uses a single drive instead of one for
   each clip, and is much quicker for large batches. Existing Resolve projects find their clips where they were.
 - The first time you mount, macOS may ask whether MCVault can access files on a network volume. That is how it treats this

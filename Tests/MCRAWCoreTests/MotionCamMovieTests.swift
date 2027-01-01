@@ -131,6 +131,23 @@ final class MotionCamMovieTests: XCTestCase {
         let json = String(decoding: try JSONEncoder().encode(fusion), as: UTF8.self)
         XCTAssertTrue(json.contains(#""ofxPage":"fusion""#), "the script reads this key")
         XCTAssertTrue(json.contains(#""rawPixels":12582912"#))
+        XCTAssertFalse(json.contains("output"), "the plug-in's own picture unless asked")
+
+        // White balance and exposure go on either page. A film needs Fusion, and makes the finished picture itself.
+        func sent(_ edit: (inout Grade) -> Void) throws -> ResolveSend.Item {
+            var g = Grade()
+            edit(&g)
+            let develop = try XCTUnwrap(ResolveSend.Develop(g, asShot: nil))
+            return try XCTUnwrap(ResolveSend.manifest(for: [clip], project: "P", timeline: "T", bin: nil, useCurrentProject: true,
+                                                      ofx: [5: movie], develop: [5: develop], output: .davinciIntermediate).items.first)
+        }
+        let exposed = try sent { $0.exposure = 1.25 }
+        XCTAssertEqual(exposed.ofxPage, .color)
+        XCTAssertEqual(exposed.output, .davinciIntermediate)
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(exposed), as: UTF8.self).contains(#""output":"davinciIntermediate""#))
+        let filmed = try sent { $0.film = Film(category: "Still Film", stock: "Kodak Portra 400", print: "Kodak Professional Portra Endura"); $0.finish = .film }
+        XCTAssertEqual(filmed.ofxPage, .fusion)
+        XCTAssertNil(filmed.output)
     }
 
     func testPluginProgressLine() {

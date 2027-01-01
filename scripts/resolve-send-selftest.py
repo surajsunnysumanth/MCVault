@@ -13,6 +13,7 @@ Uses scripts/fixtures/resolve-send-mixed.json (synthetic names) with `{root}` po
 import copy
 import importlib.util
 import json
+import struct
 import sys
 import tempfile
 import types
@@ -496,6 +497,42 @@ def main():
         check("not installed" in helper.apply_develop(comp, node, {"film": film, "exposure": 0.5})
               and node.values["exposure"] == 0.5 and "outputTransform" not in node.values
               and comp.tools["MediaOut1"].source is node, "without Spektrafilm the clip still shows its RAW")
+        # The same on the Color page, where the settings are written into the saved grade.
+        class Graph:
+            def ApplyGradeFromDRX(self, path, _mode):
+                self.grade = Path(path).read_text()
+                return True
+
+            def GetToolsInNode(self, _n):
+                return ["MCRAW OFX"]
+
+        graph, saved = Graph(), Path(helper.OFX_GRADE).read_text()
+        item = types.SimpleNamespace(GetNodeGraph=lambda: graph)
+
+        def settings(text):
+            data = bytes.fromhex(text.split("<Body>")[1].split("<")[0])
+            check(int.from_bytes(data[6:8], "little") + 256 == int.from_bytes(data[8:11], "little") >> 3 == len(data) - 11,
+                  "the grade says its own size")
+            data = data[11:]
+            for number, ident in helper.GRADE_PATH:
+                data = next(c for n, _w, c in helper._fields(data)
+                            if n == number and (ident is None or next(helper._fields(c))[2] == ident))
+            held = [[c for _n, _w, c in helper._fields(c)] for n, _w, c in helper._fields(data) if n == 5]
+            return {name.decode(): value for name, value in held}
+
+        check(helper.add_mcraw_ofx(item) is None and graph.grade == saved, "as shot, the saved grade goes on as it is")
+        wanted = helper.raw_settings({"temperature": 5800, "tint": -4, "exposure": 1.25}, "davinciIntermediate")
+        check(helper.add_mcraw_ofx(item, wanted) is None, "a grade with settings goes on")
+        before, after = settings(saved), settings(graph.grade)
+        check(after["outputTransform"] == bytes([0x22, 2, 8, 18]) and after["wbMode"] == bytes([0x22, 2, 8, 12])
+              and after["exposure"] == b"\x11" + struct.pack("<d", 1.25) and after["wbTint"] == b"\x11" + struct.pack("<d", -4),
+              "output, white balance and exposure are set")
+        check(all(after[name] == value for name, value in before.items() if name != "wbMode"), "and nothing else changes")
+        comp = Comp()
+        node = helper.add_mcraw_ofx_in_fusion(FusionItem(comp))[1]
+        check(helper.apply_develop(comp, node, {}, "davinciIntermediate") is None and node.values["outputTransform"] == 9
+              and "exposure" not in node.values, "the output alone can be set on the Fusion page")
+
         # 12. A reopened project: the plug-in has let go of its RAW until its input is connected again.
         shown = []
 

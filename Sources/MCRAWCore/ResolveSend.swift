@@ -105,6 +105,12 @@ public enum ResolveSend {
         public static func hasWhiteBalance(_ g: Grade) -> Bool { g.temperature != nil || g.tint != nil }
     }
 
+    /// The picture a clip without a film has in Resolve.
+    public enum Output: String, Sendable, Codable {
+        /// Log, for grading there.
+        case davinciIntermediate
+    }
+
     public struct Item: Sendable, Codable {
         /// How the helper brings a source into Resolve. Written into the manifest so the Python side branches
         /// on what the source is, never on which of `pattern` / `path` happens to be set.
@@ -147,8 +153,10 @@ public enum ResolveSend {
         /// imported; the timeline gets the part.
         public var trimStart: Int?
         public var trimEnd: Int?
-        /// For `ofxMovie` in Fusion: what the plug-ins there start with.
+        /// For `ofxMovie`: what the plug-in, and the film after it, start with.
         public var develop: Develop?
+        /// For `ofxMovie`: what the plug-in puts out, when not its own finished picture.
+        public var output: Output?
         /// How many frames go on the timeline.
         public var usedFrames: Int { if let trimStart, let trimEnd { trimEnd - trimStart + 1 } else { end - start + 1 } }
 
@@ -316,10 +324,11 @@ public enum ResolveSend {
                                 bin: String?, useCurrentProject: Bool,
                                 rotations: [Int64: Int] = [:],
                                 ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
-                                parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:]) throws -> Manifest {
+                                parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:],
+                                output: Output? = nil) throws -> Manifest {
         try manifest(for: clips, project: project, timeline: timeline, bin: bin,
                      useCurrentProject: useCurrentProject, rotations: rotations, ofx: ofx, ofxPage: ofxPage, parts: parts, develop: develop,
-                     rawMountPoints: MountRegistry.liveMountPoints)
+                     output: output, rawMountPoints: MountRegistry.liveMountPoints)
     }
 
     /// The clips in the order they were shot, earliest first, whatever order they were selected in, so the
@@ -339,7 +348,7 @@ public enum ResolveSend {
     static func manifest(for clips: [Clip], project: String, timeline: String,
                          bin: String?, useCurrentProject: Bool, rotations: [Int64: Int],
                          ofx: [Int64: MotionCamMovie] = [:], ofxPage: OFXPage = .color,
-                         parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:],
+                         parts: [Int64: ClosedRange<Int>] = [:], develop: [Int64: Develop] = [:], output: Output? = nil,
                          rawMountPoints: () -> [URL]) throws -> Manifest {
         let clips = chronological(clips)
         var items: [Item] = []
@@ -374,9 +383,11 @@ public enum ResolveSend {
                                 audio: nil, zoomX: 1, zoomY: 1, fps: fps,
                                 // None: the plug-in turns the picture itself, by the RAW's own orientation.
                                 rotation: 0)
-                // The settings need a node each, which only Fusion lets a script add.
                 item.develop = develop[clip.id]
-                item.ofxPage = item.develop == nil ? ofxPage : .fusion
+                // A film has a node of its own, which only Fusion lets a script add. It makes the finished picture itself.
+                let film = item.develop?.film != nil
+                item.ofxPage = film ? .fusion : ofxPage
+                item.output = film ? nil : output
                 item.rawPixels = clip.width * clip.height
                 item.review = Review(clip)
                 item.trim(to: parts[clip.id])

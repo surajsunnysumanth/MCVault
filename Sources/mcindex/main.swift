@@ -159,7 +159,7 @@ case "resolve":
         } catch { print("\(error.localizedDescription)"); exit(1) }
     }
     let ids = args.dropFirst().compactMap { Int64($0) }
-    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion [--develop]]] | --check | --wake"); exit(2) }
+    guard !ids.isEmpty else { print("usage: mcindex resolve <clipId>... [--new|--plan] [--ofx [--fusion] [--develop] [--davinci]] | --check | --wake"); exit(2) }
     let all = try catalog.find(limit: 100_000)
     let clips = ids.compactMap { id in all.first(where: { $0.id == id }) }
     guard !clips.isEmpty else { print("resolve: no matching clips"); exit(1) }
@@ -209,7 +209,7 @@ case "resolve":
             rotations: rotations,
             ofx: ofx,
             ofxPage: args.contains("--fusion") ? .fusion : .color,
-            parts: parts, develop: develop)
+            parts: parts, develop: develop, output: args.contains("--davinci") ? .davinciIntermediate : nil)
         if args.contains("--plan") {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

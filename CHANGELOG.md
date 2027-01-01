@@ -13,7 +13,7 @@ Film stocks, in and out points, trimming, live scrubbing, and a faster way to ge
 - **The decoder comes with the app**, a modified mcraw4vulkan, so RAW clips play with nothing else to install.
 - **Live scrubbing**: drag the timeline and the picture follows.
 - **MCRAW OFX**: send MotionCam's links and MOVs to Resolve with the plug-in in place, on the Color or the Fusion page,
-  as shot or starting from your Develop settings.
+  as shot or starting from your Develop settings, as a finished picture or in DaVinci Intermediate.
 - **One drive for all mounted clips**, quicker for large batches, and mounting by Resolve project or timeline. MCVault says
   so when macOS is waiting for your permission.
 - Sends to Resolve show each step, and long sends are no longer cut off.

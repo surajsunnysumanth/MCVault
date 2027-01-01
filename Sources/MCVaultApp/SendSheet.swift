@@ -23,7 +23,7 @@ enum OpenAs: String, CaseIterable, Identifiable {
     var note: String {
         switch self {
         case .grade: "Nothing to mount. The fastest to render."
-        case .stabilize: "Nothing to mount. Renders about a quarter slower than Grade."
+        case .stabilize: "Nothing to mount. Renders at about half the speed of Grade."
         case .dng: "Mounts the clips first. Works without the plug-in."
         }
     }
@@ -108,7 +108,7 @@ struct SendStart: Sendable {
 }
 
 extension LibraryModel {
-    static let sendFromDevelopKey = "sendFromDevelop"
+    static let sendOutputKey = "sendOutput"
 
     /// What `clips` could start with in Resolve: only RAW clips that go with MCRAW OFX have settings to set.
     func sendStart(for clips: [Clip]) -> SendStart {
@@ -197,29 +197,51 @@ struct ResolveSendSheet: View {
         self.clips = clips
         self.model = model
         let start = model.sendStart(for: clips)
-        // As last time, when these clips have anything to start with.
-        let from = MotionCamMovie.pluginInstalled && UserDefaults.standard.bool(forKey: LibraryModel.sendFromDevelopKey)
-            && clips.contains(where: start.offers)
+        // What was set in Develop goes along unless turned off here. Somebody who sends DNG frames has no plug-in to set.
+        let usual = model.usualOpenAs, from = usual != .dng && clips.contains(where: start.offers)
+        let film = from && usual == .grade && clips.contains { start.uses(.film, $0) }
         _start = State(initialValue: start)
         _fromDevelop = State(initialValue: from)
-        _openAs = State(initialValue: from ? .stabilize : model.usualOpenAs)
+        _openAs = State(initialValue: film ? .stabilize : usual)
+        _changed = State(initialValue: film ? Self.filmNeedsFusion : nil)
+        _output = State(initialValue: UserDefaults.standard.string(forKey: LibraryModel.sendOutputKey).flatMap(ResolveSend.Output.init))
     }
 
-    /// The Develop settings that can go along, and whether they do. They need a node each, which only the Fusion page
-    /// lets a send add, so the two answers move each other.
+    private static let filmNeedsFusion = "Changed to Stabilize, then grade: a film can only be set on the Fusion page."
+
+    /// The Develop settings that can go along, and whether they do. A film needs a node of its own, which only the Fusion
+    /// page lets a send add, so the two answers move each other.
     @State private var start: SendStart
     @State private var fromDevelop: Bool
     /// Why the other answer just changed.
     @State private var changed: String?
 
+    /// What the plug-in puts out for clips without a film; nil is its own finished picture.
+    @State private var output: ResolveSend.Output?
+
+    private var usesFilm: Bool { fromDevelop && clips.contains { start.uses(.film, $0) } }
+    /// Moves to the Fusion page when a film has come along.
+    private func makeRoomForFilm() {
+        if usesFilm, openAs != .stabilize { openAs = .stabilize; changed = Self.filmNeedsFusion }
+    }
     private func choose(fromDevelop on: Bool) {
-        changed = on && openAs != .stabilize ? "Changed to Stabilize, then grade: Develop settings can only be set on the Fusion page." : nil
-        if on { openAs = .stabilize }
+        changed = nil
         fromDevelop = on
+        makeRoomForFilm()
+        if on, openAs == .dng {
+            openAs = .grade
+            changed = "Changed to Grade: Develop settings need the plug-in."
+        }
     }
     private func choose(_ way: OpenAs) {
-        changed = fromDevelop && way != .stabilize ? "Changed to As shot: Develop settings can’t go along with \(way.title)." : nil
-        if way != .stabilize { fromDevelop = false }
+        changed = nil
+        if way == .dng, fromDevelop {
+            fromDevelop = false
+            changed = "Changed to As shot: Develop settings can’t go along with DNG frames."
+        } else if way == .grade, usesFilm {
+            start.off.insert(.film)
+            changed = "Film turned off: it can only be set on the Fusion page."
+        }
         openAs = way
     }
     /// Asked only when there is something to choose.
@@ -254,6 +276,7 @@ struct ResolveSendSheet: View {
         var h: CGFloat = asks ? 500 : 250
         if unpaired { h += 32 + 41 }
         if asks, offersDevelop { h += fromDevelop ? 189 : 101 }
+        if asks, asksOutput { h += 101 }
         if asks, openAs != .dng, !MotionCamMovie.pluginInstalled { h += 70 }
         if clips.contains(where: { ResolveSend.Review($0) != nil }) { h += 36 }
         if InspectorFormat.ratesDiffer(clips) { h += 70 }
@@ -285,11 +308,12 @@ struct ResolveSendSheet: View {
                     SendTitle("How should the clips open in Resolve?")
                     HStack(spacing: 9) {
                         ForEach(OpenAs.allCases) { way in
-                            OpenAsKey(way: way, on: openAs == way, asShotOnly: fromDevelop && way != .stabilize) { choose(way) }
+                            OpenAsKey(way: way, on: openAs == way, without: !fromDevelop ? nil : way == .dng ? "as shot only" : way == .grade && usesFilm ? "no film" : nil) { choose(way) }
                         }
                     }
                     OpenAsLine(way: openAs, opens: opens(going), note: changed)
                 }
+                if asksOutput { outputChoice }
                 if !MotionCamMovie.pluginInstalled, openAs != .dng {
                     ApertureNotice(text: Text("The MCRAW OFX plug-in is not installed. ").fontWeight(.medium)
                         .foregroundStyle(Theme.Text.primary)
@@ -340,8 +364,8 @@ struct ResolveSendSheet: View {
                     .buttonStyle(SheetButtonStyle(kind: .plain))
                     .keyboardShortcut(.cancelAction)
                 Button("Send \(going.count) \(goingNoun)") {
-                    sent = model.sendToResolve(going, newProject: newProject, openAs: openAs, start: fromDevelop ? start : nil)
-                    if sent, offersDevelop { UserDefaults.standard.set(fromDevelop, forKey: LibraryModel.sendFromDevelopKey) }
+                    sent = model.sendToResolve(going, newProject: newProject, openAs: openAs, start: fromDevelop ? start : nil, output: output)
+                    if sent, asksOutput { UserDefaults.standard.set(output?.rawValue, forKey: LibraryModel.sendOutputKey) }
                     if !sent { dismiss() }
                 }
                 .buttonStyle(SheetButtonStyle(kind: .send))
@@ -356,6 +380,21 @@ struct ResolveSendSheet: View {
         guard fromDevelop else { return nil }
         if going.contains(where: { start.uses(.film, $0) }) { return "RAW and film" }
         return going.contains { start.uses(.whiteBalance, $0) || start.uses(.exposure, $0) } ? "RAW, adjusted" : nil
+    }
+
+    /// Asked when the plug-in makes the picture of any clip. A film makes its own.
+    private var asksOutput: Bool {
+        openAs != .dng && clips.contains { model.ofxMovies[$0.id] != nil && !(fromDevelop && start.uses(.film, $0)) }
+    }
+
+    private var outputChoice: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SendTitle(usesFilm ? "What should clips without a film look like?" : "What should the picture look like?")
+            HStack(spacing: 9) {
+                SendPick(title: "Finished picture", detail: "Rec.709, ready to watch", on: output == nil) { output = nil }
+                SendPick(title: "DaVinci Intermediate", detail: "Flat, for grading in Resolve", on: output != nil) { output = .davinciIntermediate }
+            }
+        }
     }
 
     private func startChoice(_ going: [Clip]) -> some View {
@@ -373,6 +412,7 @@ struct ResolveSendSheet: View {
                             SendTick(title: part.title, count: n, on: !start.off.contains(part) && n > 0) {
                                 changed = nil
                                 if start.off.remove(part) == nil { start.off.insert(part) }
+                                makeRoomForFilm()
                             }
                             .disabled(n == 0)
                         }
@@ -395,6 +435,7 @@ struct ResolveSendSheet: View {
         return .init(title: shot ? "Use Develop" : "Send as shot") {
             changed = nil
             if shot { start.asShot.remove(clip.id) } else { start.asShot.insert(clip.id) }
+            makeRoomForFilm()
         }
     }
 
@@ -540,10 +581,11 @@ struct SendPickStyle: ButtonStyle {
 private struct OpenAsKey: View {
     let way: OpenAs
     let on: Bool
-    var asShotOnly = false
+    /// What would stay behind this way.
+    var without: String?
     let pick: () -> Void
     var body: some View {
-        SendPick(title: way.title, detail: way.detail + (asShotOnly ? ", as shot only" : ""), on: on) {
+        SendPick(title: way.title, detail: way.detail + (without.map { ", " + $0 } ?? ""), on: on) {
             LibraryModel.log("click: open as \(way.rawValue)"); pick()
         }
         .frame(minWidth: way == .stabilize ? 200 : nil)

@@ -1842,11 +1842,12 @@ final class LibraryModel: ObservableObject {
     /// need no mount: only the raw clips in a mixed send are mounted.
     /// False when it did not start.
     @discardableResult
-    func sendToResolve(_ requested: [Clip], newProject: Bool, openAs: OpenAs? = nil, start: SendStart? = nil) -> Bool {
+    func sendToResolve(_ requested: [Clip], newProject: Bool, openAs: OpenAs? = nil, start: SendStart? = nil,
+                       output: ResolveSend.Output? = nil) -> Bool {
         // Without an answer of its own, a send goes the usual way (Settings).
         let way = openAs ?? usualOpenAs
         return startSend(requested, newProject: newProject, ofx: way == .dng ? [:] : ofxMovies,
-                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, start: start, replacing: nil)
+                         page: way == .dng ? ofxPage : way == .stabilize ? .fusion : .color, start: start, output: output, replacing: nil)
     }
 
     /// Put DNG frames where a send's clips are on its timeline, for those MCRAW OFX did not open.
@@ -1856,7 +1857,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func startSend(_ requested: [Clip], newProject: Bool, ofx: [Int64: MotionCamMovie], page ofxPage: ResolveSend.OFXPage,
-                           start: SendStart? = nil, replacing: String?) -> Bool {
+                           start: SendStart? = nil, output: ResolveSend.Output? = nil, replacing: String?) -> Bool {
         let clips = requested.filter(ClipFormat.sendable)
         guard !clips.isEmpty else { return false }
         guard !resolveSending, mountingCount == 0, unmountingCount == 0 else { return false }
@@ -1916,7 +1917,8 @@ final class LibraryModel: ObservableObject {
                         ofx: ofx,
                         ofxPage: ofxPage,
                         parts: parts,
-                        develop: develop)
+                        develop: develop,
+                        output: output)
                     if let replacing {
                         manifest.timeline = replacing
                         manifest.replaceTimeline = replacing

@@ -20,7 +20,9 @@ The manifest is written by MCVault and holds one item per clip, each with a
                saved grade beside this script holding only an unused instance.
                With "ofxPage": "fusion" it goes on a Fusion node instead, which
                lets the Edit page stabilize the RAW picture.
-               "develop" adds the film, white balance and exposure set in MCVault.
+               "develop" adds the white balance and exposure set in MCVault, and
+               the film on a Fusion node. "output": "davinciIntermediate" has
+               the plug-in put out that instead of its own finished picture.
   still        one picture (JPEG/PNG/HEIC), imported as a still -- never as a
                DNG sequence -- and held on the timeline for a short source
                range (one second at the project rate). No FPS, no audio.
@@ -42,7 +44,10 @@ exits.
 import json
 import math
 import os
+import re
+import struct
 import sys
+import tempfile
 import traceback
 
 
@@ -165,12 +170,113 @@ def apply_review(clip, review):
 OFX_GRADE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mcraw_ofx.drx")
 
 
-def add_mcraw_ofx(item):
-    """Put the MCRAW OFX plug-in on a new timeline item. Returns why it could not, or None."""
+# In the saved grade, the body is one marker byte and a zstd frame holding a single uncompressed block: these bytes before
+# the block. Inside is a protobuf message, where the plug-in's settings sit at the end of this path, one field each.
+GRADE_HEADER = 11
+GRADE_PATH = ((1, None), (7, None), (10, None), (1, 3221225607), (2, None), (21, None))
+GRADE_SETTING = 5
+
+
+def _varint(value):
+    out = bytearray()
+    while value > 127:
+        out.append(value & 127 | 128)
+        value >>= 7
+    return bytes(out + bytes([value]))
+
+
+def _fields(data):
+    """The fields of a protobuf message: (number, its bytes as they are, its content when it holds bytes)."""
+    at = 0
+
+    def varint():
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte = data[at]
+            at += 1
+            value |= (byte & 127) << shift
+            shift += 7
+            if byte < 128:
+                return value
+
+    while at < len(data):
+        start, key = at, varint()
+        content = None
+        if key & 7 == 0:
+            content = varint()
+        elif key & 7 == 1:
+            at += 8
+        elif key & 7 == 5:
+            at += 4
+        elif key & 7 == 2:
+            size = varint()
+            content = data[at:at + size]
+            at += size
+        else:
+            raise ValueError("unknown field in the saved grade")
+        yield key >> 3, data[start:at], content
+
+
+def _block(number, content):
+    return _varint(number << 3 | 2) + _varint(len(content)) + content
+
+
+def _setting(name, value):
+    """One setting as Resolve saves it. A menu's choice is an int, any other number a float."""
+    if isinstance(value, int):
+        held = _block(4, _varint(1 << 3) + _varint(value * 2) if value else b"")
+    else:
+        held = _varint(2 << 3 | 1) + struct.pack("<d", value)
+    return _block(GRADE_SETTING, _block(1, name.encode()) + _block(2, held))
+
+
+def _with_settings(data, settings, path=GRADE_PATH):
+    if not path:
+        kept, before = {}, b""
+        for number, whole, content in _fields(data):
+            if number == GRADE_SETTING:
+                kept[next(c for n, _w, c in _fields(content) if n == 1).decode()] = whole
+            else:
+                before += whole
+        kept.update({name: _setting(name, value) for name, value in settings.items()})
+        return before + b"".join(kept[name] for name in sorted(kept))
+    (wanted, ident), out, found = path[0], b"", False
+    for number, whole, content in _fields(data):
+        if number == wanted and not found and (ident is None or next(_fields(content))[2] == ident):
+            whole, found = _block(number, _with_settings(content, settings, path[1:])), True
+        out += whole
+    if not found:
+        raise ValueError("the saved grade has no MCRAW OFX node")
+    return out
+
+
+def grade_with(settings, text):
+    """The saved grade `text`, with its MCRAW OFX node set to `settings`."""
+    found = re.search(r"<Body>([0-9a-f]+)</Body>", text)
+    body = bytes.fromhex(found.group(1))
+    plain = _with_settings(body[GRADE_HEADER:], settings)
+    size = len(plain)
+    header = body[:6] + (size - 256).to_bytes(2, "little") + (1 | size << 3).to_bytes(3, "little")
+    return text[:found.start(1)] + (header + plain).hex() + text[found.end(1):]
+
+
+def add_mcraw_ofx(item, settings=None):
+    """Put the MCRAW OFX plug-in on a new timeline item, set to `settings`. Returns why it could not, or None."""
     if not os.path.exists(OFX_GRADE):
         return "MCVault's MCRAW OFX grade is missing, so the clip shows its preview only"
     graph = item.GetNodeGraph()
-    if not graph or not graph.ApplyGradeFromDRX(OFX_GRADE, 0):
+    if settings:
+        with open(OFX_GRADE, encoding="utf-8") as saved:
+            text = grade_with(settings, saved.read())
+        with tempfile.TemporaryDirectory(prefix="mcvault-grade-") as folder:
+            grade = os.path.join(folder, "mcraw_ofx.drx")
+            with open(grade, "w", encoding="utf-8") as out:
+                out.write(text)
+            added = graph and graph.ApplyGradeFromDRX(grade, 0)
+    else:
+        added = graph and graph.ApplyGradeFromDRX(OFX_GRADE, 0)
+    if not added:
         return "Resolve would not add the MCRAW OFX plug-in, so the clip shows its preview only"
     # Without the plug-in installed Resolve still takes the grade, and leaves the node empty.
     if not any("MCRAW" in tool for tool in graph.GetToolsInNode(1) or []):
@@ -211,12 +317,25 @@ def set_control(node, setting):
     return False
 
 
-def apply_develop(comp, node, develop):
+def raw_settings(develop, output=None):
+    """What MCRAW OFX is set to for MCVault's white balance, exposure and output. Menus are ints."""
+    raw = {}
+    if output == "davinciIntermediate":
+        raw["outputTransform"] = DAVINCI_INTERMEDIATE
+    if develop.get("temperature") is not None:
+        raw["wbMode"] = 6  # Custom
+        raw["wbTemperature"] = float(develop["temperature"])
+        raw["wbTint"] = float(develop.get("tint") or 0)
+    if develop.get("exposure"):
+        raw["exposure"] = float(develop["exposure"])
+    return raw
+
+
+def apply_develop(comp, node, develop, output=None):
     """MCVault's film, white balance and exposure, on the clip's MCRAW OFX node and a Spektrafilm node after it.
     Returns what could not be set, or None. Only once the plug-in has opened its RAW: it then fills in the light the
     clip was shot in, over anything set before."""
-    exposure = float(develop.get("exposure") or 0)
-    problem, raw = develop.get("leftOut"), {}
+    problem, raw = develop.get("leftOut"), raw_settings(develop, output)
     film = develop.get("film")
     if film:
         target = comp.FindTool("MediaOut1")
@@ -234,23 +353,17 @@ def apply_develop(comp, node, develop):
             comp.Unlock()
         if stock:
             raw["outputTransform"] = DAVINCI_INTERMEDIATE
-            exposure -= MCRAW_OFX_BRIGHTER
+            raw["exposure"] = raw.get("exposure", 0) - MCRAW_OFX_BRIGHTER
             # In order: a category fills the menu its stock is picked from.
             lost = [setting.split("=")[0] for setting in film
                     if not set_control(stock, "inputColorSpace=@" + FILM_INPUT
                                        if setting.startswith("inputColorSpace=") else setting)]
             if lost:
                 problem = "Spektrafilm in Resolve did not take " + ", ".join(lost)
-    if develop.get("temperature") is not None:
-        raw["wbMode"] = 6  # Custom
-        raw["wbTemperature"] = float(develop["temperature"])
-        raw["wbTint"] = float(develop.get("tint") or 0)
-    if exposure:
-        raw["exposure"] = exposure
     for name, value in raw.items():
         node.SetInput(name, value)
     if any(abs(float(node.GetInput(name) or 0) - value) > 0.01 for name, value in raw.items()):
-        problem = problem or "MCRAW OFX did not take the white balance or exposure"
+        problem = problem or "MCRAW OFX did not take the white balance, exposure or output"
     return problem
 
 
@@ -690,11 +803,14 @@ def main(argv):
     for number, (entry, item) in enumerate(with_ofx, start=1):
         progress(f"plug-in {number}/{len(with_ofx)}")
         comp = node = None
+        develop = entry.get("develop") or {}
         try:
             if entry.get("ofxPage") == "fusion":
                 comp, node, problem = add_mcraw_ofx_in_fusion(item)
             else:
-                problem = add_mcraw_ofx(item)
+                problem = add_mcraw_ofx(item, raw_settings(develop, entry.get("output")))
+                if not problem and develop.get("leftOut"):
+                    failures.append({"name": describe_clip(entry), "error": develop["leftOut"], "plugin": False})
         except Exception as exc:  # noqa: BLE001 - one clip must not stop the batch
             problem = str(exc)
         if problem:
@@ -709,9 +825,9 @@ def main(argv):
             problem = str(exc)
         if problem:
             failures.append({"name": describe_clip(entry), "error": problem, "plugin": True})
-        elif entry.get("develop"):
+        elif entry.get("develop") or entry.get("output"):
             try:
-                problem = apply_develop(comp, node, entry["develop"])
+                problem = apply_develop(comp, node, entry.get("develop") or {}, entry.get("output"))
             except Exception as exc:  # noqa: BLE001
                 problem = str(exc)
             if problem:
