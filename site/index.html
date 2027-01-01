@@ -136,6 +136,7 @@
       <ul>
         <li>Anamorphic clips are shown at their true shape</li>
         <li>Goes to Resolve as a DNG sequence</li>
+        <li>Needs FUSE-T, which Settings can install</li>
         <li>Does not play inside MCVault</li>
       </ul>
     </article>
@@ -196,8 +197,8 @@
         <li><strong>Start with Auto,</strong> or click something grey in the picture to balance the colour.</li>
         <li><strong>Copy a grade</strong> from one clip to the rest of the scene.</li>
         <li><strong>Export a finished movie</strong> with sound, as HEVC or ProRes.</li>
-        <li><strong>Save a still</strong> as a JPG or PNG of what you see, with the raw DNG beside it.</li>
-        <li><strong>Mark in and out points</strong> with I and O, and playback, exports and Resolve timelines use just that part.</li>
+        <li><strong>Save a still</strong> as a JPG or PNG of what you see. RAW clips save the DNG too.</li>
+        <li><strong>Mark in and out points</strong> with I and O. Playback and Resolve timelines use just that part, and exports can.</li>
       </ul>
     </div>
   </div>
@@ -212,14 +213,14 @@
     <div>
     <div class="section-head">
       <h2>Standard, film or a LUT.</h2>
-      <p>Every clip can have its own. Switch between them on the picture, and each keeps its settings.</p>
+      <p>Every clip you can grade can have its own. Switch between them on the picture, and each keeps its settings.</p>
     </div>
     <div class="feature-copy" style="margin-top:32px">
       <h3>Nothing is baked in until you export</h3>
       <p>Film and LUTs only change what you see. Exported movies and stills carry the one you chose. Proxies do not.</p>
       <ul>
-        <li><strong>Film stocks and prints,</strong> with halation, grain and diffusion, from the free
-          <a href="https://spektrafilm.114c.de">Spektrafilm</a> plug-in.</li>
+        <li><strong>Film stocks and prints,</strong> with halation, grain and diffusion. They come from the free
+          <a href="https://spektrafilm.114c.de">Spektrafilm</a> plug-in, 0.6 or later, which you install separately.</li>
         <li><strong>Your own LUTs,</strong> as <code>.cube</code> files made for Apple Log. Those for other log formats are
           refused, because their colours would be wrong.</li>
         <li><strong>Your LUTs stay on your Mac.</strong></li>
@@ -296,9 +297,12 @@
       comments. Anything already set in Resolve is kept.</p>
     <ul>
       <li><strong>RAW clips arrive as DNG frames,</strong> ready for Resolve's own RAW controls. There is nothing to install for
-        this. Movies arrive as the original files, and photos as stills.</li>
-      <li><strong>Or with the MCRAW OFX plug-in,</strong> for clips you have made links or MOVs of in MotionCam. Your white balance,
-        exposure and film can go along, and you can still change them.</li>
+        this, but you mount them again after restarting your Mac. Movies arrive as the original files, and photos as stills.</li>
+      <li><strong>Or with the MCRAW OFX plug-in,</strong> for clips you have made links or MCRAW MOVs of in MotionCam's own
+        app. Your white balance, exposure and film can go along, and you can still change them. Colours come close to
+        MCVault's, but are not identical.</li>
+      <li><strong>The rest of your grade stays in MCVault.</strong> Contrast, LUTs and other changes do not go to Resolve. DNG
+        frames and log movies arrive as shot.</li>
       <li><strong>Mount by project.</strong> Bring back every clip a Resolve project needs in one go.</li>
       <li><strong>Use the project you have open,</strong> or start a new one.</li>
       <li><strong>This needs DaVinci Resolve Studio.</strong> The free version does not accept clips from other apps,
@@ -341,7 +345,7 @@
       <li><strong>Move clips between drives</strong> and keep their ratings and notes.</li>
       <li><strong>Rename a folder</strong> and the library follows.</li>
       <li><strong>Trim RAW clips</strong> to the part you marked, as smaller files with every frame copied and checked.</li>
-      <li><strong>Remove duplicates,</strong> when a folder holds the same recording as an MCRAW and a MOV.</li>
+      <li><strong>Remove duplicates,</strong> when a folder holds a recording both as an MCRAW and as MotionCam's MCRAW MOV.</li>
       <li><strong>Move a whole folder to the Trash</strong> after seeing what is in it, and put it back if you change your
         mind.</li>
     </ul>
@@ -358,14 +362,20 @@
       <li><strong>Most of it is already inside.</strong> RAW, log and ordinary movies play, export and mount with nothing else to
           install. A short setup window helps with the rest.</li>
       <li><strong>Android phones need Google's adb.</strong> Install it in Settings with one click.</li>
-      <li><strong>Magic Lantern clips need FUSE-T.</strong> Settings installs that too. It asks for your Mac's password.</li>
-      <li><strong>An iPhone's camera roll needs a cable</strong> and an unlocked phone. MotionCam and Blackmagic Camera clips also
+      <li><strong>Magic Lantern clips need FUSE-T.</strong> Settings installs that too, and it asks for your Mac's password. It is made by
+          others and free for non-commercial use only.</li>
+      <li><strong>macOS asks before MCVault reads other drives.</strong> It may ask again the first time you mount clips or look for
+          a phone on Wi-Fi. Choose Allow.</li>
+      <li><strong>An iPhone's camera roll needs a cable.</strong> Keep the phone unlocked too. MotionCam and Blackmagic Camera clips also
           copy over Wi-Fi.</li>
-      <li><strong>Not every log format can be graded.</strong> Samsung Log, Apple Log, ARRI LogC, V-Log and S-Log3 can. Others
-          play as recorded.</li>
+      <li><strong>Not every log format can be graded.</strong> MotionCam's can in Apple Log, ARRI LogC, V-Log and S-Log3, and
+          Blackmagic Camera's in Samsung Log and Apple Log. Others play as recorded.</li>
+      <li><strong>Film effects are heavy.</strong> Halation, grain and diffusion play at half size and export more slowly.
+          Exports are always full size.</li>
+      <li><strong>AV1 movies do not play.</strong> Cameras and phones rarely record them.</li>
       <li><strong>Some iPhone photos stay on the phone.</strong> Live Photos and edited photos are copied, but Offload does not
           delete them.</li>
-      <li><strong>It is dark only,</strong> and runs on Apple silicon Macs, not Intel.</li>
+      <li><strong>It needs Apple silicon.</strong> MCVault does not run on Intel Macs, Windows or Linux. It has a dark look only.</li>
       <li><strong>One person makes it.</strong> If something breaks or confuses you, <a href="https://github.com/surajsunnysumanth/MCVault/issues">open an issue</a>.
           Every one is read.</li>
     </ul>
@@ -393,6 +403,8 @@
         <pre><code>git clone https://github.com/surajsunnysumanth/MCVault.git
 cd MCVault
 ./scripts/bundle-app.sh</code></pre>
+        <p style="margin-top:12px">A copy you build has no decoder, ffmpeg or iPhone tools inside. The
+          <a href="https://github.com/surajsunnysumanth/MCVault#getting-started">README</a> explains how to add them.</p>
       </details>
     </div>
     <aside class="spec">
@@ -440,10 +452,11 @@ cd MCVault
     </div>
   </div>
   <p class="legal">MCVault is free software under the MIT licence. It is independent and not affiliated with MotionCam,
-    Blackmagic Design or Apple. RAW playback uses a modified version of
+    Blackmagic Design, Magic Lantern, Spektrafilm, FUSE-T, Google or Apple. RAW playback uses a modified version of
     <a href="https://github.com/nate808-gh/mcraw4vulkan">mcraw4vulkan</a> by nate808-gh (GPL-3.0), a separate program that comes with
     the app. Movies are read with <a href="https://ffmpeg.org">FFmpeg</a> and iPhones with
-    <a href="https://libimobiledevice.org">libimobiledevice</a> (both LGPL 2.1), which come with it too. The demos use real footage in a made-up library.</p>
+    <a href="https://libimobiledevice.org">libimobiledevice</a> (both LGPL 2.1), and Magic Lantern clips with mlvhelper (GPL-3.0). These
+    come with it too, as separate programs. The demos use real footage in a made-up library.</p>
 </div></footer>
 
 </body>

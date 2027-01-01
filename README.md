@@ -74,7 +74,7 @@ file extension.
   halation, grain and diffusion if you want them.
 - **Or use a LUT.** Import `.cube` LUTs made for Apple Log and switch between them on the picture. LUTs stay on this Mac.
 - **Export a finished movie** with sound, as HEVC or ProRes, with the grade, film or LUT you see.
-- **Save a still** as a JPG or PNG of what you see, with the raw DNG beside it.
+- **Save a still** as a JPG or PNG of what you see. RAW clips save the DNG too.
 
 **Judge and sort it**
 
@@ -129,7 +129,7 @@ and notes. It needs DaVinci Resolve Studio. RAW clips can travel in two ways:
 
 - **As DNG frames**, a series of standard raw photo files, one per frame. They arrive as shot, ready for Resolve's own RAW
   controls. MCVault puts all your mounted clips on one drive, in a `MCVault` folder in your home folder. It uses file sharing built
-  into macOS, so there is nothing to install. You can mount or unmount everything a Resolve project needs at once.
+  into macOS, so there is nothing to install. After a restart, mount them again. You can mount or unmount everything a Resolve project needs at once.
 - **With MotionCam's MCRAW OFX plug-in**, if you have made links or MCRAW MOVs of them in MotionCam's own app. Nothing has to be
   mounted, and your white balance, exposure and film can go along, still open to change in Resolve. They can arrive as a
   finished picture or in DaVinci Intermediate.
@@ -176,7 +176,7 @@ mounting without macFUSE need the modified decoder: unpack its source from the [
   and edited photos are copied but stay on the iPhone. An iPhone's own photos and
   videos can only be read over the cable with the phone unlocked; anything kept only in iCloud is not listed.
 - MLV clips are catalogued and prepared for Resolve, but MCVault does not play them in the app. They need
-  [FUSE-T](https://www.fuse-t.org/), which Settings installs.
+  [FUSE-T](https://www.fuse-t.org/), which Settings installs. It is free for non-commercial use only.
 - Auto in Develop is a starting point: it judges one frame, and a scene with nothing white or grey in it needs your eye.
 - Develop and graded exports are for MotionCam RAW, for DirectLog in ARRI LogC3 or LogC4, Panasonic V-Log, Sony S-Log3 or Apple Log, and
   for Blackmagic Camera clips in Samsung Log or Apple Log. Other phone makers' logs are named and play as recorded.
